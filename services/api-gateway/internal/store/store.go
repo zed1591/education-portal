@@ -1,0 +1,84 @@
+package store
+
+import "trustnil-portal/services/api-gateway/internal/domain"
+
+type Store interface {
+	Authenticate(username, password string) (domain.User, bool)
+	UserByID(userID string) (domain.User, bool)
+	Users() []domain.User
+	CreateUser(request domain.CreateUserRequest) (domain.User, error)
+	UpdateUser(userID string, request domain.UserUpdateRequest) (domain.User, error)
+	DeleteUser(userID string) (domain.User, error)
+	UpdateOwnProfile(userID string, request domain.OwnProfileUpdateRequest) (domain.User, error)
+	UpdateUserRole(userID string, role domain.Role) (domain.User, error)
+	ResetUserPassword(userID, temporaryPassword string) (domain.User, error)
+	RolePermissions() []domain.RolePermissions
+	HasPermission(role domain.Role, code string) bool
+	CreatePermission(request domain.PermissionCreateRequest) (domain.Permission, error)
+	AssignPermission(role domain.Role, code string) error
+	ChangePassword(userID, currentPassword, newPassword string) (domain.User, error)
+	StudentProfile(studentID string) (domain.StudentProfile, bool)
+	Students() []domain.StudentProfile
+	StaffRecords() []domain.StaffRecord
+	UpdateStudentProfile(studentID string, profile domain.StudentProfileUpdateRequest) (domain.StudentProfile, error)
+	UpdateAcademicStatus(studentID, status string) (domain.StudentProfile, error)
+	AcademicUnits() []domain.AcademicUnit
+	CreateAcademicUnit(request domain.AcademicUnitCreateRequest) (domain.AcademicUnit, error)
+	CreateDepartment(request domain.DepartmentCreateRequest) error
+	AcademicYears() []domain.AcademicYear
+	CreateAcademicYear(request domain.AcademicYearCreateRequest) (domain.AcademicYear, error)
+	ActivateAcademicYear(yearID string) (domain.AcademicYear, error)
+	PlacementOptions() []domain.PlacementOption
+	ApplyForPlacement(studentID string, preferences []string) domain.PlacementApplication
+	PlacementApplication(studentID string) (domain.PlacementApplication, bool)
+	PlacementRankings() []domain.PlacementRanking
+	PublishPlacementResults() ([]domain.PlacementRanking, error)
+	Transcript(studentID string) (domain.Transcript, bool)
+	TranscriptRequests() []domain.TranscriptRequest
+	ApproveTranscript(requestID string) (domain.TranscriptRequest, error)
+	IssueTranscriptDocument(requestID string, issuedBy domain.User) (domain.IssuedDocument, error)
+	IssuedDocuments(user domain.User) []domain.IssuedDocument
+	IssuedDocument(documentID string) (domain.IssuedDocument, bool)
+	VerifyIssuedDocument(verificationCode string) (domain.IssuedDocument, bool)
+	CourseCatalog() []domain.CourseCatalogItem
+	CourseSections(user domain.User) []domain.CourseSection
+	CreateCourseSection(user domain.User, request domain.CourseSectionCreateRequest) (domain.CourseSection, error)
+	AssignSectionInstructor(user domain.User, sectionID string, instructorUserID string) (domain.CourseSection, error)
+	EnrollStudentInSection(user domain.User, sectionID string, studentID string) (domain.CourseResult, error)
+	DropStudentFromSection(user domain.User, sectionID, studentID, reason string) (domain.CourseResult, error)
+	Registrations(user domain.User) []domain.SemesterRegistration
+	CourseResults(user domain.User) []domain.CourseResult
+	UpdateCourseResultGrade(user domain.User, resultID, grade string) (domain.CourseResult, error)
+	SubmitCourseResult(user domain.User, resultID string) (domain.CourseResult, error)
+	ApproveCourseResult(user domain.User, resultID string) (domain.CourseResult, error)
+	ReturnCourseResult(user domain.User, resultID, reason string) (domain.CourseResult, error)
+	PostCourseResult(user domain.User, resultID string) (domain.CourseResult, error)
+	FinanceClearance() []domain.FinanceClearance
+	ApproveFinance(studentID string) (domain.FinanceClearance, error)
+	MarkFinancePending(studentID, balance string) (domain.FinanceClearance, error)
+	GraduationRecord(studentID string) (domain.GraduationRecord, bool)
+	ApproveGraduation(studentID string) (domain.GraduationRecord, error)
+	AuditLogs() []domain.AuditLog
+	StudentAcademicHistory(studentID string) []domain.AcademicHistoryEntry
+	CreateTranscriptRequest(studentID, requestType string) (domain.TranscriptRequest, error)
+	StudentTranscriptRequests(studentID string) []domain.TranscriptRequest
+	AdmissionSettings() domain.AdmissionSettings
+	UpdateAdmissionSettings(settings domain.AdmissionSettings) domain.AdmissionSettings
+	StudentAdmissionApplication(userID string) (domain.AdmissionApplication, bool)
+	SaveAdmissionApplication(userID string, request domain.AdmissionApplicationRequest) (domain.AdmissionApplication, error)
+	SubmitAdmissionApplication(userID string) (domain.AdmissionApplication, error)
+	UploadAdmissionDocument(userID, document string) (domain.AdmissionApplication, error)
+	AdmissionApplications() []domain.AdmissionApplication
+	AdmissionDocumentQueue() []domain.AdmissionDocumentRecord
+	VerifyAdmissionDocument(applicantID, document string) error
+	ApproveAdmissionDocuments(applicantID string) (domain.AdmissionApplication, error)
+	EnrollApplicant(applicantID string) (domain.AdmissionApplication, error)
+	AccountRequests() []domain.AccountRequest
+	CreateInstructorAccountRequest(requestedBy domain.User, request domain.InstructorAccountRequest) (domain.AccountRequest, error)
+	ApproveAccountRequest(decidedBy domain.User, requestID string, approval domain.AccountRequestApproval) (domain.User, error)
+	RejectAccountRequest(decidedBy domain.User, requestID string, rejection domain.AccountRequestRejection) (domain.AccountRequest, error)
+	Notifications(userID string) []domain.Notification
+	MarkNotificationRead(userID, notificationID string) (domain.Notification, error)
+	Translations(language string) map[string]string
+	AppendAudit(actor domain.User, action, entityType, entityID, status string)
+}

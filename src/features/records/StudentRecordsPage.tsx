@@ -1,0 +1,1300 @@
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
+import {
+  BookOpenCheck,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileCheck2,
+  FileText,
+  History,
+  Printer,
+  RotateCcw,
+  Search,
+  Send,
+  SquarePen,
+  UserCog,
+  UserPlus,
+  UsersRound,
+  XCircle,
+} from 'lucide-react'
+import { usePortal } from '../../context/usePortal'
+import { downloadCsv, filterRows } from '../../lib/utils'
+import { DataTable } from '../../components/ui/DataTable'
+import { PanelTitle } from '../../components/ui/PanelTitle'
+import { Input } from '../../components/ui/Input'
+import { Select } from '../../components/ui/Select'
+import { Button } from '../../components/ui/Button'
+import { useFocusMain } from '../../hooks/useFocusManagement'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { canAccess } from '../../app/navigation'
+import type { CourseResult, Role, Semester, SemesterRegistration, StudentProfile } from '../../types'
+
+export function StudentRecordsPage() {
+  const {
+    role, currentUser, studentProfile, updateStudentRecord, createRegistrarStaffAccount, createStudentAccount, requestInstructorAccount,
+    studentProfilesData, studentRowsData, staffRowsData,
+    placementOptionsData, courseCatalogData, courseResultsData, registrationsData, semestersData, transcriptSummary, academicHistoryData, loadAcademicHistory, show,
+  } = usePortal()
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const activeSubView = searchParams.get('tab') || 'list'
+  
+  const [query, setQuery] = useState('')
+  const [studentDepartmentFilter, setStudentDepartmentFilter] = useState('All departments')
+  const [studentYearFilter, setStudentYearFilter] = useState('All years')
+  const [studentStatusFilter, setStudentStatusFilter] = useState('All statuses')
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set())
+  const [bulkStatus, setBulkStatus] = useState('Active')
+  const [staffQuery, setStaffQuery] = useState('')
+  const [staffRoleFilter, setStaffRoleFilter] = useState('All roles')
+  const [staffStatusFilter, setStaffStatusFilter] = useState('All statuses')
+  const [isEditing, setIsEditing] = useState(false)
+  const [showStudentAccountForm, setShowStudentAccountForm] = useState(false)
+  const [showRegistrarStaffForm, setShowRegistrarStaffForm] = useState(false)
+  const [showInstructorRequestForm, setShowInstructorRequestForm] = useState(false)
+  const [expandedSummaryPeriods, setExpandedSummaryPeriods] = useState<Set<string> | null>(null)
+  const [selectedStudentId, setSelectedStudentId] = useState(String(studentRowsData[0]?.[0] ?? studentProfile.studentId))
+  const effectiveSelectedStudentId = selectedStudentId || String((studentProfilesData[0]?.studentId ?? studentRowsData[0]?.[0] ?? studentProfile.studentId) || '')
+  const [registrarAccount, setRegistrarAccount] = useState({
+    username: '',
+    fullName: '',
+    email: '',
+    role: 'Admission Officer' as Role,
+    temporaryPassword: generateTemporaryPassword(),
+    department: 'Registrar Office',
+  })
+  const [studentAccountStudentId, setStudentAccountStudentId] = useState(effectiveSelectedStudentId)
+  const [studentAccountUsername, setStudentAccountUsername] = useState(studentUsernameFromId(effectiveSelectedStudentId))
+  const [studentTemporaryPassword, setStudentTemporaryPassword] = useState(generateTemporaryPassword())
+  const [instructorRequest, setInstructorRequest] = useState({
+    fullName: '',
+    email: '',
+    department: currentUser?.department || '',
+    notes: '',
+  })
+  const selectedProfile = useMemo(
+    () => profileFromData(studentProfilesData, studentRowsData.find((row) => row[0] === effectiveSelectedStudentId), effectiveSelectedStudentId, studentProfile),
+    [effectiveSelectedStudentId, studentProfile, studentProfilesData, studentRowsData],
+  )
+  const [draftProfile, setDraftProfile] = useState<StudentProfile>(selectedProfile)
+  const ref = useFocusMain()
+
+  useEffect(() => {
+    if (activeSubView !== 'history') return
+    const studentId = role === 'Student' ? studentProfile.studentId : effectiveSelectedStudentId
+    if (studentId) void loadAcademicHistory(studentId)
+  }, [activeSubView, effectiveSelectedStudentId, loadAcademicHistory, role, studentProfile.studentId])
+
+  const studentDirectoryRows = useMemo(
+    () => studentProfilesData.length > 0 ? studentProfilesData.map(toStudentDirectoryRow) : studentRowsData,
+    [studentProfilesData, studentRowsData],
+  )
+  const filteredStudents = filterRows(studentDirectoryRows, query).filter((row) => {
+    const departmentMatches = studentDepartmentFilter === 'All departments' || row[2] === studentDepartmentFilter
+    const yearMatches = studentYearFilter === 'All years' || row[3] === studentYearFilter
+    const statusMatches = studentStatusFilter === 'All statuses' || row[4] === studentStatusFilter
+    return departmentMatches && yearMatches && statusMatches
+  })
+  const studentDepartments = ['All departments', ...Array.from(new Set(studentDirectoryRows.map((row) => String(row[2]))))]
+  const profileDepartmentOptions = [
+    '',
+    ...Array.from(new Set([
+      ...studentDirectoryRows.map((row) => String(row[2])),
+      ...placementOptionsData.map((item) => item.department),
+      ...courseCatalogData.map((item) => item.department),
+    ].map((item) => item.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+  ]
+  const studentYears = ['All years', ...Array.from(new Set(studentDirectoryRows.map((row) => String(row[3]))))]
+  const studentStatuses = ['All statuses', ...Array.from(new Set(studentDirectoryRows.map((row) => String(row[4]))))]
+  const selectedStudentRows = filteredStudents.filter((row) => selectedStudentIds.has(String(row[0])))
+  const filteredStaff = filterRows(staffRowsData, staffQuery).filter((row) => {
+    const roleMatches = staffRoleFilter === 'All roles' || row[3] === staffRoleFilter
+    const statusMatches = staffStatusFilter === 'All statuses' || String(row[6]).toLowerCase() === staffStatusFilter.toLowerCase()
+    return roleMatches && statusMatches
+  })
+  const staffRoles = ['All roles', ...Array.from(new Set(staffRowsData.map((row) => String(row[3]))))]
+  const staffStatuses = ['All statuses', ...Array.from(new Set(staffRowsData.map((row) => String(row[6]))))]
+  const effectiveStudentAccountId = studentAccountStudentId || effectiveSelectedStudentId
+  const selectedStudentAccountProfile = useMemo(
+    () => profileFromData(studentProfilesData, studentDirectoryRows.find((row) => row[0] === effectiveStudentAccountId), effectiveStudentAccountId, studentProfile),
+    [effectiveStudentAccountId, studentDirectoryRows, studentProfile, studentProfilesData],
+  )
+  const selectedStudentResults = useMemo(
+    () => courseResultsData.filter((result) => result.studentId === selectedProfile.studentId),
+    [courseResultsData, selectedProfile.studentId],
+  )
+  const selectedStudentRegistrations = useMemo(
+    () => registrationsData.filter((registration) => registration.studentId === selectedProfile.studentId),
+    [registrationsData, selectedProfile.studentId],
+  )
+  const academicSummary = useMemo(
+    () => buildAcademicSummary(
+      selectedProfile,
+      selectedStudentResults,
+      selectedStudentRegistrations,
+      selectedProfile.studentId === transcriptSummary.studentId ? semestersData : [],
+      transcriptSummary,
+    ),
+    [selectedProfile, selectedStudentRegistrations, selectedStudentResults, semestersData, transcriptSummary],
+  )
+  const visibleExpandedSummaryPeriods = expandedSummaryPeriods ?? defaultExpandedPeriodIds(academicSummary.periods)
+  const canGenerateStudentAccount = role === 'Admission Officer' || role === 'Registrar Manager'
+
+  function updateDraft(field: keyof StudentProfile, value: string) {
+    setDraftProfile((prev) => ({ ...prev, [field]: value }))
+  }
+
+  function updateRegistrarAccount(field: keyof typeof registrarAccount, value: string) {
+    setRegistrarAccount((prev) => ({ ...prev, [field]: value }))
+  }
+
+  function updateInstructorRequest(field: keyof typeof instructorRequest, value: string) {
+    setInstructorRequest((prev) => ({ ...prev, [field]: value }))
+  }
+
+  function startEditing() {
+    setDraftProfile(selectedProfile)
+    setIsEditing(true)
+  }
+
+  function cancelEditing() {
+    setDraftProfile(selectedProfile)
+    setIsEditing(false)
+  }
+
+  function toggleStudentRow(studentId: string) {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(studentId)) next.delete(studentId)
+      else next.add(studentId)
+      return next
+    })
+  }
+
+  function toggleAllStudentRows(rowIds: string[]) {
+    setSelectedStudentIds((prev) => {
+      const everyVisibleSelected = rowIds.length > 0 && rowIds.every((id) => prev.has(id))
+      const next = new Set(prev)
+      rowIds.forEach((id) => {
+        if (everyVisibleSelected) next.delete(id)
+        else next.add(id)
+      })
+      return next
+    })
+  }
+
+  function toggleSummaryPeriod(periodId: string) {
+    setExpandedSummaryPeriods((prev) => {
+      const next = new Set(prev ?? defaultExpandedPeriodIds(academicSummary.periods))
+      if (next.has(periodId)) next.delete(periodId)
+      else next.add(periodId)
+      return next
+    })
+  }
+
+  function exportAcademicSummary() {
+    const rows = academicSummary.periods.flatMap((period) => (
+      period.courses.map((course) => [
+        selectedProfile.studentId,
+        selectedProfile.fullName,
+        period.academicYear,
+        period.batch,
+        period.semester,
+        period.registrationDate,
+        period.regCondition,
+        period.sgpa,
+        period.cgpa,
+        period.prevStatus,
+        period.finalStatus,
+        course.code,
+        course.title,
+        course.credit,
+        course.letterGrade,
+        course.gradePoint,
+        course.courseStatus,
+        course.gradeRemark,
+      ])
+    ))
+
+    if (rows.length === 0) {
+      show('No academic summary rows are available to export.', 'warning')
+      return
+    }
+
+    downloadCsv(
+      `${selectedProfile.studentId || 'student'}-academic-summary.csv`,
+      ['Student ID', 'Student', 'Academic Year', 'Batch', 'Semester', 'Registration Date', 'Registration Condition', 'SGPA', 'CGPA', 'Previous Status', 'Final Status', 'Course Code', 'Course Title', 'Credit', 'Letter Grade', 'Grade Point', 'Course Status', 'Grade Remark'],
+      rows,
+    )
+    show('Academic summary exported.', 'success')
+  }
+
+  async function submitProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await updateStudentRecord(draftProfile)
+    if (ok) setIsEditing(false)
+  }
+
+  async function applyBulkStatus() {
+    const profiles = studentProfilesData.filter((profile) => selectedStudentIds.has(profile.studentId))
+    if (profiles.length === 0) {
+      show('Select at least one student record first.', 'warning')
+      return
+    }
+    const results = await Promise.all(profiles.map((profile) => updateStudentRecord({ ...profile, academicStatus: bulkStatus })))
+    if (results.every(Boolean)) {
+      setSelectedStudentIds(new Set())
+      show(`${profiles.length} student record${profiles.length === 1 ? '' : 's'} updated.`, 'success')
+    }
+  }
+
+  async function submitRegistrarAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const user = await createRegistrarStaffAccount(registrarAccount)
+    if (!user) return
+    setRegistrarAccount({
+      username: '',
+      fullName: '',
+      email: '',
+      role: 'Admission Officer',
+      temporaryPassword: generateTemporaryPassword(),
+      department: 'Registrar Office',
+    })
+    setShowRegistrarStaffForm(false)
+  }
+
+  async function submitStudentAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const username = studentAccountUsername || studentUsernameFromId(effectiveStudentAccountId)
+    const user = await createStudentAccount({
+      username,
+      fullName: selectedStudentAccountProfile.fullName,
+      email: selectedStudentAccountProfile.email,
+      role: 'Student',
+      temporaryPassword: studentTemporaryPassword,
+      studentId: selectedStudentAccountProfile.studentId,
+      department: selectedStudentAccountProfile.department,
+    })
+    if (!user) return
+    setStudentTemporaryPassword(generateTemporaryPassword())
+    setShowStudentAccountForm(false)
+  }
+
+  async function submitInstructorRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await requestInstructorAccount(instructorRequest)
+    if (!ok) return
+    setInstructorRequest({
+      fullName: '',
+      email: '',
+      department: currentUser?.department || '',
+      notes: '',
+    })
+    setShowInstructorRequestForm(false)
+  }
+
+  return (
+    <div className="view-stack" ref={ref} tabIndex={-1}>
+      {activeSubView === 'list' && (
+        <>
+          <div className="toolbar">
+            <div className="global-search">
+              <Search size={18} />
+              <input
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search student by ID, name, department, or status"
+                value={query}
+                type="search"
+                aria-label="Search students"
+              />
+            </div>
+            <Select label="Department" value={studentDepartmentFilter} onChange={(event) => setStudentDepartmentFilter(event.target.value)} options={studentDepartments} />
+            <Select label="Year" value={studentYearFilter} onChange={(event) => setStudentYearFilter(event.target.value)} options={studentYears} />
+            <Select label="Status" value={studentStatusFilter} onChange={(event) => setStudentStatusFilter(event.target.value)} options={studentStatuses} />
+            <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => {
+              setQuery('')
+              setStudentDepartmentFilter('All departments')
+              setStudentYearFilter('All years')
+              setStudentStatusFilter('All statuses')
+              setSelectedStudentIds(new Set())
+            }}>
+              Reset
+            </Button>
+          </div>
+          {canGenerateStudentAccount && (
+            <section className="panel">
+              <div className="section-head">
+                <PanelTitle icon={UserPlus} title="Student Portal Account" />
+                <Button
+                  type="button"
+                  variant={showStudentAccountForm ? 'secondary' : 'primary'}
+                  icon={showStudentAccountForm ? <XCircle size={18} /> : <UserPlus size={18} />}
+                  onClick={() => setShowStudentAccountForm((open) => !open)}
+                >
+                  {showStudentAccountForm ? 'Close form' : 'Generate login'}
+                </Button>
+              </div>
+              {showStudentAccountForm ? (
+                <form className="account-action-form action-reveal-form" onSubmit={submitStudentAccount}>
+                  <Select
+                    label="Enrolled student"
+                    value={effectiveStudentAccountId}
+                    onChange={(event) => {
+                      const studentId = event.target.value
+                      setStudentAccountStudentId(studentId)
+                      setStudentAccountUsername(studentUsernameFromId(studentId))
+                    }}
+                    options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
+                    getOptionValue={(option) => option.split('|')[0]}
+                    getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+                  />
+                  <Input
+                    label="Username"
+                    value={studentAccountUsername || studentUsernameFromId(effectiveStudentAccountId)}
+                    onChange={(event) => setStudentAccountUsername(event.target.value)}
+                    placeholder="student.1201"
+                  />
+                  <Input
+                    label="Temporary password"
+                    value={studentTemporaryPassword}
+                    onChange={(event) => setStudentTemporaryPassword(event.target.value)}
+                  />
+                  <Button variant="primary" type="submit" icon={<UserPlus size={18} />}>
+                    Generate student login
+                  </Button>
+                </form>
+              ) : (
+                <p className="text-muted">Create a student portal login only after an enrolled student record exists.</p>
+              )}
+            </section>
+          )}
+          <section className="panel">
+            <div className="section-head">
+              <PanelTitle icon={UsersRound} title="Student Directory" />
+              <div className="button-row">
+                <Button
+                  variant="secondary"
+                  icon={<Download size={18} />}
+                  onClick={() => {
+                    const rows = selectedStudentRows.length > 0 ? selectedStudentRows : filteredStudents
+                    downloadCsv('student-records.csv', ['Student ID', 'Name', 'Department', 'Year', 'Status'], rows)
+                    show(`${selectedStudentRows.length > 0 ? 'Selected' : 'Filtered'} student records exported.`, 'success')
+                  }}
+                >
+                  Export
+                </Button>
+                <Button variant="secondary" icon={<SquarePen size={18} />} onClick={() => navigate('/records?tab=profile')}>
+                  Open profile management
+                </Button>
+              </div>
+            </div>
+            {selectedStudentIds.size > 0 && (
+              <div className="bulk-action-bar">
+                <strong>{selectedStudentIds.size} selected</strong>
+                <Select label="Bulk status" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']} />
+                <Button variant="primary" size="sm" icon={<FileCheck2 size={16} />} onClick={applyBulkStatus}>
+                  Apply status
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setSelectedStudentIds(new Set())}>
+                  Clear
+                </Button>
+              </div>
+            )}
+            <DataTable
+              headers={['Student ID', 'Name', 'Department', 'Year', 'Status']}
+              rows={filteredStudents}
+              selectedRowIds={selectedStudentIds}
+              onToggleRow={toggleStudentRow}
+              onToggleAllRows={toggleAllStudentRows}
+            />
+          </section>
+        </>
+      )}
+
+      {activeSubView === 'staff' && (
+        <>
+          <section className="stat-grid">
+            <article className="stat-card">
+              <span>Staff Records</span>
+              <strong>{staffRowsData.length}</strong>
+              <small>Academic and operational staff accounts</small>
+            </article>
+            <article className="stat-card">
+              <span>Academic Units</span>
+              <strong>{new Set(staffRowsData.map((row) => row[4])).size}</strong>
+              <small>Departments or institutional offices represented</small>
+            </article>
+            <article className="stat-card">
+              <span>Active</span>
+              <strong>{staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length}</strong>
+              <small>Active staff profiles</small>
+            </article>
+          </section>
+
+          <div className="toolbar">
+            <label>
+              <Search size={18} />
+              <input
+                onChange={(event) => setStaffQuery(event.target.value)}
+                placeholder="Search staff by ID, name, email, role, or department"
+                value={staffQuery}
+                type="search"
+                aria-label="Search staff records"
+              />
+            </label>
+            <Select label="Role" value={staffRoleFilter} onChange={(event) => setStaffRoleFilter(event.target.value)} options={staffRoles} />
+            <Select label="Status" value={staffStatusFilter} onChange={(event) => setStaffStatusFilter(event.target.value)} options={staffStatuses} />
+            <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => {
+              setStaffQuery('')
+              setStaffRoleFilter('All roles')
+              setStaffStatusFilter('All statuses')
+            }}>
+              Reset
+            </Button>
+          </div>
+
+          {role === 'Registrar Manager' && (
+            <section className="panel">
+              <div className="section-head">
+                <PanelTitle icon={UserPlus} title="Registrar Staff Account" />
+                <Button
+                  type="button"
+                  variant={showRegistrarStaffForm ? 'secondary' : 'primary'}
+                  icon={showRegistrarStaffForm ? <XCircle size={18} /> : <UserPlus size={18} />}
+                  onClick={() => setShowRegistrarStaffForm((open) => !open)}
+                >
+                  {showRegistrarStaffForm ? 'Close form' : 'Create staff login'}
+                </Button>
+              </div>
+              {showRegistrarStaffForm ? (
+                <form className="account-action-form action-reveal-form" onSubmit={submitRegistrarAccount}>
+                  <Input
+                    label="Username"
+                    value={registrarAccount.username}
+                    onChange={(event) => updateRegistrarAccount('username', event.target.value)}
+                    placeholder="admission.officer"
+                  />
+                  <Input
+                    label="Full name"
+                    value={registrarAccount.fullName}
+                    onChange={(event) => updateRegistrarAccount('fullName', event.target.value)}
+                    placeholder="Staff member name"
+                  />
+                  <Input
+                    label="TrustNIL email"
+                    type="email"
+                    value={registrarAccount.email}
+                    onChange={(event) => updateRegistrarAccount('email', event.target.value)}
+                    placeholder="name@trustnil.edu"
+                  />
+                  <Select
+                    label="Registrar role"
+                    value={registrarAccount.role}
+                    onChange={(event) => updateRegistrarAccount('role', event.target.value)}
+                    options={['Admission Officer', 'Registration Officer', 'Records Officer']}
+                  />
+                  <Input
+                    label="Department or office"
+                    value={registrarAccount.department}
+                    onChange={(event) => updateRegistrarAccount('department', event.target.value)}
+                  />
+                  <Input
+                    label="Temporary password"
+                    value={registrarAccount.temporaryPassword}
+                    onChange={(event) => updateRegistrarAccount('temporaryPassword', event.target.value)}
+                  />
+                  <Button variant="primary" type="submit" icon={<UserPlus size={18} />}>
+                    Create staff login
+                  </Button>
+                </form>
+              ) : (
+                <p className="text-muted">Open this form only when the registrar manager needs to issue a registrar staff login.</p>
+              )}
+            </section>
+          )}
+
+          {role === 'Department Head' && (
+            <section className="panel">
+              <div className="section-head">
+                <PanelTitle icon={Send} title="Instructor Account Request" />
+                <Button
+                  type="button"
+                  variant={showInstructorRequestForm ? 'secondary' : 'primary'}
+                  icon={showInstructorRequestForm ? <XCircle size={18} /> : <Send size={18} />}
+                  onClick={() => setShowInstructorRequestForm((open) => !open)}
+                >
+                  {showInstructorRequestForm ? 'Close form' : 'Request account'}
+                </Button>
+              </div>
+              {showInstructorRequestForm ? (
+                <form className="account-action-form action-reveal-form" onSubmit={submitInstructorRequest}>
+                  <Input
+                    label="Instructor full name"
+                    value={instructorRequest.fullName}
+                    onChange={(event) => updateInstructorRequest('fullName', event.target.value)}
+                    placeholder="Instructor name"
+                  />
+                  <Input
+                    label="TrustNIL email"
+                    type="email"
+                    value={instructorRequest.email}
+                    onChange={(event) => updateInstructorRequest('email', event.target.value)}
+                    placeholder="name@trustnil.edu"
+                  />
+                  <Input
+                    label="Department"
+                    value={instructorRequest.department}
+                    onChange={(event) => updateInstructorRequest('department', event.target.value)}
+                  />
+                  <Input
+                    label="Request notes"
+                    value={instructorRequest.notes}
+                    onChange={(event) => updateInstructorRequest('notes', event.target.value)}
+                    placeholder="Teaching area or hiring reference"
+                  />
+                  <Button variant="primary" type="submit" icon={<Send size={18} />}>
+                    Send for admin approval
+                  </Button>
+                </form>
+              ) : (
+                <p className="text-muted">Open the request form when a department needs a new instructor account reviewed by admin.</p>
+              )}
+            </section>
+          )}
+
+          <section className="panel">
+            <div className="section-head">
+              <PanelTitle icon={UserCog} title="Staff Records" />
+              <div className="button-row">
+                <Button
+                  variant="secondary"
+                  icon={<Download size={18} />}
+                  onClick={() => {
+                    downloadCsv('staff-records.csv', ['Staff ID', 'Name', 'Email', 'Portal role', 'Department', 'Position', 'Status'], filteredStaff)
+                    show('Staff records exported.', 'success')
+                  }}
+                >
+                  Export
+                </Button>
+                {canAccess(role, 'admin') && (
+                  <Button
+                    variant="primary"
+                    icon={<UserCog size={18} />}
+                    onClick={() => navigate('/admin?tab=users')}
+                  >
+                    Open user management
+                  </Button>
+                )}
+              </div>
+            </div>
+            <DataTable
+              headers={['Staff ID', 'Name', 'Email', 'Portal role', 'Department', 'Position', 'Status']}
+              rows={filteredStaff}
+              emptyMessage="No staff records match the current filters."
+            />
+          </section>
+        </>
+      )}
+
+      {activeSubView === 'profile' && (
+        <section className="panel">
+          <div className="section-head">
+            <PanelTitle icon={UsersRound} title="Student Profile Management" />
+            {!isEditing && (
+              <Button variant="secondary" icon={<SquarePen size={18} />} onClick={startEditing}>
+                Edit selected record
+              </Button>
+            )}
+          </div>
+          <div className="record-selector-row mb-6">
+            <Select
+              label="Student record"
+              value={effectiveSelectedStudentId}
+              onChange={(event) => {
+                setSelectedStudentId(event.target.value)
+                setIsEditing(false)
+              }}
+              options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
+              getOptionValue={(option) => option.split('|')[0]}
+              getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+            />
+          </div>
+          {isEditing ? (
+            <form className="profile-form" onSubmit={submitProfile}>
+              <Input label="Student ID" value={draftProfile.studentId} onChange={(e) => updateDraft('studentId', e.target.value)} />
+              <Input label="Full name" value={draftProfile.fullName} onChange={(e) => updateDraft('fullName', e.target.value)} />
+              <Input label="Phone" value={draftProfile.phone} onChange={(e) => updateDraft('phone', e.target.value)} />
+              <Input label="Email" type="email" value={draftProfile.email} onChange={(e) => updateDraft('email', e.target.value)} />
+              <Input label="Emergency contact" value={draftProfile.emergencyContact} onChange={(e) => updateDraft('emergencyContact', e.target.value)} />
+              <Input label="Address" value={draftProfile.address} onChange={(e) => updateDraft('address', e.target.value)} />
+              <Select
+                label="Year level"
+                value={draftProfile.yearLevel}
+                onChange={(e) => updateDraft('yearLevel', e.target.value)}
+                options={['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5']}
+              />
+              <Select
+                label="Academic status"
+                value={draftProfile.academicStatus}
+                onChange={(e) => updateDraft('academicStatus', e.target.value)}
+                options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']}
+              />
+              <Select
+                label="Department"
+                value={draftProfile.department}
+                onChange={(e) => updateDraft('department', e.target.value)}
+                options={profileDepartmentOptions}
+              />
+              <Input label="Program" value={draftProfile.program} onChange={(e) => updateDraft('program', e.target.value)} />
+              <div className="profile-form-actions">
+                <Button variant="outline" onClick={cancelEditing}>
+                  Cancel
+                </Button>
+                <Button variant="primary" type="submit" icon={<FileCheck2 size={18} />}>
+                  Save profile
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <div className="profile-grid">
+              {([
+                ['Student ID', selectedProfile.studentId],
+                ['Full name', selectedProfile.fullName],
+                ['Phone', selectedProfile.phone],
+                ['Email', selectedProfile.email],
+                ['Emergency contact', selectedProfile.emergencyContact],
+                ['Address', selectedProfile.address],
+                ['Admission type', selectedProfile.admissionType],
+                ['Academic unit', selectedProfile.academicUnit],
+                ['Department', selectedProfile.department],
+                ['Program', selectedProfile.program],
+                ['Year level', selectedProfile.yearLevel],
+                ['Academic status', selectedProfile.academicStatus],
+              ] as const).map(([label, value]) => (
+                <div key={label}>
+                  <span>{label}</span>
+                  <strong>{value}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeSubView === 'summary' && (
+        <section className="panel academic-summary-panel">
+          <div className="section-head">
+            <PanelTitle icon={BookOpenCheck} title={role === 'Student' ? 'My Academic Summary' : 'Student Academic Summary'} />
+            <div className="button-row">
+              <Button variant="secondary" icon={<Download size={18} />} onClick={exportAcademicSummary}>
+                Export
+              </Button>
+              <Button variant="secondary" icon={<FileText size={18} />} onClick={() => navigate('/transcript?tab=preview')}>
+                Transcript view
+              </Button>
+              <Button variant="primary" icon={<Printer size={18} />} onClick={() => window.print()}>
+                Print
+              </Button>
+            </div>
+          </div>
+
+          {role !== 'Student' && (
+            <div className="record-selector-row mb-6">
+              <Select
+                label="Student record"
+                value={effectiveSelectedStudentId}
+                onChange={(event) => {
+                  setSelectedStudentId(event.target.value)
+                  setExpandedSummaryPeriods(null)
+                }}
+                options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
+                getOptionValue={(option) => option.split('|')[0]}
+                getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+              />
+            </div>
+          )}
+
+          <div className="academic-summary-toolbar">
+            <Select
+              label="Curriculum"
+              value={academicSummary.curriculum}
+              options={academicSummary.curriculum ? [academicSummary.curriculum] : []}
+              onChange={() => undefined}
+            />
+          </div>
+
+          <div className="academic-identity-strip">
+            {([
+              ['Student ID', selectedProfile.studentId],
+              ['Student', selectedProfile.fullName],
+              ['Department', selectedProfile.department],
+              ['Program', selectedProfile.program || academicSummary.curriculum],
+              ['Admission Type', selectedProfile.admissionType || 'Not recorded'],
+              ['Status', selectedProfile.academicStatus],
+            ] as const).map(([label, value]) => (
+              <div key={label}>
+                <span>{label}</span>
+                <strong>{value || 'Not recorded'}</strong>
+              </div>
+            ))}
+          </div>
+
+          <section className="stat-grid academic-summary-stats" aria-label="Academic summary metrics">
+            <article className="stat-card">
+              <span>CGPA</span>
+              <strong>{academicSummary.cgpa}</strong>
+              <small>Cumulative grade point average</small>
+            </article>
+            <article className="stat-card">
+              <span>Credits Earned</span>
+              <strong>{academicSummary.creditsEarned}</strong>
+              <small>Credits with official grades</small>
+            </article>
+            <article className="stat-card">
+              <span>Semesters</span>
+              <strong>{academicSummary.periods.length}</strong>
+              <small>Registered academic periods</small>
+            </article>
+            <article className="stat-card">
+              <span>Current Status</span>
+              <strong>{academicSummary.currentStatus}</strong>
+              <small>Latest academic standing</small>
+            </article>
+          </section>
+
+          <AcademicSummaryTrend periods={academicSummary.periods} />
+
+          <AcademicSummaryTable
+            periods={academicSummary.periods}
+            expandedPeriodIds={visibleExpandedSummaryPeriods}
+            onTogglePeriod={toggleSummaryPeriod}
+          />
+        </section>
+      )}
+
+      {activeSubView === 'history' && (
+        <section className="panel">
+          <PanelTitle icon={History} title="Academic History & Audit" />
+          <p className="mb-6">Chronological record of academic status changes, enrollments, and tracked audit events.</p>
+          {role !== 'Student' && (
+            <div className="record-selector-row mb-6">
+              <Select
+                label="Student record"
+                value={effectiveSelectedStudentId}
+                onChange={(event) => setSelectedStudentId(event.target.value)}
+                options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]}`)}
+                getOptionValue={(option) => option.split('|')[0]}
+                getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+              />
+            </div>
+          )}
+          <DataTable
+            headers={['Event', 'Date', 'Changed By', 'New Status']}
+            rows={academicHistoryData}
+            emptyMessage="No academic history records are available for this student yet."
+          />
+        </section>
+      )}
+    </div>
+  )
+}
+
+function toStudentDirectoryRow(profile: StudentProfile): (string | number)[] {
+  return [profile.studentId, profile.fullName, profile.department, profile.yearLevel, profile.academicStatus]
+}
+
+function profileFromData(profiles: StudentProfile[], row: (string | number)[] | undefined, selectedStudentId: string, fallback: StudentProfile): StudentProfile {
+  const profile = profiles.find((item) => item.studentId === selectedStudentId)
+  if (profile) return profile
+  if (!row) return fallback
+  const [studentId, fullName, department, yearLevel, academicStatus] = row.map(String)
+  if (studentId === fallback.studentId) return fallback
+  return {
+    studentId,
+    fullName,
+    phone: '',
+    email: '',
+    emergencyContact: '',
+    address: '',
+    admissionType: '',
+    academicUnit: '',
+    department,
+    program: '',
+    yearLevel,
+    academicStatus,
+  }
+}
+
+function studentUsernameFromId(studentId: string) {
+  const digits = studentId.match(/\d+/g)?.join('') ?? ''
+  return digits ? `student.${digits.slice(-4)}` : ''
+}
+
+function generateTemporaryPassword() {
+  const token = Math.random().toString(36).slice(2, 8)
+  return `TrustNIL${token}2026A`
+}
+
+type AcademicSummaryCourse = {
+  code: string
+  title: string
+  credit: number
+  letterGrade: string
+  gradePoint: string
+  courseStatus: string
+  gradeRemark: string
+  numericPoint: number
+}
+
+type AcademicSummaryPeriod = {
+  id: string
+  label: string
+  academicYear: string
+  batch: string
+  semester: string
+  registrationDate: string
+  regRemark: string
+  regCondition: string
+  sgpa: string
+  cgpa: string
+  prevStatus: string
+  finalStatus: string
+  credits: number
+  courses: AcademicSummaryCourse[]
+}
+
+type AcademicSummaryModel = {
+  curriculum: string
+  cgpa: string
+  creditsEarned: number
+  currentStatus: string
+  periods: AcademicSummaryPeriod[]
+}
+
+function buildAcademicSummary(
+  profile: StudentProfile,
+  results: CourseResult[],
+  registrations: SemesterRegistration[],
+  semesters: Semester[],
+  transcriptSummary: { cgpa: string; credits: number },
+): AcademicSummaryModel {
+  const grouped = new Map<string, AcademicSummaryCourse[]>()
+  const periodMeta = new Map<string, {
+    academicYear: string
+    batch: string
+    registrationDate: string
+    remark: string
+    condition: string
+    previousStatus: string
+    finalStatus: string
+  }>()
+
+  registrations.forEach((registration) => {
+    const label = registration.semester || 'Unassigned semester'
+    const courses = grouped.get(label) ?? []
+    registration.courses.forEach((course) => {
+      courses.push({
+        code: course.courseCode,
+        title: course.course,
+        credit: course.credit,
+        letterGrade: course.status === 'Dropped' ? 'Dropped' : 'Pending',
+        gradePoint: course.status === 'Dropped' ? '—' : 'Pending',
+        courseStatus: course.status,
+        gradeRemark: course.status === 'Dropped'
+          ? (course.dropReason || 'Dropped during registration')
+          : `Section ${course.sectionCode || 'not assigned'}`,
+        numericPoint: 0,
+      })
+    })
+    grouped.set(label, courses)
+    periodMeta.set(label, {
+      academicYear: registration.academicYear,
+      batch: registration.batch,
+      registrationDate: registration.registrationDate,
+      remark: registration.registrationRemark,
+      condition: registration.registrationCondition,
+      previousStatus: registration.previousStatus,
+      finalStatus: registration.finalStatus,
+    })
+  })
+
+  results.forEach((result) => {
+    const label = result.semester || 'Unassigned semester'
+    const courses = grouped.get(label) ?? []
+    const point = result.gradePoint || gradePointFor(result.grade)
+    const existingIndex = courses.findIndex((course) => course.code === result.courseCode)
+    const nextCourse = {
+      code: result.courseCode,
+      title: result.course,
+      credit: result.credit,
+      letterGrade: result.status === 'Dropped' ? 'Dropped' : (result.grade || 'Pending'),
+      gradePoint: result.status === 'Dropped' ? '—' : (result.grade ? formatQualityPoints(point * result.credit) : 'Pending'),
+      courseStatus: result.status || 'Draft',
+      gradeRemark: gradeRemarkFor(result),
+      numericPoint: result.grade && result.status !== 'Dropped' ? point : 0,
+    }
+    if (existingIndex >= 0) courses[existingIndex] = nextCourse
+    else courses.push(nextCourse)
+    grouped.set(label, courses)
+    const existingMeta = periodMeta.get(label)
+    if (!existingMeta) {
+      periodMeta.set(label, {
+        academicYear: '',
+        batch: result.batch || '',
+        registrationDate: result.recordedAt || '',
+        remark: '',
+        condition: '',
+        previousStatus: '',
+        finalStatus: '',
+      })
+    } else if (!existingMeta.registrationDate && result.recordedAt) {
+      periodMeta.set(label, { ...existingMeta, registrationDate: result.recordedAt })
+    }
+  })
+
+  semesters.forEach((semester) => {
+    const courses = grouped.get(semester.label) ?? []
+    const existingCodes = new Set(courses.map((course) => course.code))
+    semester.courses.forEach(([code, title, credit, grade]) => {
+      if (existingCodes.has(code)) return
+      const point = gradePointFor(grade)
+      courses.push({
+        code,
+        title,
+        credit,
+        letterGrade: grade || 'Pending',
+        gradePoint: grade ? formatQualityPoints(point * credit) : 'Pending',
+        courseStatus: grade ? 'Posted' : 'Not posted',
+        gradeRemark: grade ? 'Official transcript grade' : 'Grade not posted',
+        numericPoint: grade ? point : 0,
+      })
+    })
+    grouped.set(semester.label, courses)
+    if (!periodMeta.has(semester.label)) {
+      periodMeta.set(semester.label, {
+        academicYear: '',
+        batch: profile.yearLevel,
+        registrationDate: '',
+        remark: '',
+        condition: '',
+        previousStatus: '',
+        finalStatus: '',
+      })
+    }
+  })
+
+  const labels = Array.from(grouped.keys()).sort(comparePeriodLabels)
+  let cumulativeCredits = 0
+  let cumulativePoints = 0
+  let previousStatus = '—'
+
+  const periods = labels.map((label, index) => {
+    const courses = [...(grouped.get(label) ?? [])].sort((a, b) => a.code.localeCompare(b.code))
+    const activeCourses = courses.filter((course) => course.courseStatus !== 'Dropped')
+    const gradedCourses = activeCourses.filter((course) => isLetterGrade(course.letterGrade))
+    const totalCredits = activeCourses.reduce((sum, course) => sum + course.credit, 0)
+    const gradedCredits = gradedCourses.reduce((sum, course) => sum + course.credit, 0)
+    const semesterPoints = gradedCourses.reduce((sum, course) => sum + course.numericPoint * course.credit, 0)
+    const sgpa = gradedCredits > 0 ? semesterPoints / gradedCredits : 0
+
+    cumulativeCredits += gradedCredits
+    cumulativePoints += semesterPoints
+    const cgpa = cumulativeCredits > 0 ? cumulativePoints / cumulativeCredits : 0
+    const finalStatus = periodStatus(courses, sgpa)
+    const meta = periodMeta.get(label)
+    const period: AcademicSummaryPeriod = {
+      id: `${label}-${index}`,
+      label,
+      academicYear: meta?.academicYear || academicYearFor(label, meta?.batch, index),
+      batch: batchFor(meta?.batch, label),
+      semester: semesterFor(label),
+      registrationDate: meta?.registrationDate || 'Not recorded',
+      regRemark: meta?.remark || (activeCourses.some((course) => course.courseStatus !== 'Posted') ? 'Pending official posting' : 'Official record'),
+      regCondition: meta?.condition || registrationCondition(totalCredits),
+      sgpa: gradedCredits > 0 ? formatGpa(sgpa) : 'Pending',
+      cgpa: cumulativeCredits > 0 ? formatGpa(cgpa) : 'Pending',
+      prevStatus: meta?.previousStatus || previousStatus,
+      finalStatus: meta?.finalStatus || finalStatus,
+      credits: totalCredits,
+      courses,
+    }
+    previousStatus = finalStatus
+    return period
+  })
+
+  const computedCgpa = periods.at(-1)?.cgpa ?? transcriptSummary.cgpa ?? 'Pending'
+  const computedCredits = cumulativeCredits || transcriptSummary.credits || 0
+
+  return {
+    curriculum: profile.program || profile.department || 'Not recorded',
+    cgpa: computedCgpa,
+    creditsEarned: computedCredits,
+    currentStatus: periods.at(-1)?.finalStatus ?? profile.academicStatus,
+    periods,
+  }
+}
+
+function defaultExpandedPeriodIds(periods: AcademicSummaryPeriod[]) {
+  const latestPeriod = periods.at(-1)
+  return latestPeriod ? new Set([latestPeriod.id]) : new Set<string>()
+}
+
+function AcademicSummaryTrend({ periods }: { periods: AcademicSummaryPeriod[] }) {
+  if (periods.length === 0) {
+    return (
+      <div className="academic-summary-empty">
+        No posted or in-progress academic summary records are available for this student.
+      </div>
+    )
+  }
+
+  return (
+    <div className="academic-trend" aria-label="SGPA and CGPA trend">
+      <div className="academic-trend-head">
+        <strong>SGPA / CGPA Trend</strong>
+        <span>Calculated from official grade points and registered credits</span>
+      </div>
+      <div className="academic-trend-bars">
+        {periods.map((period) => {
+          const sgpa = Number(period.sgpa)
+          const cgpa = Number(period.cgpa)
+          return (
+            <div className="academic-trend-period" key={period.id}>
+              <div className="academic-bar-pair">
+                <span
+                  className="academic-bar academic-bar-sgpa"
+                  style={{ height: `${barHeightForGpa(sgpa)}%` }}
+                  title={`SGPA ${period.sgpa}`}
+                />
+                <span
+                  className="academic-bar academic-bar-cgpa"
+                  style={{ height: `${barHeightForGpa(cgpa)}%` }}
+                  title={`CGPA ${period.cgpa}`}
+                />
+              </div>
+              <strong>{period.semester}</strong>
+              <span>{period.academicYear}</span>
+            </div>
+          )
+        })}
+      </div>
+      <div className="academic-chart-legend">
+        <span><i className="legend-sgpa" /> SGPA</span>
+        <span><i className="legend-cgpa" /> CGPA</span>
+      </div>
+    </div>
+  )
+}
+
+function AcademicSummaryTable({
+  periods,
+  expandedPeriodIds,
+  onTogglePeriod,
+}: {
+  periods: AcademicSummaryPeriod[]
+  expandedPeriodIds: Set<string>
+  onTogglePeriod: (periodId: string) => void
+}) {
+  if (periods.length === 0) {
+    return null
+  }
+
+  return (
+    <div className="academic-summary-table table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" aria-label="Toggle semester detail" />
+            <th scope="col">Academic Year</th>
+            <th scope="col">Batch</th>
+            <th scope="col">Semester</th>
+            <th scope="col">Registration Date</th>
+            <th scope="col">Reg Remark</th>
+            <th scope="col">Reg Condition</th>
+            <th scope="col">SGPA</th>
+            <th scope="col">CGPA</th>
+            <th scope="col">Prev Status</th>
+            <th scope="col">Final Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {periods.map((period) => {
+            const expanded = expandedPeriodIds.has(period.id)
+            return (
+              <Fragment key={period.id}>
+                <tr className={expanded ? 'academic-summary-row is-expanded' : 'academic-summary-row'}>
+                  <td>
+                    <button
+                      type="button"
+                      className="summary-expand-btn"
+                      aria-expanded={expanded}
+                      aria-label={`${expanded ? 'Hide' : 'Show'} ${period.label} course detail`}
+                      onClick={() => onTogglePeriod(period.id)}
+                    >
+                      {expanded ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                    </button>
+                  </td>
+                  <td>{period.academicYear}</td>
+                  <td>{period.batch}</td>
+                  <td>{period.semester}</td>
+                  <td>{period.registrationDate}</td>
+                  <td>{period.regRemark}</td>
+                  <td>{period.regCondition}</td>
+                  <td>{period.sgpa}</td>
+                  <td>{period.cgpa}</td>
+                  <td>{period.prevStatus}</td>
+                  <td><span className={`status-pill ${statusClassFor(period.finalStatus)}`}>{period.finalStatus}</span></td>
+                </tr>
+                {expanded && (
+                  <tr className="academic-detail-row">
+                    <td colSpan={11}>
+                      <div className="academic-detail-shell">
+                        <div className="academic-detail-head">
+                          <strong>Detail Registration</strong>
+                          <span>{period.credits} registered credits / {period.courses.length} course{period.courses.length === 1 ? '' : 's'}</span>
+                        </div>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">Course Code</th>
+                              <th scope="col">Course Title</th>
+                              <th scope="col">Credit</th>
+                              <th scope="col">Letter Grade</th>
+                              <th scope="col">Grade Point</th>
+                              <th scope="col">Course Status</th>
+                              <th scope="col">Grade Remark</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {period.courses.map((course) => (
+                              <tr key={`${period.id}-${course.code}`}>
+                                <td>{course.code}</td>
+                                <td>{course.title}</td>
+                                <td>{course.credit}</td>
+                                <td>{course.letterGrade}</td>
+                                <td>{course.gradePoint}</td>
+                                <td>{course.courseStatus}</td>
+                                <td>{course.gradeRemark}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function comparePeriodLabels(a: string, b: string) {
+  return periodSortValue(a) - periodSortValue(b) || a.localeCompare(b)
+}
+
+function periodSortValue(label: string) {
+  const year = Number(label.match(/year\s*(\d+)/i)?.[1] ?? 0)
+  const semester = Number(label.match(/semester\s*(\d+)/i)?.[1] ?? 0)
+  const calendarYear = Number(label.match(/(20\d{2})/)?.[1] ?? 0)
+  return (calendarYear || year) * 10 + semester
+}
+
+function academicYearFor(label: string, batch: string | undefined, index: number) {
+  const academicYear = label.match(/20\d{2}\s*\/\s*20\d{2}/)?.[0]
+  if (academicYear) return academicYear.replace(/\s+/g, '')
+  const year = `${batch ?? ''} ${label}`.match(/year\s*(\d+)/i)?.[1]
+  if (year) return `Program Year ${year}`
+  return `Academic Period ${index + 1}`
+}
+
+function batchFor(batch: string | undefined, label: string) {
+  const year = `${batch ?? ''} ${label}`.match(/year\s*(\d+)/i)?.[1]
+  return year ?? batch ?? 'Not recorded'
+}
+
+function semesterFor(label: string) {
+  const semester = Number(label.match(/semester\s*(\d+)/i)?.[1] ?? 0)
+  if (semester === 1) return 'I'
+  if (semester === 2) return 'II'
+  if (semester === 3) return 'III'
+  return label
+}
+
+function registrationCondition(credits: number) {
+  if (credits === 0) return 'No load'
+  if (credits < 12) return 'Reduced Load'
+  if (credits > 22) return 'Overload'
+  return 'Normal Load'
+}
+
+function periodStatus(courses: AcademicSummaryCourse[], sgpa: number) {
+  const activeCourses = courses.filter((course) => course.courseStatus !== 'Dropped')
+  if (activeCourses.length === 0) return 'No Active Registration'
+  if (activeCourses.some((course) => course.letterGrade === 'Pending' || course.courseStatus !== 'Posted')) return 'Not Complete'
+  if (sgpa < 2) return 'Academic Warning'
+  return 'Pass'
+}
+
+function gradeRemarkFor(result: CourseResult) {
+  if (result.status === 'Dropped') return 'Dropped during registration'
+  if (!result.grade) return 'Grade not entered'
+  if (result.status === 'Posted') return 'Official posted result'
+  if (result.status === 'Approved') return 'Approved, waiting registrar posting'
+  if (result.status === 'Submitted') return 'Submitted for review'
+  if (result.status === 'Returned') return 'Returned for correction'
+  return 'Draft result'
+}
+
+function isLetterGrade(grade: string) {
+  return ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F'].includes(grade)
+}
+
+function gradePointFor(grade: string) {
+  switch (grade) {
+    case 'A+':
+    case 'A':
+      return 4
+    case 'A-':
+      return 3.7
+    case 'B+':
+      return 3.3
+    case 'B':
+      return 3
+    case 'B-':
+      return 2.7
+    case 'C+':
+      return 2.3
+    case 'C':
+      return 2
+    case 'D':
+      return 1
+    default:
+      return 0
+  }
+}
+
+function formatGpa(value: number) {
+  return value.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function formatQualityPoints(value: number) {
+  return value.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function barHeightForGpa(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return 6
+  return Math.max(8, Math.min(100, (value / 4) * 100))
+}
+
+function statusClassFor(status: string) {
+  const normalized = status.toLowerCase()
+  if (normalized === 'pass') return 'status-posted'
+  if (normalized.includes('complete')) return 'status-submitted'
+  if (normalized.includes('warning')) return 'status-returned'
+  if (normalized.includes('no active')) return 'status-dropped'
+  return ''
+}

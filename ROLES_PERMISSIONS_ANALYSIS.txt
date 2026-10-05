@@ -1,0 +1,566 @@
+================================================================================
+TRUSTNIL UNIVERSITY STUDENT PORTAL - ROLES & PERMISSIONS ANALYSIS
+================================================================================
+
+ANALYSIS DATE: June 1, 2026
+SCOPE: Complete role and permission mapping across frontend and backend
+
+================================================================================
+SECTION 1: ALL ROLES (9 TOTAL)
+================================================================================
+
+1. STUDENT
+   - Self-service user for academic operations
+   - Can view own profile, apply for placement, request transcripts
+   - Can view own results, graduation status, clearance status
+
+2. INSTRUCTOR
+   - Course instructor and grade submitter
+   - Can enter and submit course results for assigned courses
+   - Limited to grade entry operations
+
+3. REGISTRAR MANAGER
+   - Registrar office manager with FULL registrar authority
+   - Super-admin for all registrar operations
+   - Can manage staff, calendar, records, transcripts, graduation
+
+4. ADMISSION OFFICER
+   - Admissions processing and applicant document review
+   - Can view and decide on admission applications
+   - Can create student profiles for admitted applicants
+
+5. REGISTRATION OFFICER
+   - Semester registration, section enrollment, add/drop operations
+   - Can manage course enrollments and assign students to sections
+   - Can manage academic records
+
+6. RECORDS OFFICER
+   - Academic records, transcript processing, grade verification
+   - Can update records, verify grades, issue documents
+   - Can approve transcripts and graduation
+
+7. DEPARTMENT HEAD
+   - Department placement and capacity reviewer
+   - Can review placement applicants and approve course results
+   - Can assign students to course sections
+
+8. FINANCE OFFICER
+   - Finance clearance officer
+   - Can manage finance clearance queue
+   - Limited to clearance operations
+
+9. ADMIN
+   - System administrator with FULL system-wide authority
+   - Super-admin for ALL operations
+   - Can manage users, roles, permissions, audit logs, account requests
+
+================================================================================
+SECTION 2: ALL PERMISSIONS (24 TOTAL)
+================================================================================
+
+STUDENT PERMISSIONS (2):
+  ✓ student:read_own
+  ✓ student:apply_placement
+
+INSTRUCTOR PERMISSIONS (1):
+  ✓ instructor:enter_grades
+
+REGISTRAR PERMISSIONS (6):
+  ✓ registrar:manage_records
+  ✓ registrar:post_grades
+  ✓ registrar:approve_transcript
+  ✓ registrar:approve_graduation
+  ✓ registrar:manage_staff
+  ✓ registrar:manage_calendar
+
+ADMISSION PERMISSIONS (3):
+  ✓ admission:view_applications
+  ✓ admission:decide_applications
+  ✓ admission:create_student_profiles
+
+REGISTRATION PERMISSIONS (2):
+  ✓ registration:manage_enrollment
+  ✓ registration:assign_sections
+
+RECORDS PERMISSIONS (3):
+  ✓ records:update_records
+  ✓ records:verify_grades
+  ✓ records:issue_documents
+
+DEPARTMENT PERMISSIONS (2):
+  ✓ department:review_placement
+  ✓ department:approve_grades
+
+FINANCE PERMISSIONS (1):
+  ✓ finance:manage_clearance
+
+STRUCTURE PERMISSIONS (1):
+  ✓ structure:manage_academic_units
+
+ADMIN PERMISSIONS (3):
+  ✓ admin:manage_users
+  ✓ admin:view_audit_logs
+  ✓ admin:approve_account_requests
+
+SYSTEM PERMISSIONS (1):
+  ✓ notifications:view
+
+================================================================================
+SECTION 3: ROLE-PERMISSION MATRIX
+================================================================================
+
+ROLE                    | PERMISSIONS (Count)
+-----------------------+--------------------------------------------------
+Student                 | student:read_own, student:apply_placement, 
+                        | notifications:view (3)
+
+Instructor              | instructor:enter_grades, notifications:view (2)
+
+Registrar Manager       | registrar:manage_records, registrar:post_grades,
+                        | registrar:approve_transcript, 
+                        | registrar:approve_graduation, registrar:manage_staff,
+                        | registrar:manage_calendar, registration:manage_enrollment,
+                        | registration:assign_sections, records:update_records,
+                        | records:verify_grades, records:issue_documents,
+                        | admission:view_applications, 
+                        | admission:decide_applications,
+                        | admission:create_student_profiles,
+                        | structure:manage_academic_units,
+                        | notifications:view (16)
+
+Admission Officer       | admission:view_applications, 
+                        | admission:decide_applications,
+                        | admission:create_student_profiles,
+                        | notifications:view (4)
+
+Registration Officer    | registration:manage_enrollment,
+                        | registration:assign_sections,
+                        | registrar:manage_records, notifications:view (4)
+
+Records Officer         | records:update_records, records:verify_grades,
+                        | records:issue_documents, registrar:post_grades,
+                        | registrar:approve_transcript,
+                        | registrar:approve_graduation,
+                        | notifications:view (7)
+
+Department Head         | department:review_placement, department:approve_grades,
+                        | registration:assign_sections,
+                        | notifications:view (4)
+
+Finance Officer         | finance:manage_clearance, notifications:view (2)
+
+Admin                   | ALL 24 PERMISSIONS (24)
+
+================================================================================
+SECTION 4: OVERLAP & DUPLICATION ANALYSIS
+================================================================================
+
+CRITICAL OVERLAPS IDENTIFIED:
+
+1. REGISTRAR MANAGER vs ADMIN
+   ├─ Overlap: Registrar Manager has 16 permissions, Admin has ALL 24
+   ├─ Redundancy: Registrar Manager is essentially a "Registrar Admin"
+   ├─ Issue: Admin can do everything Registrar Manager can do + more
+   └─ Recommendation: Consider if Registrar Manager is needed or if it should
+                      be a specialized admin role
+
+2. REGISTRAR MANAGER vs RECORDS OFFICER
+   ├─ Shared Permissions:
+   │  ├─ records:update_records
+   │  ├─ records:verify_grades
+   │  ├─ records:issue_documents
+   │  ├─ registrar:post_grades
+   │  ├─ registrar:approve_transcript
+   │  └─ registrar:approve_graduation
+   ├─ Registrar Manager has 9 additional permissions
+   └─ Issue: Records Officer is a subset of Registrar Manager
+
+3. REGISTRAR MANAGER vs ADMISSION OFFICER
+   ├─ Shared Permissions:
+   │  ├─ admission:view_applications
+   │  ├─ admission:decide_applications
+   │  └─ admission:create_student_profiles
+   ├─ Registrar Manager has 13 additional permissions
+   └─ Issue: Admission Officer is a subset of Registrar Manager
+
+4. REGISTRAR MANAGER vs REGISTRATION OFFICER
+   ├─ Shared Permissions:
+   │  ├─ registration:manage_enrollment
+   │  ├─ registration:assign_sections
+   │  └─ registrar:manage_records
+   ├─ Registrar Manager has 13 additional permissions
+   └─ Issue: Registration Officer is a subset of Registrar Manager
+
+5. REGISTRAR MANAGER vs DEPARTMENT HEAD
+   ├─ Shared Permissions:
+   │  └─ registration:assign_sections
+   ├─ Registrar Manager has 15 additional permissions
+   └─ Issue: Minimal overlap, but Department Head can assign sections
+
+6. RECORDS OFFICER vs REGISTRAR MANAGER
+   ├─ Records Officer has 7 permissions
+   ├─ Registrar Manager has all 7 + 9 more
+   └─ Issue: Records Officer is completely contained within Registrar Manager
+
+7. ADMISSION OFFICER vs REGISTRAR MANAGER
+   ├─ Admission Officer has 4 permissions
+   ├─ Registrar Manager has all 4 + 12 more
+   └─ Issue: Admission Officer is completely contained within Registrar Manager
+
+8. REGISTRATION OFFICER vs REGISTRAR MANAGER
+   ├─ Registration Officer has 4 permissions
+   ├─ Registrar Manager has all 4 + 12 more
+   └─ Issue: Registration Officer is completely contained within Registrar Manager
+
+PERMISSION DUPLICATION:
+
+1. registrar:manage_records
+   ├─ Assigned to: Registrar Manager, Registration Officer
+   ├─ Issue: Both roles can manage records
+   └─ Clarification Needed: Should Registration Officer have this?
+
+2. registration:assign_sections
+   ├─ Assigned to: Registrar Manager, Registration Officer, Department Head
+   ├─ Issue: Three roles can assign sections
+   └─ Clarification Needed: Should Department Head have this?
+
+3. notifications:view
+   ├─ Assigned to: ALL 9 ROLES
+   ├─ Issue: Universal permission, not really a permission
+   └─ Recommendation: Remove from permission system (make it default)
+
+================================================================================
+SECTION 5: FRONTEND vs BACKEND ALIGNMENT
+================================================================================
+
+FRONTEND NAVIGATION ACCESS (from src/app/navigation.ts):
+
+Student:
+  ├─ overview (summary only)
+  ├─ admission (My Application)
+  ├─ placement (Rankings)
+  ├─ records (My Profile, Academic History)
+  ├─ results (My Results)
+  ├─ transcript (Request Queue, Transcript View)
+  ├─ graduation (My Clearance, Graduation Eligibility)
+  └─ account (Profile, Security)
+
+Instructor:
+  ├─ overview (summary only)
+  ├─ results (Grade Entry)
+  └─ account (Profile, Security)
+
+Registrar Manager:
+  ├─ overview (summary, analytics)
+  ├─ admission (all sub-items)
+  ├─ structure (all sub-items)
+  ├─ placement (all sub-items)
+  ├─ records (all sub-items)
+  ├─ results (all sub-items)
+  ├─ transcript (all sub-items)
+  ├─ graduation (all sub-items)
+  └─ account (Profile, Security)
+
+Admission Officer:
+  ├─ overview (summary, analytics)
+  ├─ admission (Applicant Queue, Document Verification, Registration Settings)
+  ├─ placement (Rankings, Screening Criteria)
+  ├─ records (Student Directory, Academic History)
+  └─ account (Profile, Security)
+
+Registration Officer:
+  ├─ overview (summary, analytics)
+  ├─ structure (Curriculum)
+  ├─ records (Student Directory, Academic History)
+  ├─ results (Sections & Enrollment, Approval Queue, Registrar Posting)
+  └─ account (Profile, Security)
+
+Records Officer:
+  ├─ overview (summary, analytics)
+  ├─ records (Student Directory, Profile Management, Academic History)
+  ├─ results (Approval Queue, Registrar Posting)
+  ├─ transcript (Request Queue, Transcript View)
+  ├─ graduation (Clearance Queue, Graduation Eligibility)
+  └─ account (Profile, Security)
+
+Department Head:
+  ├─ overview (summary, analytics)
+  ├─ structure (Curriculum)
+  ├─ placement (Rankings, Screening Criteria)
+  ├─ records (Student Directory, Staff Records, Academic History)
+  ├─ results (Sections & Enrollment, Approval Queue)
+  └─ account (Profile, Security)
+
+Finance Officer:
+  ├─ overview (summary, analytics)
+  ├─ graduation (Clearance Queue)
+  └─ account (Profile, Security)
+
+Admin:
+  ├─ overview (summary, analytics)
+  ├─ admin (User Accounts, Roles & Permissions, Audit Logs, System Settings)
+  └─ account (Profile, Security)
+
+ALIGNMENT ISSUES:
+
+1. Admin Role Missing from Frontend Navigation
+   ├─ Issue: Admin role exists in backend but has no frontend navigation mapping
+   ├─ Impact: Admin users cannot access admin panel through navigation
+   └─ Fix: Add admin role to roleAccess mapping in navigation.ts
+
+2. Registrar Manager Dominance
+   ├─ Issue: Registrar Manager has access to almost all views
+   ├─ Impact: Difficult to distinguish from Admin role
+   └─ Recommendation: Review if this is intentional
+
+3. Department Head Permissions Mismatch
+   ├─ Issue: Frontend shows Department Head can access "Curriculum" and 
+   │         "Screening Criteria" but backend doesn't explicitly grant these
+   ├─ Impact: Potential security gap or frontend over-promising
+   └─ Fix: Verify backend permissions match frontend navigation
+
+================================================================================
+SECTION 6: RECOMMENDATIONS
+================================================================================
+
+IMMEDIATE ACTIONS (High Priority):
+
+1. ADD ADMIN TO FRONTEND NAVIGATION
+   ├─ File: src/app/navigation.ts
+   ├─ Action: Add 'admin' to roleAccess['Admin']
+   ├─ Current: Admin: ['overview', 'admin', 'account']
+   └─ Status: Already correct, but verify it's working
+
+2. REMOVE notifications:view FROM PERMISSION SYSTEM
+   ├─ Reason: It's assigned to ALL 9 roles, making it meaningless
+   ├─ Action: Make notifications a default feature, not a permission
+   ├─ Impact: Simplifies permission matrix from 24 to 23 permissions
+   └─ Files: Update all migrations and role_permissions
+
+3. CLARIFY registrar:manage_records ASSIGNMENT
+   ├─ Current: Assigned to Registrar Manager and Registration Officer
+   ├─ Question: Should Registration Officer have this?
+   ├─ Options:
+   │  a) Remove from Registration Officer (keep only Registrar Manager)
+   │  b) Rename to something more specific (e.g., registrar:manage_enrollment_records)
+   │  c) Document that both roles need this for their workflows
+   └─ Recommendation: Option (c) - document the shared responsibility
+
+4. CLARIFY registration:assign_sections ASSIGNMENT
+   ├─ Current: Assigned to Registrar Manager, Registration Officer, Department Head
+   ├─ Question: Should Department Head have this?
+   ├─ Options:
+   │  a) Remove from Department Head (keep only Registrar Manager, Registration Officer)
+   │  b) Rename to something more specific (e.g., registration:assign_sections_to_department)
+   │  c) Document that all three roles need this for their workflows
+   └─ Recommendation: Option (c) - document the shared responsibility
+
+MEDIUM PRIORITY ACTIONS:
+
+5. CONSOLIDATE REGISTRAR SUBROLES
+   ├─ Current State: 4 registrar subroles (Manager, Admission Officer, 
+   │                 Registration Officer, Records Officer)
+   ├─ Issue: Registrar Manager is a superset of the other three
+   ├─ Options:
+   │  a) Keep as-is (allows fine-grained delegation)
+   │  b) Remove Registrar Manager and use Admin for super-admin registrar tasks
+   │  c) Rename Registrar Manager to "Registrar Admin" for clarity
+   ├─ Recommendation: Option (a) - keep as-is for organizational flexibility
+   │                  but document the hierarchy clearly
+
+6. VERIFY DEPARTMENT HEAD PERMISSIONS
+   ├─ Issue: Frontend navigation suggests more permissions than backend grants
+   ├─ Action: Audit all Department Head endpoints in backend
+   ├─ Files to Check:
+   │  ├─ services/api-gateway/internal/handler/
+   │  ├─ services/api-gateway/internal/middleware/auth.go
+   │  └─ services/api-gateway/internal/routes/
+   └─ Recommendation: Ensure backend permission checks match frontend promises
+
+7. DOCUMENT PERMISSION HIERARCHY
+   ├─ Create a clear hierarchy showing:
+   │  ├─ Admin (super-admin, all permissions)
+   │  ├─ Registrar Manager (registrar super-admin)
+   │  │  ├─ Admission Officer (subset)
+   │  │  ├─ Registration Officer (subset)
+   │  │  └─ Records Officer (subset)
+   │  ├─ Department Head (independent)
+   │  ├─ Finance Officer (independent)
+   │  ├─ Instructor (independent)
+   │  └─ Student (independent)
+   └─ Recommendation: Add this to project documentation
+
+LOW PRIORITY ACTIONS:
+
+8. CONSIDER ROLE CONSOLIDATION (Future)
+   ├─ Current: 9 roles
+   ├─ Potential Consolidation:
+   │  ├─ Merge Admission Officer + Registration Officer + Records Officer 
+   │  │  into "Registrar Staff" with permission-based access
+   │  ├─ Keep Registrar Manager as "Registrar Admin"
+   │  └─ Result: 6 roles instead of 9
+   ├─ Pros: Simpler role management, easier to understand
+   ├─ Cons: Less granular control, might not match org structure
+   └─ Recommendation: Defer until organizational structure is finalized
+
+9. IMPLEMENT ROLE-BASED AUDIT LOGGING
+   ├─ Current: Audit logs exist but don't track role-based access
+   ├─ Recommendation: Log which role performed each action
+   ├─ Benefit: Better compliance and security tracking
+   └─ Files: services/api-gateway/internal/store/
+
+10. ADD PERMISSION DESCRIPTIONS TO FRONTEND
+    ├─ Current: Permissions exist but aren't visible in UI
+    ├─ Recommendation: Add permission descriptions to admin panel
+    ├─ Benefit: Admins can understand what each permission does
+    └─ Files: src/features/admin/
+
+================================================================================
+SECTION 7: PERMISSION SUMMARY TABLE
+================================================================================
+
+PERMISSION CODE                    | ROLES (Count) | DESCRIPTION
+-----------------------------------+---------------+----------------------------------
+student:read_own                   | 2             | Student, Admin
+student:apply_placement            | 2             | Student, Admin
+instructor:enter_grades            | 2             | Instructor, Admin
+registrar:manage_records           | 3             | Registrar Manager, Registration Officer, Admin
+registrar:post_grades              | 3             | Registrar Manager, Records Officer, Admin
+registrar:approve_transcript       | 3             | Registrar Manager, Records Officer, Admin
+registrar:approve_graduation       | 3             | Registrar Manager, Records Officer, Admin
+registrar:manage_staff             | 2             | Registrar Manager, Admin
+registrar:manage_calendar          | 2             | Registrar Manager, Admin
+admission:view_applications        | 3             | Registrar Manager, Admission Officer, Admin
+admission:decide_applications      | 3             | Registrar Manager, Admission Officer, Admin
+admission:create_student_profiles  | 3             | Registrar Manager, Admission Officer, Admin
+registration:manage_enrollment     | 3             | Registrar Manager, Registration Officer, Admin
+registration:assign_sections       | 4             | Registrar Manager, Registration Officer, Department Head, Admin
+records:update_records             | 3             | Registrar Manager, Records Officer, Admin
+records:verify_grades              | 3             | Registrar Manager, Records Officer, Admin
+records:issue_documents            | 3             | Registrar Manager, Records Officer, Admin
+department:review_placement        | 2             | Department Head, Admin
+department:approve_grades          | 2             | Department Head, Admin
+finance:manage_clearance           | 2             | Finance Officer, Admin
+structure:manage_academic_units    | 2             | Registrar Manager, Admin
+admin:manage_users                 | 1             | Admin
+admin:view_audit_logs              | 1             | Admin
+admin:approve_account_requests     | 1             | Admin
+notifications:view                 | 9             | ALL ROLES (universal)
+
+================================================================================
+SECTION 8: PERMISSION DISTRIBUTION ANALYSIS
+================================================================================
+
+PERMISSIONS BY FREQUENCY:
+
+Universal (9 roles):
+  └─ notifications:view
+
+Highly Distributed (4 roles):
+  └─ registration:assign_sections
+
+Moderately Distributed (3 roles):
+  ├─ registrar:manage_records
+  ├─ registrar:post_grades
+  ├─ registrar:approve_transcript
+  ├─ registrar:approve_graduation
+  ├─ admission:view_applications
+  ├─ admission:decide_applications
+  ├─ admission:create_student_profiles
+  ├─ registration:manage_enrollment
+  ├─ records:update_records
+  ├─ records:verify_grades
+  └─ records:issue_documents
+
+Specialized (2 roles):
+  ├─ student:read_own
+  ├─ student:apply_placement
+  ├─ instructor:enter_grades
+  ├─ registrar:manage_staff
+  ├─ registrar:manage_calendar
+  ├─ department:review_placement
+  ├─ department:approve_grades
+  ├─ finance:manage_clearance
+  └─ structure:manage_academic_units
+
+Exclusive (1 role):
+  ├─ admin:manage_users
+  ├─ admin:view_audit_logs
+  └─ admin:approve_account_requests
+
+================================================================================
+SECTION 9: SECURITY CONSIDERATIONS
+================================================================================
+
+POTENTIAL SECURITY ISSUES:
+
+1. REGISTRAR MANAGER SCOPE
+   ├─ Issue: Registrar Manager has 16 permissions (67% of all permissions)
+   ├─ Risk: Single compromised Registrar Manager account = major breach
+   ├─ Mitigation: Implement multi-factor authentication for Registrar Manager
+   └─ Status: Needs implementation
+
+2. ADMIN ROLE SCOPE
+   ├─ Issue: Admin has ALL 24 permissions (100%)
+   ├─ Risk: Single compromised Admin account = complete system compromise
+   ├─ Mitigation: Implement multi-factor authentication, audit logging, IP restrictions
+   └─ Status: Needs implementation
+
+3. DEPARTMENT HEAD PERMISSIONS
+   ├─ Issue: Department Head can assign students to sections
+   ├─ Risk: Department Head could manipulate student assignments
+   ├─ Mitigation: Implement approval workflow for section assignments
+   └─ Status: Needs verification
+
+4. FINANCE OFFICER SCOPE
+   ├─ Issue: Finance Officer only has finance:manage_clearance
+   ├─ Risk: Limited permissions reduce risk, but verify they can't bypass clearance
+   ├─ Mitigation: Implement audit logging for all clearance decisions
+   └─ Status: Needs verification
+
+5. INSTRUCTOR PERMISSIONS
+   ├─ Issue: Instructor can enter grades
+   ├─ Risk: Instructor could manipulate student grades
+   ├─ Mitigation: Implement grade approval workflow (already exists: Submitted → Approved → Posted)
+   └─ Status: Already implemented
+
+================================================================================
+SECTION 10: CONCLUSION
+================================================================================
+
+SUMMARY:
+
+The TrustNIL University Student Portal has a well-structured role-based access
+control system with 9 roles and 24 permissions. The system is hierarchical with:
+
+- Admin as the system-wide super-admin
+- Registrar Manager as the registrar super-admin
+- Specialized roles (Admission Officer, Registration Officer, Records Officer) 
+  as subsets of Registrar Manager
+- Independent roles (Department Head, Finance Officer, Instructor, Student)
+
+KEY FINDINGS:
+
+✓ Strengths:
+  ├─ Clear role hierarchy
+  ├─ Fine-grained permission control
+  ├─ Good separation of concerns for independent roles
+  └─ Comprehensive permission coverage
+
+⚠ Issues:
+  ├─ notifications:view is universal (not a real permission)
+  ├─ Some permission overlap between roles
+  ├─ Frontend navigation may not fully align with backend permissions
+  └─ Admin role missing from frontend navigation mapping
+
+NEXT STEPS:
+
+1. Implement recommendations from Section 6
+2. Verify backend permission checks match frontend navigation
+3. Add multi-factor authentication for high-privilege roles
+4. Document permission hierarchy for team reference
+5. Implement comprehensive audit logging for all role-based actions
+
+================================================================================
+END OF ANALYSIS
+================================================================================

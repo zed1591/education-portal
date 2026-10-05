@@ -1,0 +1,616 @@
+================================================================================
+INTEGRATION GUIDE - MULTI-LANGUAGE SUPPORT (i18n)
+================================================================================
+
+This guide explains how to integrate the new multi-language support system
+into the TrustNIL University Student Portal.
+
+================================================================================
+SECTION 1: QUICK START
+================================================================================
+
+STEP 1: Import the Language Selector Component
+
+In your header/navigation component (e.g., PortalLayout.tsx):
+
+```typescript
+import { LanguageSelector } from '@/components/ui/LanguageSelector'
+
+export function PortalLayout({ children }: { children: ReactNode }) {
+  return (
+    <div className="portal-layout">
+      <header className="portal-header">
+        <div className="header-content">
+          {/* Existing header content */}
+        </div>
+        <LanguageSelector variant="dropdown" />
+      </header>
+      <main>{children}</main>
+    </div>
+  )
+}
+```
+
+STEP 2: Use Translations in Components
+
+In any component that needs translations:
+
+```typescript
+import { useTranslation } from '@/lib/i18n'
+
+export function MyComponent() {
+  const { t } = useTranslation()
+  
+  return (
+    <div>
+      <h1>{t('common.appName')}</h1>
+      <button>{t('common.save')}</button>
+    </div>
+  )
+}
+```
+
+STEP 3: Test Language Switching
+
+1. Run the app: npm run dev
+2. Click the language selector
+3. Choose a different language
+4. Verify all text updates
+5. Refresh the page - language should persist
+
+================================================================================
+SECTION 2: DETAILED INTEGRATION STEPS
+================================================================================
+
+STEP 1: Update PortalLayout Component
+
+File: src/components/layout/PortalLayout.tsx
+
+Add import:
+```typescript
+import { LanguageSelector } from '../ui/LanguageSelector'
+```
+
+Add to header (after existing header content):
+```typescript
+<div className="header-right">
+  <LanguageSelector variant="dropdown" showLabel={true} />
+  {/* Other header items */}
+</div>
+```
+
+STEP 2: Update LoginPage Component
+
+File: src/features/auth/LoginPage.tsx
+
+Add import:
+```typescript
+import { useTranslation } from '@/lib/i18n'
+```
+
+Replace hardcoded strings with translations:
+```typescript
+// Before:
+<h1>Login</h1>
+<label>Username</label>
+<button>Sign In</button>
+
+// After:
+const { t } = useTranslation()
+<h1>{t('auth.login')}</h1>
+<label>{t('auth.username')}</label>
+<button>{t('auth.signIn')}</button>
+```
+
+STEP 3: Update AccountSetupPage Component
+
+File: src/features/auth/AccountSetupPage.tsx
+
+Add import:
+```typescript
+import { useTranslation } from '@/lib/i18n'
+```
+
+Replace hardcoded strings:
+```typescript
+const { t } = useTranslation()
+
+// Use translations for:
+// - Page title: t('auth.accountSetup')
+// - Password label: t('auth.newPassword')
+// - Requirements: t('auth.passwordRequirements')
+// - Buttons: t('common.save'), t('common.cancel')
+```
+
+STEP 4: Update DashboardPage Component
+
+File: src/features/dashboard/DashboardPage.tsx
+
+Add import:
+```typescript
+import { useTranslation } from '@/lib/i18n'
+```
+
+Replace hardcoded strings:
+```typescript
+const { t } = useTranslation()
+
+// Use translations for:
+// - Welcome: t('dashboard.welcome')
+// - Overview: t('dashboard.overview')
+// - Statistics: t('dashboard.statistics')
+// - All labels and headings
+```
+
+STEP 5: Update Navigation Component
+
+File: src/app/navigation.ts
+
+Add translations to navigation items:
+```typescript
+// This is already done in the translation files
+// Just reference them in components using:
+const { t } = useTranslation()
+const label = t('navigation.dashboard')
+```
+
+STEP 6: Update All Feature Pages
+
+For each feature page (Admission, Structure, Placement, etc.):
+
+1. Add import:
+   ```typescript
+   import { useTranslation } from '@/lib/i18n'
+   ```
+
+2. Use in component:
+   ```typescript
+   const { t } = useTranslation()
+   ```
+
+3. Replace all hardcoded strings with t() calls
+
+STEP 7: Update UI Components
+
+For reusable UI components (Button, Input, Select, etc.):
+
+Add import:
+```typescript
+import { useTranslation } from '@/lib/i18n'
+```
+
+Use for default labels:
+```typescript
+export function Button({ children, ...props }: ButtonProps) {
+  const { t } = useTranslation()
+  
+  return (
+    <button {...props}>
+      {children || t('common.submit')}
+    </button>
+  )
+}
+```
+
+STEP 8: Update Error Messages
+
+For error handling:
+
+```typescript
+import { useTranslation } from '@/lib/i18n'
+
+export function ErrorBoundary({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
+  
+  return (
+    <ErrorBoundaryComponent
+      fallback={
+        <div>
+          <h1>{t('errors.serverError')}</h1>
+          <p>{t('errors.contactSupport')}</p>
+        </div>
+      }
+    >
+      {children}
+    </ErrorBoundaryComponent>
+  )
+}
+```
+
+================================================================================
+SECTION 3: TRANSLATION KEY REFERENCE
+================================================================================
+
+COMMON KEYS:
+  common.appName - Application name
+  common.language - Language label
+  common.loading - Loading message
+  common.error - Error label
+  common.success - Success label
+  common.save - Save button
+  common.delete - Delete button
+  common.cancel - Cancel button
+  common.submit - Submit button
+  common.logout - Logout button
+
+AUTHENTICATION KEYS:
+  auth.login - Login page title
+  auth.username - Username label
+  auth.password - Password label
+  auth.signIn - Sign in button
+  auth.invalidCredentials - Invalid credentials message
+  auth.accountSetup - Account setup title
+  auth.changePassword - Change password title
+  auth.passwordRequirements - Password requirements title
+
+ROLE KEYS:
+  roles.student - Student role name
+  roles.instructor - Instructor role name
+  roles.registrarManager - Registrar Manager role name
+  roles.admin - Admin role name
+  (and more for each role)
+
+PERMISSION KEYS:
+  permissions.student_read_own - Permission description
+  permissions.instructor_enter_grades - Permission description
+  (and more for each permission)
+
+NAVIGATION KEYS:
+  navigation.dashboard - Dashboard menu item
+  navigation.admissions - Admissions menu item
+  navigation.placement - Placement menu item
+  (and more for each menu item)
+
+DASHBOARD KEYS:
+  dashboard.welcome - Welcome message
+  dashboard.overview - Overview section
+  dashboard.statistics - Statistics section
+
+FORM KEYS:
+  forms.fillRequired - Fill required fields message
+  forms.validationError - Validation error message
+  forms.submitSuccess - Submit success message
+  forms.submitError - Submit error message
+
+TABLE KEYS:
+  table.actions - Actions column header
+  table.view - View action
+  table.edit - Edit action
+  table.delete - Delete action
+  table.noRecords - No records message
+
+ERROR KEYS:
+  errors.notFound - Not found error
+  errors.unauthorized - Unauthorized error
+  errors.serverError - Server error
+  errors.networkError - Network error
+
+================================================================================
+SECTION 4: ADDING NEW TRANSLATIONS
+================================================================================
+
+WHEN YOU ADD A NEW FEATURE:
+
+1. Identify all user-facing strings
+2. Create translation keys (use dot notation)
+3. Add to all 4 translation files:
+   - src/lib/i18n/translations/en.json
+   - src/lib/i18n/translations/am.json
+   - src/lib/i18n/translations/om.json
+   - src/lib/i18n/translations/sid.json
+
+EXAMPLE: Adding a new feature "Reports"
+
+1. Create keys in en.json:
+   ```json
+   {
+     "navigation": {
+       "reports": "Reports"
+     },
+     "reports": {
+       "title": "Reports",
+       "generate": "Generate Report",
+       "export": "Export Report",
+       "noData": "No reports available"
+     }
+   }
+   ```
+
+2. Add same keys to am.json, om.json, sid.json with translations
+
+3. Use in component:
+   ```typescript
+   const { t } = useTranslation()
+   <h1>{t('reports.title')}</h1>
+   <button>{t('reports.generate')}</button>
+   ```
+
+TRANSLATION GUIDELINES:
+
+✓ Use consistent key structure
+✓ Keep translations concise
+✓ Avoid hardcoding numbers/dates
+✓ Use placeholders for dynamic content
+✓ Test in all languages
+✓ Get native speaker review
+
+================================================================================
+SECTION 5: LANGUAGE SELECTOR PLACEMENT
+================================================================================
+
+RECOMMENDED PLACEMENTS:
+
+1. Header (Primary)
+   - Top right corner
+   - Always visible
+   - Easy access
+   - Recommended for main layout
+
+2. Footer (Secondary)
+   - Bottom of page
+   - Less prominent
+   - Good for backup
+   - Recommended for login page
+
+3. Settings Menu (Tertiary)
+   - User account settings
+   - Less discoverable
+   - Good for advanced users
+   - Recommended for account page
+
+IMPLEMENTATION EXAMPLES:
+
+Header Placement:
+```typescript
+<header className="portal-header">
+  <div className="header-left">
+    <Logo />
+  </div>
+  <div className="header-right">
+    <LanguageSelector variant="dropdown" />
+    <UserMenu />
+  </div>
+</header>
+```
+
+Footer Placement:
+```typescript
+<footer className="portal-footer">
+  <div className="footer-content">
+    <p>&copy; 2026 TrustNIL University</p>
+    <LanguageSelector variant="inline" />
+  </div>
+</footer>
+```
+
+Settings Placement:
+```typescript
+<div className="settings-panel">
+  <h2>Settings</h2>
+  <div className="setting-item">
+    <label>Language</label>
+    <LanguageSelector variant="dropdown" showLabel={false} />
+  </div>
+</div>
+```
+
+================================================================================
+SECTION 6: TESTING TRANSLATIONS
+================================================================================
+
+MANUAL TESTING:
+
+1. Test each language:
+   - Switch to English
+   - Switch to Amharic
+   - Switch to Oromo
+   - Switch to Sidama
+
+2. Test persistence:
+   - Switch language
+   - Refresh page
+   - Verify language persists
+
+3. Test all pages:
+   - Login page
+   - Dashboard
+   - All feature pages
+   - Admin pages
+
+4. Test edge cases:
+   - Very long translations
+   - Special characters
+   - Numbers and dates
+   - Links and buttons
+
+AUTOMATED TESTING:
+
+```typescript
+import { render, screen } from '@testing-library/react'
+import { useTranslation } from '@/lib/i18n'
+
+describe('Translations', () => {
+  it('should translate common keys', () => {
+    const { t } = useTranslation()
+    expect(t('common.appName')).toBeDefined()
+    expect(t('auth.login')).toBeDefined()
+  })
+
+  it('should switch languages', () => {
+    const { t, setLanguage } = useTranslation()
+    setLanguage('am')
+    expect(t('common.appName')).toBe('ትራስትኒል ዩኒቨርሲቲ ፖርታል')
+  })
+
+  it('should persist language', () => {
+    const { setLanguage } = useTranslation()
+    setLanguage('om')
+    expect(localStorage.getItem('language')).toBe('om')
+  })
+})
+```
+
+================================================================================
+SECTION 7: PERFORMANCE CONSIDERATIONS
+================================================================================
+
+OPTIMIZATION TIPS:
+
+1. Lazy load translations
+   - Only load active language
+   - Load others on demand
+   - Reduces initial bundle size
+
+2. Cache translations
+   - Cache in localStorage
+   - Cache in memory
+   - Avoid repeated lookups
+
+3. Memoize components
+   - Memoize LanguageSelector
+   - Memoize translated components
+   - Prevent unnecessary re-renders
+
+4. Code splitting
+   - Split translations by feature
+   - Load feature translations on demand
+   - Reduces initial load time
+
+IMPLEMENTATION:
+
+```typescript
+// Lazy load translations
+const translations = {
+  en: () => import('./translations/en.json'),
+  am: () => import('./translations/am.json'),
+  om: () => import('./translations/om.json'),
+  sid: () => import('./translations/sid.json'),
+}
+
+// Memoize component
+export const LanguageSelector = memo(function LanguageSelector(props) {
+  // Component code
+})
+
+// Cache translations
+const translationCache = new Map()
+function getCachedTranslation(lang, key) {
+  const cacheKey = `${lang}:${key}`
+  if (!translationCache.has(cacheKey)) {
+    translationCache.set(cacheKey, getTranslationValue(translations[lang], key))
+  }
+  return translationCache.get(cacheKey)
+}
+```
+
+================================================================================
+SECTION 8: TROUBLESHOOTING
+================================================================================
+
+COMMON ISSUES:
+
+1. Translations not showing
+   - Check key spelling
+   - Verify key exists in all language files
+   - Check console for errors
+   - Verify useTranslation hook is called
+
+2. Language not persisting
+   - Check localStorage is enabled
+   - Check browser privacy settings
+   - Verify setStoredLanguage is called
+   - Check for localStorage quota
+
+3. Wrong language displayed
+   - Check browser language setting
+   - Check localStorage value
+   - Clear browser cache
+   - Check for conflicting language settings
+
+4. Performance issues
+   - Check bundle size
+   - Profile with DevTools
+   - Check for unnecessary re-renders
+   - Verify memoization is working
+
+DEBUGGING:
+
+```typescript
+// Check current language
+const { language } = useTranslation()
+console.log('Current language:', language)
+
+// Check translation value
+const { t } = useTranslation()
+console.log('Translation:', t('common.appName'))
+
+// Check localStorage
+console.log('Stored language:', localStorage.getItem('language'))
+
+// Check browser language
+console.log('Browser language:', navigator.language)
+```
+
+================================================================================
+SECTION 9: DEPLOYMENT CHECKLIST
+================================================================================
+
+BEFORE DEPLOYMENT:
+
+✓ All translation files complete
+✓ All pages updated with translations
+✓ Language selector integrated
+✓ Tested in all languages
+✓ Tested language persistence
+✓ Tested on mobile devices
+✓ Tested in all browsers
+✓ Performance tested
+✓ Accessibility verified
+✓ No console errors
+
+DEPLOYMENT:
+
+✓ Deploy translation files
+✓ Deploy i18n module
+✓ Deploy LanguageSelector component
+✓ Deploy updated components
+✓ Test in production
+✓ Monitor for issues
+
+POST-DEPLOYMENT:
+
+✓ Monitor translation accuracy
+✓ Collect user feedback
+✓ Track language usage
+✓ Plan for additional languages
+✓ Update documentation
+
+================================================================================
+SECTION 10: SUPPORT & RESOURCES
+================================================================================
+
+DOCUMENTATION:
+- src/lib/i18n/languages.ts - Language configuration
+- src/lib/i18n/useTranslation.ts - Translation hook
+- src/components/ui/LanguageSelector.tsx - Language selector component
+
+TRANSLATION FILES:
+- src/lib/i18n/translations/en.json - English
+- src/lib/i18n/translations/am.json - Amharic
+- src/lib/i18n/translations/om.json - Oromo
+- src/lib/i18n/translations/sid.json - Sidama
+
+EXAMPLES:
+- See LoginPage.tsx for authentication translations
+- See DashboardPage.tsx for dashboard translations
+- See LanguageSelector.tsx for component usage
+
+SUPPORT:
+- Check console for error messages
+- Review translation files for missing keys
+- Test in all supported languages
+- Contact development team for issues
+
+================================================================================
+END OF INTEGRATION GUIDE
+================================================================================

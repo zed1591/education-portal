@@ -1,0 +1,1596 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"trustnil-portal/services/api-gateway/internal/domain"
+)
+
+type memoryAccount struct {
+	User     domain.User
+	Password string
+}
+
+type MemoryStore struct {
+	mu                    sync.RWMutex
+	usersByID             map[string]domain.User
+	accountsByUsername    map[string]memoryAccount
+	students              map[string]domain.StudentProfile
+	academicUnits         []domain.AcademicUnit
+	academicYears         []domain.AcademicYear
+	placementOptions      []domain.PlacementOption
+	placementApplications map[string]domain.PlacementApplication
+	placementRankings     []domain.PlacementRanking
+	transcripts           map[string]domain.Transcript
+	transcriptRequests    map[string]domain.TranscriptRequest
+	issuedDocuments       map[string]domain.IssuedDocument
+	courseSections        map[string]domain.CourseSection
+	courseResults         map[string]domain.CourseResult
+	registrations         map[string]domain.SemesterRegistration
+	financeClearance      map[string]domain.FinanceClearance
+	graduationRecords     map[string]domain.GraduationRecord
+	auditLogs             []domain.AuditLog
+	accountRequests       map[string]domain.AccountRequest
+	notifications         map[string][]domain.Notification
+	permissionsByRole     map[domain.Role][]domain.Permission
+	admissionApplications map[string]domain.AdmissionApplication
+	admissionByUserID     map[string]string
+	admissionSettings     domain.AdmissionSettings
+	nextApplicantNumber   int
+	nextTranscriptNumber  int
+	nextIssuedDocument    int
+	nextAccountRequest    int
+	nextNotification      int
+}
+
+func NewMemoryStore() *MemoryStore {
+	admin := domain.User{ID: "user-admin-001", Username: "admin", FullName: "System Administrator", Email: "admin@trustnil.edu", Role: domain.RoleAdmin, Status: "Active"}
+
+	users := []domain.User{admin}
+	store := &MemoryStore{
+		usersByID:             map[string]domain.User{},
+		accountsByUsername:    map[string]memoryAccount{},
+		students:              map[string]domain.StudentProfile{},
+		placementApplications: map[string]domain.PlacementApplication{},
+		transcripts:           map[string]domain.Transcript{},
+		transcriptRequests:    map[string]domain.TranscriptRequest{},
+		issuedDocuments:       map[string]domain.IssuedDocument{},
+		courseSections:        map[string]domain.CourseSection{},
+		courseResults:         map[string]domain.CourseResult{},
+		registrations:         map[string]domain.SemesterRegistration{},
+		financeClearance:      map[string]domain.FinanceClearance{},
+		graduationRecords:     map[string]domain.GraduationRecord{},
+		accountRequests:       map[string]domain.AccountRequest{},
+		notifications:         map[string][]domain.Notification{},
+		permissionsByRole:     defaultPermissionsByRole(),
+		admissionApplications: map[string]domain.AdmissionApplication{},
+		admissionByUserID:     map[string]string{},
+		admissionSettings:     defaultAdmissionSettings(),
+		nextApplicantNumber:   18,
+		nextTranscriptNumber:  1001,
+		nextIssuedDocument:    1001,
+		nextAccountRequest:    1,
+		nextNotification:      1,
+	}
+
+	for _, user := range users {
+		store.usersByID[user.ID] = user
+		store.accountsByUsername[user.Username] = memoryAccount{User: user, Password: "Admin@TrustNIL2026!"}
+	}
+
+	store.seed()
+	return store
+}
+
+func (s *MemoryStore) seed() {
+	s.academicUnits = []domain.AcademicUnit{
+		{Type: "College", Name: "College of Computing and Informatics", Departments: 4, Programs: 7, Students: 0, Status: "Open for placement"},
+		{Type: "College", Name: "College of Business and Economics", Departments: 5, Programs: 8, Students: 0, Status: "Open for placement"},
+		{Type: "School", Name: "School of Law", Departments: 1, Programs: 2, Students: 0, Status: "Capacity review"},
+		{Type: "Institute", Name: "Institute of Continuing and Distance Education", Departments: 3, Programs: 9, Students: 0, Status: "Published"},
+	}
+	s.academicYears = []domain.AcademicYear{
+		{ID: "ay-2026-2027", Name: "2026/2027", StartsOn: "2026-09-01", EndsOn: "2027-07-30", Status: "active"},
+	}
+
+	s.placementOptions = []domain.PlacementOption{
+		{Department: "Software Engineering", Program: "BSc Software Engineering", Capacity: 120, Applied: 0, Minimum: 78},
+		{Department: "Computer Science", Program: "BSc Computer Science", Capacity: 100, Applied: 0, Minimum: 75},
+		{Department: "Information Systems", Program: "BSc Information Systems", Capacity: 85, Applied: 0, Minimum: 70},
+		{Department: "Accounting and Finance", Program: "BA Accounting and Finance", Capacity: 140, Applied: 0, Minimum: 68},
+	}
+}
+
+func (s *MemoryStore) Authenticate(username, password string) (domain.User, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	account, ok := s.accountsByUsername[username]
+	if !ok || account.Password != password || (account.User.Status != "Active" && account.User.Status != "active" && account.User.Status != "temporary") {
+		return domain.User{}, false
+	}
+	return account.User, true
+}
+
+func (s *MemoryStore) UserByID(userID string) (domain.User, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	user, ok := s.usersByID[userID]
+	return user, ok
+}
+
+func (s *MemoryStore) Users() []domain.User {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	users := make([]domain.User, 0, len(s.usersByID))
+	for _, user := range s.usersByID {
+		users = append(users, user)
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
+	return users
+}
+
+func (s *MemoryStore) StaffRecords() []domain.StaffRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	records := make([]domain.StaffRecord, 0, len(s.usersByID))
+	for _, user := range s.usersByID {
+		if user.Role == domain.RoleStudent {
+			continue
+		}
+		records = append(records, toStaffRecord(user))
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].StaffID < records[j].StaffID })
+	return records
+}
+
+func (s *MemoryStore) CreateUser(request domain.CreateUserRequest) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	request.Username = strings.ToLower(strings.TrimSpace(request.Username))
+	request.FullName = strings.TrimSpace(request.FullName)
+	request.Email = strings.ToLower(strings.TrimSpace(request.Email))
+	request.StudentID = strings.ToUpper(strings.TrimSpace(request.StudentID))
+	request.Department = strings.TrimSpace(request.Department)
+	request.TemporaryPass = strings.TrimSpace(request.TemporaryPass)
+
+	if _, exists := s.accountsByUsername[request.Username]; exists {
+		return domain.User{}, errors.New("username already exists")
+	}
+
+	user := domain.User{
+		ID:         "user-created-" + strconv.Itoa(len(s.usersByID)+1),
+		Username:   request.Username,
+		FullName:   request.FullName,
+		Email:      request.Email,
+		Role:       request.Role,
+		Department: request.Department,
+		StudentID:  request.StudentID,
+		Status:     "temporary",
+	}
+	s.usersByID[user.ID] = user
+	s.accountsByUsername[user.Username] = memoryAccount{User: user, Password: request.TemporaryPass}
+
+	if request.Role == domain.RoleStudent && request.StudentID != "" {
+		if profile, ok := s.students[request.StudentID]; ok {
+			profile.FullName = request.FullName
+			profile.Email = request.Email
+			s.students[request.StudentID] = profile
+		}
+	}
+
+	return user, nil
+}
+
+func (s *MemoryStore) UpdateUser(userID string, request domain.UserUpdateRequest) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	for _, existing := range s.usersByID {
+		if existing.ID != userID && existing.Email == request.Email {
+			return domain.User{}, errors.New("email already exists")
+		}
+	}
+	user.FullName = request.FullName
+	user.Email = request.Email
+	user.Role = request.Role
+	user.Department = request.Department
+	user.Status = request.Status
+	s.usersByID[userID] = user
+	if account, ok := s.accountsByUsername[user.Username]; ok {
+		account.User = user
+		s.accountsByUsername[user.Username] = account
+	}
+	return user, nil
+}
+
+func (s *MemoryStore) DeleteUser(userID string) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	user.Status = "disabled"
+	s.usersByID[userID] = user
+	if account, ok := s.accountsByUsername[user.Username]; ok {
+		account.User = user
+		s.accountsByUsername[user.Username] = account
+	}
+	return user, nil
+}
+
+func (s *MemoryStore) UpdateOwnProfile(userID string, request domain.OwnProfileUpdateRequest) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	for _, existing := range s.usersByID {
+		if existing.ID != userID && existing.Email == request.Email {
+			return domain.User{}, errors.New("email already exists")
+		}
+	}
+	user.FullName = request.FullName
+	user.Email = request.Email
+	s.usersByID[userID] = user
+	if account, ok := s.accountsByUsername[user.Username]; ok {
+		account.User = user
+		s.accountsByUsername[user.Username] = account
+	}
+	return user, nil
+}
+
+func toStaffRecord(user domain.User) domain.StaffRecord {
+	position := "University staff"
+	switch user.Role {
+	case domain.RoleRegistrarManager:
+		position = "Registrar Manager"
+	case domain.RoleAdmissionOfficer:
+		position = "Admission Officer"
+	case domain.RoleRegistrationOfficer:
+		position = "Registration Officer"
+	case domain.RoleRecordsOfficer:
+		position = "Records Officer"
+	case domain.RoleInstructor:
+		position = "Course Instructor"
+	case domain.RoleDepartmentHead:
+		position = "Academic Department Head"
+	case domain.RoleFinanceOfficer:
+		position = "Finance Clearance Officer"
+	case domain.RoleAdmin:
+		position = "System Administrator"
+	}
+
+	return domain.StaffRecord{
+		StaffID:    user.Username,
+		FullName:   user.FullName,
+		Email:      user.Email,
+		Role:       user.Role,
+		Department: user.Department,
+		Position:   position,
+		Status:     user.Status,
+	}
+}
+
+func (s *MemoryStore) UpdateUserRole(userID string, role domain.Role) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	user.Role = role
+	s.usersByID[userID] = user
+	if account, ok := s.accountsByUsername[user.Username]; ok {
+		account.User = user
+		s.accountsByUsername[user.Username] = account
+	}
+	return user, nil
+}
+
+func (s *MemoryStore) ResetUserPassword(userID, temporaryPassword string) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	account, ok := s.accountsByUsername[user.Username]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+
+	user.Status = "temporary"
+	account.User = user
+	account.Password = temporaryPassword
+	s.usersByID[userID] = user
+	s.accountsByUsername[user.Username] = account
+
+	return user, nil
+}
+
+func (s *MemoryStore) RolePermissions() []domain.RolePermissions {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	roles := []domain.Role{
+		domain.RoleStudent,
+		domain.RoleInstructor,
+		domain.RoleRegistrarManager,
+		domain.RoleAdmissionOfficer,
+		domain.RoleRegistrationOfficer,
+		domain.RoleRecordsOfficer,
+		domain.RoleDepartmentHead,
+		domain.RoleFinanceOfficer,
+		domain.RoleAdmin,
+	}
+	result := make([]domain.RolePermissions, 0, len(roles))
+	for _, role := range roles {
+		permissions := append([]domain.Permission(nil), s.permissionsByRole[role]...)
+		result = append(result, domain.RolePermissions{Role: role, Permissions: permissions})
+	}
+	return result
+}
+
+func (s *MemoryStore) HasPermission(role domain.Role, code string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for _, permission := range s.permissionsByRole[role] {
+		if permission.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *MemoryStore) CreatePermission(request domain.PermissionCreateRequest) (domain.Permission, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	permission := domain.Permission{Code: request.Code, Description: request.Description}
+	for _, role := range request.Roles {
+		s.assignPermissionLocked(role, permission)
+	}
+	return permission, nil
+}
+
+func (s *MemoryStore) AssignPermission(role domain.Role, code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, rolePermissions := range s.permissionsByRole {
+		for _, permission := range rolePermissions {
+			if permission.Code == code {
+				s.assignPermissionLocked(role, permission)
+				return nil
+			}
+		}
+	}
+	return errors.New("permission not found")
+}
+
+func (s *MemoryStore) assignPermissionLocked(role domain.Role, permission domain.Permission) {
+	for index, existing := range s.permissionsByRole[role] {
+		if existing.Code == permission.Code {
+			s.permissionsByRole[role][index] = permission
+			return
+		}
+	}
+	s.permissionsByRole[role] = append(s.permissionsByRole[role], permission)
+}
+
+func (s *MemoryStore) ChangePassword(userID, currentPassword, newPassword string) (domain.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	user, ok := s.usersByID[userID]
+	if !ok {
+		return domain.User{}, errors.New("user not found")
+	}
+	account, ok := s.accountsByUsername[user.Username]
+	if !ok || account.Password != currentPassword {
+		return domain.User{}, errors.New("current password is incorrect")
+	}
+
+	user.Status = "active"
+	user.MustChangePassword = false
+	account.User = user
+	account.Password = newPassword
+	s.usersByID[userID] = user
+	s.accountsByUsername[user.Username] = account
+
+	return user, nil
+}
+
+func (s *MemoryStore) StudentProfile(studentID string) (domain.StudentProfile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	profile, ok := s.students[studentID]
+	return profile, ok
+}
+
+func (s *MemoryStore) Students() []domain.StudentProfile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	students := make([]domain.StudentProfile, 0, len(s.students))
+	for _, student := range s.students {
+		students = append(students, student)
+	}
+	sort.Slice(students, func(i, j int) bool { return students[i].StudentID < students[j].StudentID })
+	return students
+}
+
+func (s *MemoryStore) UpdateAcademicStatus(studentID, status string) (domain.StudentProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	profile, ok := s.students[studentID]
+	if !ok {
+		return domain.StudentProfile{}, errors.New("student not found")
+	}
+	profile.AcademicStatus = status
+	s.students[studentID] = profile
+	s.appendAudit("Registrar", fmt.Sprintf("Updated academic status for %s to %s", studentID, status), status)
+	return profile, nil
+}
+
+func (s *MemoryStore) UpdateStudentProfile(studentID string, profile domain.StudentProfileUpdateRequest) (domain.StudentProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.students[studentID]; !ok {
+		return domain.StudentProfile{}, errors.New("student not found")
+	}
+	if profile.StudentID == "" {
+		profile.StudentID = studentID
+	}
+	s.students[studentID] = domain.StudentProfile(profile)
+	return domain.StudentProfile(profile), nil
+}
+
+func (s *MemoryStore) AcademicUnits() []domain.AcademicUnit {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.AcademicUnit(nil), s.academicUnits...)
+}
+
+func (s *MemoryStore) CreateAcademicUnit(request domain.AcademicUnitCreateRequest) (domain.AcademicUnit, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, unit := range s.academicUnits {
+		if unit.Name == request.Name {
+			return domain.AcademicUnit{}, errors.New("academic unit already exists")
+		}
+	}
+	unit := domain.AcademicUnit{
+		Type:        request.Type,
+		Name:        request.Name,
+		Departments: 0,
+		Programs:    0,
+		Students:    0,
+		Status:      request.Status,
+	}
+	s.academicUnits = append(s.academicUnits, unit)
+	return unit, nil
+}
+
+func (s *MemoryStore) CreateDepartment(request domain.DepartmentCreateRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for index, unit := range s.academicUnits {
+		if unit.Name == request.AcademicUnit {
+			s.academicUnits[index].Departments++
+			return nil
+		}
+	}
+	return errors.New("academic unit not found")
+}
+
+func (s *MemoryStore) AcademicYears() []domain.AcademicYear {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.AcademicYear(nil), s.academicYears...)
+}
+
+func (s *MemoryStore) CreateAcademicYear(request domain.AcademicYearCreateRequest) (domain.AcademicYear, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, year := range s.academicYears {
+		if year.Name == request.Name {
+			return domain.AcademicYear{}, errors.New("academic year already exists")
+		}
+	}
+	status := request.Status
+	if status == "" {
+		status = "planned"
+	}
+	year := domain.AcademicYear{
+		ID:       "ay-created-" + strconv.Itoa(len(s.academicYears)+1),
+		Name:     request.Name,
+		StartsOn: request.StartsOn,
+		EndsOn:   request.EndsOn,
+		Status:   status,
+	}
+	s.academicYears = append(s.academicYears, year)
+	return year, nil
+}
+
+func (s *MemoryStore) ActivateAcademicYear(yearID string) (domain.AcademicYear, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for index := range s.academicYears {
+		if s.academicYears[index].ID == yearID {
+			s.academicYears[index].Status = "active"
+			active := s.academicYears[index]
+			for otherIndex := range s.academicYears {
+				if otherIndex != index && s.academicYears[otherIndex].Status == "active" {
+					s.academicYears[otherIndex].Status = "closed"
+				}
+			}
+			return active, nil
+		}
+	}
+	return domain.AcademicYear{}, errors.New("academic year not found")
+}
+
+func (s *MemoryStore) PlacementOptions() []domain.PlacementOption {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.PlacementOption(nil), s.placementOptions...)
+}
+
+func (s *MemoryStore) ApplyForPlacement(studentID string, preferences []string) domain.PlacementApplication {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	application := domain.PlacementApplication{
+		StudentID:         studentID,
+		Preferences:       preferences,
+		PlacementScore:    84.2,
+		EntranceResult:    520,
+		SubjectScore:      88,
+		ApplicationStatus: "Submitted",
+	}
+	s.placementApplications[studentID] = application
+	s.refreshPlacementAppliedCountsLocked()
+	return application
+}
+
+func (s *MemoryStore) PlacementApplication(studentID string) (domain.PlacementApplication, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	application, ok := s.placementApplications[studentID]
+	return application, ok
+}
+
+func (s *MemoryStore) PlacementRankings() []domain.PlacementRanking {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.PlacementRanking(nil), s.placementRankings...)
+}
+
+func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.placementOptions) == 0 {
+		return nil, errors.New("placement round has no open department capacity")
+	}
+	if len(s.placementApplications) == 0 {
+		return nil, errors.New("no submitted placement applications to publish")
+	}
+
+	type applicationRecord struct {
+		studentID string
+		name      string
+		app       domain.PlacementApplication
+	}
+
+	applications := make([]applicationRecord, 0, len(s.placementApplications))
+	for studentID, application := range s.placementApplications {
+		profile := s.students[studentID]
+		applications = append(applications, applicationRecord{
+			studentID: studentID,
+			name:      profile.FullName,
+			app:       application,
+		})
+	}
+	sort.SliceStable(applications, func(i, j int) bool {
+		if applications[i].app.PlacementScore == applications[j].app.PlacementScore {
+			return applications[i].studentID < applications[j].studentID
+		}
+		return applications[i].app.PlacementScore > applications[j].app.PlacementScore
+	})
+
+	optionsByDepartment := map[string]domain.PlacementOption{}
+	for _, option := range s.placementOptions {
+		optionsByDepartment[option.Department] = option
+	}
+
+	acceptedByDepartment := map[string]int{}
+	rankings := make([]domain.PlacementRanking, 0, len(applications))
+	for index, application := range applications {
+		selected := s.placementOptions[0]
+		status := "Waitlisted"
+		hasPreferredOption := false
+
+		for _, preference := range application.app.Preferences {
+			option, ok := optionsByDepartment[preference]
+			if !ok {
+				continue
+			}
+			if !hasPreferredOption {
+				selected = option
+				hasPreferredOption = true
+			}
+			if application.app.PlacementScore >= option.Minimum && acceptedByDepartment[option.Department] < option.Capacity {
+				selected = option
+				status = "Placed"
+				acceptedByDepartment[option.Department]++
+				break
+			}
+		}
+
+		rankings = append(rankings, domain.PlacementRanking{
+			Rank:        index + 1,
+			StudentID:   application.studentID,
+			Name:        application.name,
+			Score:       application.app.PlacementScore,
+			FirstChoice: selected.Department,
+			Status:      status,
+		})
+	}
+
+	s.placementRankings = rankings
+	return append([]domain.PlacementRanking(nil), rankings...), nil
+}
+
+func (s *MemoryStore) refreshPlacementAppliedCountsLocked() {
+	counts := map[string]int{}
+	for _, application := range s.placementApplications {
+		if len(application.Preferences) > 0 {
+			counts[application.Preferences[0]]++
+		}
+	}
+	for index := range s.placementOptions {
+		s.placementOptions[index].Applied = counts[s.placementOptions[index].Department]
+	}
+}
+
+func (s *MemoryStore) Transcript(studentID string) (domain.Transcript, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	transcript, ok := s.transcripts[studentID]
+	return transcript, ok
+}
+
+func (s *MemoryStore) TranscriptRequests() []domain.TranscriptRequest {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	requests := make([]domain.TranscriptRequest, 0, len(s.transcriptRequests))
+	for _, request := range s.transcriptRequests {
+		requests = append(requests, request)
+	}
+	sort.Slice(requests, func(i, j int) bool { return requests[i].ID < requests[j].ID })
+	return requests
+}
+
+func (s *MemoryStore) ApproveTranscript(requestID string) (domain.TranscriptRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	request, ok := s.transcriptRequests[requestID]
+	if !ok {
+		return domain.TranscriptRequest{}, errors.New("transcript request not found")
+	}
+	request.Status = "Approved"
+	s.transcriptRequests[requestID] = request
+	if transcript, ok := s.transcripts[request.StudentID]; ok {
+		transcript.Status = "Approved for print"
+		s.transcripts[request.StudentID] = transcript
+	}
+	return request, nil
+}
+
+func (s *MemoryStore) CourseResults(user domain.User) []domain.CourseResult {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	results := make([]domain.CourseResult, 0, len(s.courseResults))
+	for _, result := range s.courseResults {
+		if !courseResultVisibleTo(user, result) {
+			continue
+		}
+		results = append(results, result)
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Status == results[j].Status {
+			return results[i].ID < results[j].ID
+		}
+		return results[i].Status < results[j].Status
+	})
+	return results
+}
+
+func (s *MemoryStore) CourseCatalog() []domain.CourseCatalogItem {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	seen := map[string]domain.CourseCatalogItem{}
+	for _, result := range s.courseResults {
+		key := result.CourseCode + "|" + result.Department
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = domain.CourseCatalogItem{
+			Code:       result.CourseCode,
+			Title:      result.Course,
+			Credit:     result.Credit,
+			Semester:   result.Semester,
+			YearLevel:  result.Batch,
+			Program:    result.Department,
+			Department: result.Department,
+		}
+	}
+
+	items := make([]domain.CourseCatalogItem, 0, len(seen))
+	for _, item := range seen {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Department == items[j].Department {
+			return items[i].Code < items[j].Code
+		}
+		return items[i].Department < items[j].Department
+	})
+	return items
+}
+
+func (s *MemoryStore) CourseSections(user domain.User) []domain.CourseSection {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	sections := make([]domain.CourseSection, 0, len(s.courseSections))
+	for _, section := range s.courseSections {
+		if !courseSectionVisibleTo(user, section) {
+			continue
+		}
+		sections = append(sections, section)
+	}
+	sort.Slice(sections, func(i, j int) bool {
+		if sections[i].Department == sections[j].Department {
+			return sections[i].CourseCode+sections[i].SectionCode < sections[j].CourseCode+sections[j].SectionCode
+		}
+		return sections[i].Department < sections[j].Department
+	})
+	return sections
+}
+
+func (s *MemoryStore) CreateCourseSection(user domain.User, request domain.CourseSectionCreateRequest) (domain.CourseSection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && user.Role != domain.RoleDepartmentHead {
+		return domain.CourseSection{}, errors.New("academic staff access is required to create sections")
+	}
+	if user.Role == domain.RoleDepartmentHead && request.Department != user.Department {
+		return domain.CourseSection{}, errors.New("section is outside this department")
+	}
+
+	var template domain.CourseResult
+	for _, result := range s.courseResults {
+		if result.CourseCode == request.CourseCode && result.Department == request.Department {
+			template = result
+			break
+		}
+	}
+	if template.CourseCode == "" {
+		return domain.CourseSection{}, errors.New("course is not available in this department")
+	}
+
+	id := fmt.Sprintf("SEC-%s-%s", request.CourseCode, request.SectionCode)
+	section := s.courseSections[id]
+	section.ID = id
+	section.SectionCode = request.SectionCode
+	section.CourseCode = template.CourseCode
+	section.Course = template.Course
+	section.Credit = template.Credit
+	section.Semester = template.Semester
+	section.YearLevel = template.Batch
+	section.Department = template.Department
+	section.Program = memoryProgramForDepartment(template.Department)
+	section.Capacity = request.Capacity
+	section.Status = "Open"
+	s.courseSections[id] = section
+	return section, nil
+}
+
+func (s *MemoryStore) AssignSectionInstructor(user domain.User, sectionID string, instructorUserID string) (domain.CourseSection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	section, ok := s.courseSections[sectionID]
+	if !ok {
+		return domain.CourseSection{}, errors.New("course section not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && (user.Role != domain.RoleDepartmentHead || section.Department != user.Department) {
+		return domain.CourseSection{}, errors.New("section is outside this department")
+	}
+
+	var instructor domain.User
+	for _, candidate := range s.usersByID {
+		if candidate.ID == instructorUserID || candidate.Username == instructorUserID {
+			instructor = candidate
+			break
+		}
+	}
+	if instructor.ID == "" || instructor.Role != domain.RoleInstructor || (instructor.Department != "" && instructor.Department != section.Department) {
+		return domain.CourseSection{}, errors.New("instructor account not found for this department")
+	}
+
+	section.InstructorUserID = instructor.ID
+	section.Instructor = instructor.FullName
+	s.courseSections[sectionID] = section
+	for id, result := range s.courseResults {
+		if result.CourseCode == section.CourseCode && result.Department == section.Department && (result.Status == "Draft" || result.Status == "Returned") {
+			result.Instructor = instructor.FullName
+			s.courseResults[id] = result
+		}
+	}
+	return section, nil
+}
+
+func (s *MemoryStore) EnrollStudentInSection(user domain.User, sectionID string, studentID string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	section, ok := s.courseSections[sectionID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course section not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && (user.Role != domain.RoleDepartmentHead || section.Department != user.Department) {
+		return domain.CourseResult{}, errors.New("section is outside this department")
+	}
+	if section.Enrolled >= section.Capacity {
+		return domain.CourseResult{}, errors.New("section capacity is full")
+	}
+
+	student, ok := s.students[studentID]
+	if !ok || student.Department != section.Department {
+		return domain.CourseResult{}, errors.New("student is not eligible for this section")
+	}
+	for _, result := range s.courseResults {
+		if result.StudentID == studentID && result.CourseCode == section.CourseCode {
+			if result.Status == "Dropped" {
+				result.Status = "Draft"
+				result.RecordedAt = time.Now().Format("2006-01-02")
+				s.courseResults[result.ID] = result
+				s.upsertRegistrationLocked(user, student, section, result, "Registered", "")
+				section.Enrolled++
+				s.courseSections[sectionID] = section
+			}
+			return result, nil
+		}
+	}
+
+	result := domain.CourseResult{
+		ID:          fmt.Sprintf("CR-%04d", len(s.courseResults)+1001),
+		StudentID:   student.StudentID,
+		Student:     student.FullName,
+		CourseCode:  section.CourseCode,
+		Course:      section.Course,
+		SectionID:   section.ID,
+		SectionCode: section.SectionCode,
+		Credit:      section.Credit,
+		Semester:    section.Semester,
+		Department:  section.Department,
+		Batch:       student.YearLevel,
+		Sex:         memoryStudentSex(student.StudentID),
+		Instructor:  section.Instructor,
+		Status:      "Draft",
+		RecordedAt:  time.Now().Format("2006-01-02"),
+	}
+	s.courseResults[result.ID] = result
+	s.upsertRegistrationLocked(user, student, section, result, "Registered", "")
+	section.Enrolled += 1
+	s.courseSections[sectionID] = section
+	return result, nil
+}
+
+func (s *MemoryStore) DropStudentFromSection(user domain.User, sectionID, studentID, reason string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	section, ok := s.courseSections[sectionID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course section not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && (user.Role != domain.RoleDepartmentHead || section.Department != user.Department) {
+		return domain.CourseResult{}, errors.New("section is outside this department")
+	}
+
+	student, ok := s.students[studentID]
+	if !ok || student.Department != section.Department {
+		return domain.CourseResult{}, errors.New("student is not enrolled in this department")
+	}
+
+	var resultID string
+	var result domain.CourseResult
+	for id, candidate := range s.courseResults {
+		if candidate.StudentID == studentID && candidate.CourseCode == section.CourseCode && candidate.Status != "Dropped" {
+			resultID = id
+			result = candidate
+			break
+		}
+	}
+	if resultID == "" {
+		return domain.CourseResult{}, errors.New("active course enrollment was not found")
+	}
+	if result.Status != "Draft" && result.Status != "Returned" {
+		return domain.CourseResult{}, errors.New("only draft or returned enrollments can be dropped")
+	}
+
+	result.Status = "Dropped"
+	result.Grade = ""
+	result.GradePoint = 0
+	s.courseResults[resultID] = result
+	s.upsertRegistrationLocked(user, student, section, result, "Dropped", reason)
+	if section.Enrolled > 0 {
+		section.Enrolled--
+		s.courseSections[sectionID] = section
+	}
+	return result, nil
+}
+
+func (s *MemoryStore) Registrations(user domain.User) []domain.SemesterRegistration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	registrations := make([]domain.SemesterRegistration, 0, len(s.registrations))
+	for _, registration := range s.registrations {
+		if !registrationVisibleTo(user, registration, s.students) {
+			continue
+		}
+		registration.Courses = append([]domain.SemesterRegistrationCourse(nil), registration.Courses...)
+		registrations = append(registrations, registration)
+	}
+	sort.Slice(registrations, func(i, j int) bool {
+		if registrations[i].StudentID == registrations[j].StudentID {
+			return registrations[i].Semester < registrations[j].Semester
+		}
+		return registrations[i].StudentID < registrations[j].StudentID
+	})
+	return registrations
+}
+
+func (s *MemoryStore) upsertRegistrationLocked(user domain.User, student domain.StudentProfile, section domain.CourseSection, result domain.CourseResult, courseStatus string, reason string) {
+	key := student.StudentID + "|" + section.Semester
+	registration := s.registrations[key]
+	if registration.ID == "" {
+		registration = domain.SemesterRegistration{
+			ID:                    "REG-" + strconv.Itoa(len(s.registrations)+1001),
+			StudentID:             student.StudentID,
+			Student:               student.FullName,
+			AcademicYear:          s.activeAcademicYearNameLocked(),
+			Semester:              section.Semester,
+			Batch:                 student.YearLevel,
+			RegistrationDate:      time.Now().Format("2006-01-02"),
+			RegistrationRemark:    "Official registration",
+			RegistrationCondition: "Normal Load",
+			PreviousStatus:        student.AcademicStatus,
+			FinalStatus:           "In Progress",
+			Status:                "Active",
+			Courses:               []domain.SemesterRegistrationCourse{},
+		}
+	}
+
+	found := false
+	for index, course := range registration.Courses {
+		if course.CourseCode != section.CourseCode {
+			continue
+		}
+		found = true
+		course.Status = courseStatus
+		if courseStatus == "Dropped" {
+			course.DroppedAt = time.Now().Format("2006-01-02")
+			course.DropReason = strings.TrimSpace(reason)
+			if course.DropReason == "" {
+				course.DropReason = "Dropped during registration"
+			}
+		}
+		registration.Courses[index] = course
+	}
+	if !found {
+		registration.Courses = append(registration.Courses, domain.SemesterRegistrationCourse{
+			CourseCode:  section.CourseCode,
+			Course:      section.Course,
+			Credit:      section.Credit,
+			SectionCode: section.SectionCode,
+			Status:      courseStatus,
+			AddedAt:     result.RecordedAt,
+		})
+	}
+
+	activeCredits := 0
+	incomplete := false
+	for _, course := range registration.Courses {
+		if course.Status == "Dropped" {
+			continue
+		}
+		activeCredits += course.Credit
+		if !s.memoryCoursePostedLocked(student.StudentID, course.CourseCode) {
+			incomplete = true
+		}
+	}
+	registration.RegistrationCondition = registrationConditionForCredits(activeCredits)
+	if incomplete {
+		registration.FinalStatus = "Not Complete"
+		registration.RegistrationRemark = "Pending official posting"
+	} else if activeCredits > 0 {
+		registration.FinalStatus = "Pass"
+		registration.RegistrationRemark = "Official record"
+	}
+	s.registrations[key] = registration
+}
+
+func (s *MemoryStore) memoryCoursePostedLocked(studentID, courseCode string) bool {
+	for _, result := range s.courseResults {
+		if result.StudentID == studentID && result.CourseCode == courseCode {
+			return result.Status == "Posted"
+		}
+	}
+	return false
+}
+
+func (s *MemoryStore) activeAcademicYearNameLocked() string {
+	for _, year := range s.academicYears {
+		if strings.EqualFold(year.Status, "active") {
+			return year.Name
+		}
+	}
+	if len(s.academicYears) > 0 {
+		return s.academicYears[0].Name
+	}
+	return "Not recorded"
+}
+
+func (s *MemoryStore) UpdateCourseResultGrade(user domain.User, resultID, grade string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result, ok := s.courseResults[resultID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course result not found")
+	}
+	if user.Role != domain.RoleInstructor || result.Instructor != user.FullName {
+		return domain.CourseResult{}, errors.New("course result is not assigned to this instructor")
+	}
+	if result.Status == "Approved" || result.Status == "Posted" {
+		return domain.CourseResult{}, errors.New("approved or posted results cannot be edited")
+	}
+	result.Grade = grade
+	result.GradePoint = gradePoint(grade)
+	if result.Status == "Returned" {
+		result.Status = "Draft"
+	}
+	s.courseResults[resultID] = result
+	return result, nil
+}
+
+func (s *MemoryStore) SubmitCourseResult(user domain.User, resultID string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result, ok := s.courseResults[resultID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course result not found")
+	}
+	if user.Role != domain.RoleInstructor || result.Instructor != user.FullName {
+		return domain.CourseResult{}, errors.New("course result is not assigned to this instructor")
+	}
+	if result.Grade == "" {
+		return domain.CourseResult{}, errors.New("grade is required before submission")
+	}
+	if result.Status == "Posted" {
+		return domain.CourseResult{}, errors.New("posted results cannot be resubmitted")
+	}
+	result.Status = "Submitted"
+	s.courseResults[resultID] = result
+	return result, nil
+}
+
+func (s *MemoryStore) ApproveCourseResult(user domain.User, resultID string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result, ok := s.courseResults[resultID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course result not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRecordsOfficer && (user.Role != domain.RoleDepartmentHead || result.Department != user.Department) {
+		return domain.CourseResult{}, errors.New("course result is outside this department")
+	}
+	if result.Status != "Submitted" {
+		return domain.CourseResult{}, errors.New("only submitted results can be approved")
+	}
+	result.Status = "Approved"
+	s.courseResults[resultID] = result
+	return result, nil
+}
+
+func (s *MemoryStore) ReturnCourseResult(user domain.User, resultID, reason string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result, ok := s.courseResults[resultID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course result not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRecordsOfficer && (user.Role != domain.RoleDepartmentHead || result.Department != user.Department) {
+		return domain.CourseResult{}, errors.New("course result is outside this department")
+	}
+	if result.Status != "Submitted" && result.Status != "Approved" {
+		return domain.CourseResult{}, errors.New("only submitted or approved results can be returned")
+	}
+	result.Status = "Returned"
+	s.courseResults[resultID] = result
+	return result, nil
+}
+
+func (s *MemoryStore) PostCourseResult(user domain.User, resultID string) (domain.CourseResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result, ok := s.courseResults[resultID]
+	if !ok {
+		return domain.CourseResult{}, errors.New("course result not found")
+	}
+	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRecordsOfficer {
+		return domain.CourseResult{}, errors.New("registrar access required")
+	}
+	if result.Status != "Approved" {
+		return domain.CourseResult{}, errors.New("only department-approved results can be posted")
+	}
+	result.Status = "Posted"
+	s.courseResults[resultID] = result
+	if student, ok := s.students[result.StudentID]; ok {
+		s.upsertRegistrationLocked(user, student, domain.CourseSection{
+			CourseCode:  result.CourseCode,
+			Course:      result.Course,
+			Credit:      result.Credit,
+			Semester:    result.Semester,
+			YearLevel:   result.Batch,
+			Department:  result.Department,
+			SectionCode: "",
+		}, result, "Registered", "")
+	}
+	if transcript, ok := s.transcripts[result.StudentID]; ok {
+		for semesterIndex := range transcript.Semesters {
+			if transcript.Semesters[semesterIndex].Label != result.Semester {
+				continue
+			}
+			found := false
+			for courseIndex := range transcript.Semesters[semesterIndex].Courses {
+				if transcript.Semesters[semesterIndex].Courses[courseIndex].Code == result.CourseCode {
+					transcript.Semesters[semesterIndex].Courses[courseIndex].Grade = result.Grade
+					found = true
+				}
+			}
+			if !found {
+				transcript.Semesters[semesterIndex].Courses = append(transcript.Semesters[semesterIndex].Courses, domain.CourseGrade{
+					Code: result.CourseCode, Course: result.Course, Credit: result.Credit, Grade: result.Grade,
+				})
+				transcript.Credits += result.Credit
+			}
+		}
+		s.transcripts[result.StudentID] = transcript
+	}
+	return result, nil
+}
+
+func courseResultVisibleTo(user domain.User, result domain.CourseResult) bool {
+	switch user.Role {
+	case domain.RoleRegistrarManager, domain.RoleRegistrationOfficer, domain.RoleRecordsOfficer:
+		return true
+	case domain.RoleInstructor:
+		return result.Instructor == user.FullName
+	case domain.RoleDepartmentHead:
+		return result.Department == user.Department
+	case domain.RoleStudent:
+		return result.StudentID == user.StudentID && result.Status == "Posted"
+	default:
+		return false
+	}
+}
+
+func registrationVisibleTo(user domain.User, registration domain.SemesterRegistration, students map[string]domain.StudentProfile) bool {
+	switch user.Role {
+	case domain.RoleRegistrarManager, domain.RoleRegistrationOfficer, domain.RoleRecordsOfficer:
+		return true
+	case domain.RoleDepartmentHead:
+		student, ok := students[registration.StudentID]
+		return ok && student.Department == user.Department
+	case domain.RoleStudent:
+		return registration.StudentID == user.StudentID
+	default:
+		return false
+	}
+}
+
+func registrationConditionForCredits(credits int) string {
+	if credits == 0 {
+		return "No load"
+	}
+	if credits < 12 {
+		return "Reduced Load"
+	}
+	if credits > 22 {
+		return "Overload"
+	}
+	return "Normal Load"
+}
+
+func courseSectionVisibleTo(user domain.User, section domain.CourseSection) bool {
+	switch user.Role {
+	case domain.RoleRegistrarManager, domain.RoleRegistrationOfficer:
+		return true
+	case domain.RoleDepartmentHead:
+		return section.Department == user.Department
+	case domain.RoleInstructor:
+		return section.InstructorUserID == user.ID || section.Instructor == user.FullName
+	default:
+		return false
+	}
+}
+
+func memoryProgramForDepartment(department string) string {
+	switch department {
+	case "Accounting and Finance":
+		return "BA Accounting and Finance"
+	default:
+		return "BSc " + department
+	}
+}
+
+func memoryStudentSex(studentID string) string {
+	return "Not specified"
+}
+
+func (s *MemoryStore) FinanceClearance() []domain.FinanceClearance {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	records := make([]domain.FinanceClearance, 0, len(s.financeClearance))
+	for _, record := range s.financeClearance {
+		records = append(records, record)
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].StudentID < records[j].StudentID })
+	return records
+}
+
+func (s *MemoryStore) ApproveFinance(studentID string) (domain.FinanceClearance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	record, ok := s.financeClearance[studentID]
+	if !ok {
+		return domain.FinanceClearance{}, errors.New("finance record not found")
+	}
+	record.Balance = "0.00 ETB"
+	record.Status = "Cleared"
+	s.financeClearance[studentID] = record
+
+	if graduation, ok := s.graduationRecords[studentID]; ok {
+		for index := range graduation.Clearance {
+			if graduation.Clearance[index].Office == "Finance" {
+				graduation.Clearance[index].Status = "Cleared"
+				graduation.Clearance[index].LastUpdate = "May 31, 2026"
+			}
+			if graduation.Clearance[index].Office == "Registrar" {
+				graduation.Clearance[index].Status = "Ready for final approval"
+				graduation.Clearance[index].LastUpdate = "May 31, 2026"
+			}
+		}
+		graduation.Eligible = true
+		graduation.Status = "Eligible"
+		s.graduationRecords[studentID] = graduation
+	}
+
+	return record, nil
+}
+
+func (s *MemoryStore) MarkFinancePending(studentID, balance string) (domain.FinanceClearance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	record, ok := s.financeClearance[studentID]
+	if !ok {
+		return domain.FinanceClearance{}, errors.New("finance record not found")
+	}
+	record.Balance = balance
+	record.Status = "Outstanding balance"
+	s.financeClearance[studentID] = record
+	return record, nil
+}
+
+func (s *MemoryStore) GraduationRecord(studentID string) (domain.GraduationRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record, ok := s.graduationRecords[studentID]
+	return record, ok
+}
+
+func (s *MemoryStore) ApproveGraduation(studentID string) (domain.GraduationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	record, ok := s.graduationRecords[studentID]
+	if !ok {
+		return domain.GraduationRecord{}, errors.New("graduation record not found")
+	}
+	if !record.Eligible {
+		return domain.GraduationRecord{}, errors.New("graduation requires completed clearance")
+	}
+	record.Status = "Approved"
+	record.RegistrarOK = true
+	s.graduationRecords[studentID] = record
+	return record, nil
+}
+
+func (s *MemoryStore) AuditLogs() []domain.AuditLog {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.AuditLog(nil), s.auditLogs...)
+}
+
+func defaultPermissionsByRole() map[domain.Role][]domain.Permission {
+	studentRead := domain.Permission{Code: "student:read_own", Description: "Read own student profile and records"}
+	studentPlacement := domain.Permission{Code: "student:apply_placement", Description: "Submit placement preferences"}
+	instructorGrades := domain.Permission{Code: "instructor:enter_grades", Description: "Enter and submit assigned course results"}
+	registrarRecords := domain.Permission{Code: "registrar:manage_records", Description: "Manage student academic records"}
+	registrarGrades := domain.Permission{Code: "registrar:post_grades", Description: "Post approved grades to official records"}
+	registrarTranscript := domain.Permission{Code: "registrar:approve_transcript", Description: "Approve official transcript requests"}
+	registrarGraduation := domain.Permission{Code: "registrar:approve_graduation", Description: "Approve final graduation status"}
+	registrarStaff := domain.Permission{Code: "registrar:manage_staff", Description: "Create and supervise registrar office staff accounts"}
+	structureUnits := domain.Permission{Code: "structure:manage_academic_units", Description: "Register colleges, schools, faculties, institutes, and departments"}
+	admissionView := domain.Permission{Code: "admission:view_applications", Description: "View admission applications"}
+	admissionDecide := domain.Permission{Code: "admission:decide_applications", Description: "Approve or reject admission applications"}
+	admissionProfiles := domain.Permission{Code: "admission:create_student_profiles", Description: "Create student profiles for admitted applicants"}
+	registrationEnrollment := domain.Permission{Code: "registration:manage_enrollment", Description: "Register students and manage add/drop requests"}
+	registrationSections := domain.Permission{Code: "registration:assign_sections", Description: "Create course sections and assign instructors"}
+	registrationView := domain.Permission{Code: "registration:view_registrations", Description: "View official semester registration records"}
+	registrationDrop := domain.Permission{Code: "registration:drop_courses", Description: "Process student course drops during registration"}
+	recordsUpdate := domain.Permission{Code: "records:update_records", Description: "Update academic and personal student records"}
+	recordsVerify := domain.Permission{Code: "records:verify_grades", Description: "Verify grades received from instructors"}
+	recordsDocuments := domain.Permission{Code: "records:issue_documents", Description: "Issue transcripts and academic documents"}
+	departmentPlacement := domain.Permission{Code: "department:review_placement", Description: "Review department placement applicants"}
+	placementPublish := domain.Permission{Code: "placement:publish_results", Description: "Publish final placement results"}
+	departmentGrades := domain.Permission{Code: "department:approve_grades", Description: "Approve submitted department course results"}
+	financeClearance := domain.Permission{Code: "finance:manage_clearance", Description: "Manage finance clearance"}
+	adminUsers := domain.Permission{Code: "admin:manage_users", Description: "Manage users and roles"}
+	adminAudit := domain.Permission{Code: "admin:view_audit_logs", Description: "View audit logs"}
+	adminAccountRequests := domain.Permission{Code: "admin:approve_account_requests", Description: "Approve or reject account provisioning requests"}
+	notifications := domain.Permission{Code: "notifications:view", Description: "View personal portal notifications"}
+
+	return map[domain.Role][]domain.Permission{
+		domain.RoleStudent:    {studentRead, studentPlacement, registrationView, notifications},
+		domain.RoleInstructor: {instructorGrades, notifications},
+		domain.RoleRegistrarManager: {
+			registrarRecords,
+			registrarGrades,
+			registrarTranscript,
+			registrarGraduation,
+			registrarStaff,
+			structureUnits,
+			admissionView,
+			admissionDecide,
+			admissionProfiles,
+			registrationEnrollment,
+			registrationSections,
+			registrationView,
+			registrationDrop,
+			placementPublish,
+			recordsUpdate,
+			recordsVerify,
+			recordsDocuments,
+			adminUsers,
+			notifications,
+		},
+		domain.RoleAdmissionOfficer:    {admissionView, admissionDecide, admissionProfiles, notifications},
+		domain.RoleRegistrationOfficer: {registrationEnrollment, registrationSections, registrationView, registrationDrop, registrarRecords, notifications},
+		domain.RoleRecordsOfficer:      {recordsUpdate, recordsVerify, recordsDocuments, registrarTranscript, registrarGraduation, registrarGrades, registrationView, notifications},
+		domain.RoleDepartmentHead:      {departmentPlacement, departmentGrades, registrationSections, registrationView, registrationDrop, notifications},
+		domain.RoleFinanceOfficer:      {financeClearance, notifications},
+		domain.RoleAdmin: {
+			adminUsers,
+			adminAudit,
+			adminAccountRequests,
+			notifications,
+		},
+	}
+}
+
+func (s *MemoryStore) AccountRequests() []domain.AccountRequest {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	requests := make([]domain.AccountRequest, 0, len(s.accountRequests))
+	for _, request := range s.accountRequests {
+		requests = append(requests, request)
+	}
+	sort.Slice(requests, func(i, j int) bool { return requests[i].CreatedAt > requests[j].CreatedAt })
+	return requests
+}
+
+func (s *MemoryStore) CreateInstructorAccountRequest(requestedBy domain.User, request domain.InstructorAccountRequest) (domain.AccountRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	id := fmt.Sprintf("REQ-%04d", s.nextAccountRequest)
+	s.nextAccountRequest++
+	created := domain.AccountRequest{
+		ID:          id,
+		RequestedBy: requestedBy.FullName,
+		RequestType: "instructor_account",
+		FullName:    request.FullName,
+		Email:       request.Email,
+		Role:        domain.RoleInstructor,
+		Department:  request.Department,
+		Notes:       request.Notes,
+		Status:      "pending",
+		CreatedAt:   "now",
+	}
+	s.accountRequests[id] = created
+	s.appendAuditLocked(requestedBy.Role, fmt.Sprintf("Requested instructor account for %s", request.Email), "Pending")
+	s.notifyRoleLocked(domain.RoleAdmin, "Instructor account request", requestedBy.FullName+" requested an instructor account for "+request.FullName+".")
+	return created, nil
+}
+
+func (s *MemoryStore) ApproveAccountRequest(decidedBy domain.User, requestID string, approval domain.AccountRequestApproval) (domain.User, error) {
+	s.mu.Lock()
+	request, ok := s.accountRequests[requestID]
+	if !ok {
+		s.mu.Unlock()
+		return domain.User{}, errors.New("account request not found")
+	}
+	if request.Status != "pending" {
+		s.mu.Unlock()
+		return domain.User{}, errors.New("account request has already been decided")
+	}
+	request.Status = "approved"
+	request.DecisionNotes = approval.Notes
+	request.DecidedBy = decidedBy.FullName
+	request.DecidedAt = "now"
+	s.accountRequests[requestID] = request
+	s.mu.Unlock()
+
+	user, err := s.CreateUser(domain.CreateUserRequest{
+		Username:      approval.Username,
+		FullName:      request.FullName,
+		Email:         request.Email,
+		Role:          request.Role,
+		TemporaryPass: approval.TemporaryPassword,
+		Department:    request.Department,
+	})
+	if err != nil {
+		return domain.User{}, err
+	}
+	s.AppendAudit(decidedBy, "Approved account request for "+approval.Username, "account_request", requestID, "Approved")
+	return user, nil
+}
+
+func (s *MemoryStore) RejectAccountRequest(decidedBy domain.User, requestID string, rejection domain.AccountRequestRejection) (domain.AccountRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	request, ok := s.accountRequests[requestID]
+	if !ok {
+		return domain.AccountRequest{}, errors.New("account request not found")
+	}
+	if request.Status != "pending" {
+		return domain.AccountRequest{}, errors.New("account request has already been decided")
+	}
+	request.Status = "rejected"
+	request.DecisionNotes = rejection.Notes
+	request.DecidedBy = decidedBy.FullName
+	request.DecidedAt = "now"
+	s.accountRequests[requestID] = request
+	s.appendAuditLocked(decidedBy.Role, fmt.Sprintf("Rejected account request for %s", request.Email), "Rejected")
+	return request, nil
+}
+
+func (s *MemoryStore) Notifications(userID string) []domain.Notification {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]domain.Notification(nil), s.notifications[userID]...)
+}
+
+func (s *MemoryStore) MarkNotificationRead(userID, notificationID string) (domain.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for index, notification := range s.notifications[userID] {
+		if notification.ID == notificationID {
+			notification.ReadAt = "now"
+			s.notifications[userID][index] = notification
+			return notification, nil
+		}
+	}
+	return domain.Notification{}, errors.New("notification not found")
+}
+
+func (s *MemoryStore) AppendAudit(actor domain.User, action, entityType, entityID, status string) {
+	_ = entityType
+	_ = entityID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appendAuditLocked(actor.Role, action, status)
+}
+
+func (s *MemoryStore) notifyRoleLocked(role domain.Role, title, body string) {
+	for _, user := range s.usersByID {
+		if user.Role == role {
+			s.notifyUserLocked(user.ID, title, body)
+		}
+	}
+}
+
+func (s *MemoryStore) notifyUserLocked(userID, title, body string) {
+	id := fmt.Sprintf("NOT-%04d", s.nextNotification)
+	s.nextNotification++
+	s.notifications[userID] = append([]domain.Notification{{
+		ID:        id,
+		Title:     title,
+		Body:      body,
+		CreatedAt: "now",
+	}}, s.notifications[userID]...)
+}
+
+func gradePoint(grade string) float64 {
+	switch grade {
+	case "A":
+		return 4
+	case "A-":
+		return 3.7
+	case "B+":
+		return 3.3
+	case "B":
+		return 3
+	case "B-":
+		return 2.7
+	case "C+":
+		return 2.3
+	case "C":
+		return 2
+	case "D":
+		return 1
+	default:
+		return 0
+	}
+}

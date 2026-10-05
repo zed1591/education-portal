@@ -1,0 +1,347 @@
+import { expect, request, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
+
+export type Role =
+  | 'Student'
+  | 'Instructor'
+  | 'Registrar Manager'
+  | 'Admission Officer'
+  | 'Registration Officer'
+  | 'Records Officer'
+  | 'Department Head'
+  | 'Finance Officer'
+  | 'Admin'
+
+export type ApiUser = {
+  id: string
+  username: string
+  fullName: string
+  email: string
+  role: Role
+  department?: string
+  studentId?: string
+  status: string
+}
+
+export type TestCredential = {
+  username: string
+  password: string
+  role: Role
+}
+
+export type ApiAcademicUnit = {
+  type: string
+  name: string
+  departments: number
+  programs: number
+  students: number
+  status: string
+}
+
+export type ApiCourseCatalogItem = {
+  code: string
+  title: string
+  credit: number
+  semester: string
+  yearLevel: string
+  program: string
+  department: string
+}
+
+export type ApiCourseSection = {
+  id: string
+  sectionCode: string
+  courseCode: string
+  course: string
+  credit: number
+  semester: string
+  yearLevel: string
+  department: string
+  program: string
+  capacity: number
+  enrolled: number
+  instructorUserId: string
+  instructor: string
+  status: string
+}
+
+export type ApiCourseResult = {
+  id: string
+  studentId: string
+  student: string
+  courseCode: string
+  course: string
+  sectionId?: string
+  sectionCode?: string
+  credit: number
+  semester: string
+  department: string
+  batch: string
+  sex: string
+  instructor: string
+  grade: string
+  gradePoint: number
+  status: string
+  recordedAt?: string
+}
+
+export type ApiSemesterRegistration = {
+  id: string
+  studentId: string
+  student: string
+  academicYear: string
+  semester: string
+  finalStatus: string
+  status: string
+  courses: {
+    courseCode: string
+    course: string
+    credit: number
+    sectionCode: string
+    status: string
+    addedAt: string
+    droppedAt?: string
+    dropReason?: string
+  }[]
+}
+
+export type ApiAdmissionApplication = {
+  applicantId: string
+  fullName: string
+  phone: string
+  email: string
+  nationalId: string
+  grade12Result: string
+  preferredProgram: string
+  admissionType: string
+  status: string
+  documentsUploaded?: Record<string, boolean>
+  submittedAt?: string
+}
+
+export type ApiPlacementApplication = {
+  studentId: string
+  preferences: string[]
+  placementScore: number
+  entranceResult: number
+  subjectScore: number
+  applicationStatus: string
+}
+
+export type ApiPlacementRanking = {
+  rank: number
+  studentId: string
+  name: string
+  score: number
+  firstChoice: string
+  status: string
+}
+
+export type ApiTranscriptRequest = {
+  id: string
+  studentId: string
+  student: string
+  type: string
+  status: string
+}
+
+export type ApiFinanceClearance = {
+  studentId: string
+  student: string
+  department: string
+  balance: string
+  status: string
+}
+
+export type ApiGraduationRecord = {
+  studentId: string
+  status: string
+  eligible: boolean
+  registrarApproved: boolean
+  clearance: {
+    office: string
+    status: string
+    officer: string
+    lastUpdate: string
+  }[]
+}
+
+export const apiBaseURL = normalizeApiBaseURL(process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8080/api')
+export const apiRootURL = apiBaseURL.replace(/\/api\/?$/, '')
+
+export const adminCredential: TestCredential = {
+  username: process.env.E2E_ADMIN_USERNAME ?? 'admin',
+  password: process.env.E2E_ADMIN_PASSWORD ?? 'Admin@TrustNIL2026!',
+  role: 'Admin',
+}
+
+export const staffPassword = 'E2eStaff2026'
+export const studentPassword = 'E2eStudent2026'
+
+export const staffCredentials: TestCredential[] = [
+  { username: 'e2e.registrar.manager', password: staffPassword, role: 'Registrar Manager' },
+  { username: 'e2e.admission.officer', password: staffPassword, role: 'Admission Officer' },
+  { username: 'e2e.registration.officer', password: staffPassword, role: 'Registration Officer' },
+  { username: 'e2e.records.officer', password: staffPassword, role: 'Records Officer' },
+  { username: 'e2e.department.head', password: staffPassword, role: 'Department Head' },
+  { username: 'e2e.instructor', password: staffPassword, role: 'Instructor' },
+  { username: 'e2e.finance.officer', password: staffPassword, role: 'Finance Officer' },
+]
+
+export async function waitForApiHealth() {
+  const rootApi = await request.newContext({ baseURL: apiRootURL })
+  try {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const response = await rootApi.get('/health').catch(() => null)
+      if (response?.ok()) return
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+  } finally {
+    await rootApi.dispose()
+  }
+  throw new Error(`API did not become healthy at ${apiRootURL}/health`)
+}
+
+export async function authenticatedApi(publicApi: APIRequestContext, credential: TestCredential) {
+  const login = await publicApi.post('auth/login', {
+    data: {
+      username: credential.username,
+      password: credential.password,
+    },
+  })
+  const loginBody = await login.text()
+  expect(login.ok(), `API login failed for ${credential.username}. Status ${login.status()}: ${loginBody}`).toBe(true)
+  const body = JSON.parse(loginBody) as { accessToken: string }
+  return request.newContext({
+    baseURL: apiBaseURL,
+    extraHTTPHeaders: {
+      Authorization: `Bearer ${body.accessToken}`,
+    },
+  })
+}
+
+export async function ensureBaseAccounts() {
+  await waitForApiHealth()
+  const publicApi = await request.newContext({ baseURL: apiBaseURL })
+  const credentialsByRole = new Map<Role, TestCredential>([['Admin', adminCredential]])
+  for (const credential of staffCredentials) {
+    credentialsByRole.set(credential.role, credential)
+  }
+
+  try {
+    const adminApi = await authenticatedApi(publicApi, adminCredential)
+    try {
+      for (const credential of staffCredentials) {
+        await ensureStaffUser(adminApi, credential)
+      }
+      const studentCredential = await ensureSeededStudent(adminApi)
+      if (studentCredential) {
+        credentialsByRole.set('Student', studentCredential)
+      }
+    } finally {
+      await adminApi.dispose()
+    }
+  } finally {
+    await publicApi.dispose()
+  }
+
+  return credentialsByRole
+}
+
+export async function readUsers(adminApi: APIRequestContext) {
+  const usersResponse = await adminApi.get('admin/users')
+  expect(usersResponse.ok(), 'Could not read admin users').toBe(true)
+  return usersResponse.json() as Promise<ApiUser[]>
+}
+
+export async function signIn(page: Page, credential: TestCredential) {
+  await page.goto('/')
+  await usernameInput(page).fill(credential.username)
+  await passwordInput(page).fill(credential.password)
+  await page.getByRole('button', { name: /^sign in$/i }).click()
+  await expect(page.locator('.portal-shell')).toBeVisible()
+}
+
+export function usernameInput(page: Page) {
+  return page.locator('input[autocomplete="username"]')
+}
+
+export function passwordInput(page: Page) {
+  return page.locator('input[autocomplete="current-password"]')
+}
+
+export async function expectOk(responsePromise: Promise<APIResponse>) {
+  const response = await responsePromise
+  const body = await response.text()
+  expect(response.ok(), `Expected ${response.url()} to succeed. Status ${response.status()}: ${body}`).toBe(true)
+  return response
+}
+
+export async function expectJson<T>(responsePromise: Promise<APIResponse>) {
+  const response = await expectOk(responsePromise)
+  return response.json() as Promise<T>
+}
+
+async function ensureStaffUser(adminApi: APIRequestContext, credential: TestCredential) {
+  const users = await readUsers(adminApi)
+  const existing = users.find((user) => user.username === credential.username)
+  const payload = {
+    username: credential.username,
+    fullName: labelForRole(credential.role),
+    email: `${credential.username}@trustnil.edu`,
+    role: credential.role,
+    department: departmentForRole(credential.role),
+    status: 'active',
+  }
+
+  if (!existing) {
+    const created = await adminApi.post('admin/users', {
+      data: {
+        ...payload,
+        temporaryPassword: credential.password,
+      },
+    })
+    expect(created.ok(), `Could not create ${credential.role} test account`).toBe(true)
+    const createdUser = await created.json() as ApiUser
+    const activated = await adminApi.put(`admin/users/${createdUser.id}`, { data: payload })
+    expect(activated.ok(), `Could not activate ${credential.role} test account`).toBe(true)
+    return
+  }
+
+  const reset = await adminApi.post(`admin/users/${existing.id}/password/reset`, {
+    data: { temporaryPassword: credential.password },
+  })
+  expect(reset.ok(), `Could not reset ${credential.role} test password`).toBe(true)
+
+  const updated = await adminApi.put(`admin/users/${existing.id}`, { data: payload })
+  expect(updated.ok(), `Could not update ${credential.role} test account`).toBe(true)
+}
+
+async function ensureSeededStudent(adminApi: APIRequestContext) {
+  const users = await readUsers(adminApi)
+  const seededStudent = users.find((user) => user.username === 'student.1201' && user.role === 'Student')
+  if (!seededStudent) return null
+
+  const reset = await adminApi.post(`admin/users/${seededStudent.id}/password/reset`, {
+    data: { temporaryPassword: studentPassword },
+  })
+  expect(reset.ok(), 'Could not reset seeded student test password').toBe(true)
+  return {
+    username: 'student.1201',
+    password: studentPassword,
+    role: 'Student' as const,
+  }
+}
+
+function labelForRole(role: Role) {
+  return `E2E ${role}`
+}
+
+function departmentForRole(role: Role) {
+  if (role === 'Department Head' || role === 'Instructor') return 'Software Engineering'
+  return undefined
+}
+
+function normalizeApiBaseURL(value: string) {
+  const trimmed = value.replace(/\/+$/, '')
+  return `${trimmed}/`
+}

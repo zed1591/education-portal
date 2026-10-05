@@ -1,0 +1,180 @@
+import { useState, type FormEvent } from 'react'
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  Lock,
+  ShieldCheck,
+} from 'lucide-react'
+import { usePortal } from '../../context/usePortal'
+import { Input } from '../../components/ui/Input'
+import { Button } from '../../components/ui/Button'
+import { LanguageSelector } from '../../components/ui/LanguageSelector'
+import { useTranslation } from '../../lib/i18n'
+import './login-page.css'
+
+export function LoginPage() {
+  const { loading, signIn } = usePortal()
+  const { t } = useTranslation()
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [error, setError] = useState('')
+  const [usernameError, setUsernameError] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+
+  function validateUsername(value: string) {
+    if (!value.trim()) {
+      setUsernameError(t('auth.usernameRequired', 'Username is required'))
+      return false
+    }
+    if (value.length < 3) {
+      setUsernameError(t('auth.usernameMinLength', 'Username must be at least 3 characters'))
+      return false
+    }
+    setUsernameError('')
+    return true
+  }
+
+  function validatePassword(value: string) {
+    if (!value) {
+      setPasswordError(t('auth.passwordRequired', 'Password is required'))
+      return false
+    }
+    if (value.length < 6) {
+      setPasswordError(t('auth.passwordMinLength', 'Password must be at least 6 characters'))
+      return false
+    }
+    setPasswordError('')
+    return true
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+
+    const isUsernameValid = validateUsername(username)
+    const isPasswordValid = validatePassword(password)
+
+    if (!isUsernameValid || !isPasswordValid) {
+      return
+    }
+
+    const signedIn = await signIn(username, password)
+    if (!signedIn) {
+      setError(t('auth.invalidCredentials', 'Invalid username or password. Please try again.'))
+      setPassword('')
+    }
+  }
+
+  const isFormValid = username.trim().length >= 3 && password.length >= 6
+
+  return (
+    <main className="login-page">
+      <a href="#login-form" className="skip-link">
+        Skip to login form
+      </a>
+
+      <div className="login-language-selector">
+        <LanguageSelector variant="dropdown" showLabel />
+      </div>
+
+      <section className="login-card" aria-labelledby="login-title">
+        <div className="login-glow" aria-hidden="true" />
+
+        <div className="login-card-header">
+          <div className="login-brand-row">
+            <div className="login-logo" aria-hidden="true">
+              <GraduationCap size={26} />
+            </div>
+            <div>
+              <h1>TrustNIL University</h1>
+              <p>{t('common.academicPortal', 'Academic Portal')}</p>
+            </div>
+          </div>
+          <div className="login-status-badge">
+            <ShieldCheck size={16} aria-hidden="true" />
+            <span>Protected</span>
+          </div>
+        </div>
+
+        <div className="login-divider" role="separator" />
+
+        <div className="login-card-body">
+          <p className="login-form-kicker">Authorized users</p>
+          <h2 id="login-title">{t('auth.signIn', 'Sign In')}</h2>
+          <p className="login-body-sub">{t('auth.signInContinue', 'Sign in to your account to continue')}</p>
+
+          <form
+            id="login-form"
+            onSubmit={handleSubmit}
+            noValidate
+            aria-labelledby="login-title"
+          >
+            <Input
+              autoComplete="username"
+              label={t('auth.username', 'Username')}
+              onChange={(event) => {
+                setUsername(event.target.value)
+                setUsernameError('')
+              }}
+              onBlur={(event) => validateUsername(event.target.value)}
+              error={usernameError}
+              required
+              value={username}
+            />
+
+            <div className="password-field">
+              <Input
+                autoComplete="current-password"
+                label={t('auth.password', 'Password')}
+                onChange={(event) => {
+                  setPassword(event.target.value)
+                  setPasswordError('')
+                }}
+                onBlur={(event) => validatePassword(event.target.value)}
+                error={passwordError}
+                required
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? t('auth.hidePassword', 'Hide password') : t('auth.showPassword', 'Show password')}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
+
+            {error && (
+              <div className="login-error" role="alert" aria-live="assertive">
+                <AlertCircle size={16} aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <Button
+              disabled={!isFormValid || loading}
+              icon={<Lock size={16} aria-hidden="true" />}
+              loading={loading}
+              type="submit"
+              variant="primary"
+              fullWidth
+            >
+              {loading ? t('auth.signingIn', 'Signing in...') : t('auth.signIn', 'Sign In')}
+            </Button>
+          </form>
+        </div>
+
+        <div className="login-card-footer">
+          <p><strong>{t('auth.firstTime', 'First time?')}</strong> {t('auth.contactRegistrar', 'Contact the registrar office for account setup.')}</p>
+          <p className="login-footer-meta">{t('auth.authorizedAccess', 'Authorized access only')} &middot; <a href="#help">{t('common.help', 'Need help?')}</a></p>
+        </div>
+      </section>
+    </main>
+  )
+}

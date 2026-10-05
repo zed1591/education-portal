@@ -1,0 +1,191 @@
+/* Language Selector Styles */
+
+/* Dropdown Variant */
+.language-selector-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.language-dropdown-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: auto;
+  min-width: 42px;
+  height: 42px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-background);
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.language-dropdown-button:hover {
+  border-color: var(--color-primary);
+  background-color: var(--color-background-hover);
+  color: var(--color-primary);
+}
+
+.language-dropdown-button:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.language-dropdown-button[aria-expanded="true"] {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.language-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  min-width: 200px;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-panel);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  z-index: 1000;
+  animation: fadeInScale 0.15s ease-out;
+}
+
+.language-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.language-dropdown-item:hover {
+  background-color: var(--color-primary-50);
+  color: var(--color-primary);
+}
+
+.language-dropdown-item.active {
+  background-color: var(--color-primary-100);
+  color: var(--color-primary);
+}
+
+.language-dropdown-item:focus {
+  outline: none;
+  background-color: var(--color-primary-50);
+}
+
+.language-name {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: 1;
+}
+
+.language-name strong {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.language-name small {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+
+.language-dropdown-item.active .language-name small {
+  color: var(--color-primary-600);
+}
+
+/* Inline Variant */
+.language-selector-inline {
+  display: flex;
+  align-items: center;
+}
+
+.language-toggle-button {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink-secondary);
+  font-size: 0.875rem;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+  white-space: nowrap;
+}
+
+.language-toggle-button:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+  color: var(--color-primary-700);
+  box-shadow: var(--shadow-sm);
+}
+
+.language-toggle-button:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.language-toggle-button span {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Animations */
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .language-selector-inline {
+    justify-content: flex-end;
+  }
+
+  .language-toggle-button {
+    min-height: 38px;
+    padding: 0.375rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+
+  .language-dropdown-button {
+    min-width: 38px;
+    height: 38px;
+    padding: 0 0.625rem;
+  }
+
+  .language-dropdown-menu {
+    min-width: 180px;
+  }
+}

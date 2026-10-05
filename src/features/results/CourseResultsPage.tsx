@@ -1,0 +1,837 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { BookOpenCheck, CheckCircle2, ClipboardList, FileCheck2, RotateCcw, Save, Search, Send, Upload, UserMinus, UserPlus, UsersRound } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { Button } from '../../components/ui/Button'
+import { DataTable } from '../../components/ui/DataTable'
+import { Input } from '../../components/ui/Input'
+import { PanelTitle } from '../../components/ui/PanelTitle'
+import { Select } from '../../components/ui/Select'
+import { usePortal } from '../../context/usePortal'
+import { useFocusMain } from '../../hooks/useFocusManagement'
+import { filterRows } from '../../lib/utils'
+import type { CourseResult, CourseSection } from '../../types'
+
+const gradeOptions = ['', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F']
+
+export function CourseResultsPage() {
+  const {
+    role,
+    courseCatalogData,
+    courseSectionsData,
+    courseResultsData,
+    staffRowsData,
+    studentRowsData,
+    loading,
+    show,
+    createCourseSection,
+    assignSectionInstructor,
+    enrollStudentInSection,
+    dropStudentFromSection,
+    updateCourseResultGrade,
+    submitCourseResult,
+    approveCourseResult,
+    returnCourseResult,
+    postCourseResult,
+  } = usePortal()
+  const ref = useFocusMain()
+  const [searchParams] = useSearchParams()
+  const activeSubView = searchParams.get('tab') || defaultTab(role)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('All statuses')
+  const [departmentFilter, setDepartmentFilter] = useState('All departments')
+  const [courseFilter, setCourseFilter] = useState('All courses')
+  const [batchFilter, setBatchFilter] = useState('All batches')
+  const [sexFilter, setSexFilter] = useState('All sexes')
+  const [studentFilter, setStudentFilter] = useState('All students')
+  const [draftGrades, setDraftGrades] = useState<Record<string, string>>({})
+  const [busyResultIds, setBusyResultIds] = useState<Set<string>>(new Set())
+  const busyResultIdsRef = useRef(new Set<string>())
+  const [sectionDraft, setSectionDraft] = useState({
+    course: '',
+    sectionCode: 'A',
+    capacity: '60',
+  })
+  const [enrollmentDraft, setEnrollmentDraft] = useState({ section: '', student: '' })
+  const [dropReasons, setDropReasons] = useState<Record<string, string>>({})
+
+  const departmentOptions = useMemo(
+    () => ['All departments', ...Array.from(new Set(courseResultsData.map((item) => item.department).filter(Boolean)))],
+    [courseResultsData],
+  )
+  const courseOptions = useMemo(
+    () => ['All courses', ...Array.from(new Set(courseResultsData.map((item) => `${item.courseCode} - ${item.course}`)))],
+    [courseResultsData],
+  )
+  const batchOptions = useMemo(
+    () => ['All batches', ...Array.from(new Set(courseResultsData.map((item) => item.batch).filter(Boolean)))],
+    [courseResultsData],
+  )
+  const sexOptions = useMemo(
+    () => ['All sexes', ...Array.from(new Set(courseResultsData.map((item) => item.sex).filter(Boolean)))],
+    [courseResultsData],
+  )
+  const studentOptions = useMemo(
+    () => ['All students', ...Array.from(new Set(courseResultsData.map((item) => `${item.studentId} - ${item.student}`)))],
+    [courseResultsData],
+  )
+  const sectionCourseOptions = useMemo(
+    () => courseCatalogData.map((course) => `${course.code}|${course.title}|${course.department}|${course.yearLevel}|${course.semester}`),
+    [courseCatalogData],
+  )
+  const assignmentStudents = useMemo(
+    () => studentRowsData.map((row) => `${row[0]}|${row[1]}|${row[2]}|${row[3]}`),
+    [studentRowsData],
+  )
+  const selectedSectionCourse = useMemo(
+    () => {
+      const [code, title, department, yearLevel, semester] = sectionDraft.course.split('|')
+      return { code, title, department, yearLevel, semester }
+    },
+    [sectionDraft.course],
+  )
+  const sectionOptions = useMemo(
+    () => courseSectionsData.map((section) => `${section.id}|${section.courseCode} ${section.sectionCode}|${section.course}|${section.department}|${section.enrolled}/${section.capacity}`),
+    [courseSectionsData],
+  )
+  const assignmentInstructors = useMemo(() => {
+    const entries = new Map<string, string>()
+    staffRowsData
+      .filter((row) => row[3] === 'Instructor' && (!selectedSectionCourse.department || row[4] === selectedSectionCourse.department || row[4] === 'Institutional'))
+      .forEach((row) => entries.set(String(row[0]), `${row[1]} (${row[0]})`))
+    return Array.from(entries, ([value, label]) => `${value}|${label}`)
+  }, [selectedSectionCourse.department, staffRowsData])
+
+  const visibleResults = useMemo(() => {
+    const rows = courseResultsData.map(resultToRow)
+    const ids = new Set(filterRows(rows, query).map((row) => String(row[0])))
+    return courseResultsData.filter((result) => {
+      const statusMatches = statusFilter === 'All statuses' || result.status === statusFilter
+      const departmentMatches = departmentFilter === 'All departments' || result.department === departmentFilter
+      const courseMatches = courseFilter === 'All courses' || `${result.courseCode} - ${result.course}` === courseFilter
+      const batchMatches = batchFilter === 'All batches' || result.batch === batchFilter
+      const sexMatches = sexFilter === 'All sexes' || result.sex === sexFilter
+      const studentMatches = studentFilter === 'All students' || `${result.studentId} - ${result.student}` === studentFilter
+      return ids.has(result.id) && statusMatches && departmentMatches && courseMatches && batchMatches && sexMatches && studentMatches
+    })
+  }, [batchFilter, courseFilter, courseResultsData, departmentFilter, query, sexFilter, statusFilter, studentFilter])
+
+  const submittedCount = courseResultsData.filter((item) => item.status === 'Submitted').length
+  const approvedCount = courseResultsData.filter((item) => item.status === 'Approved').length
+  const postedCount = courseResultsData.filter((item) => item.status === 'Posted').length
+  const draftCount = courseResultsData.filter((item) => item.status === 'Draft' || item.status === 'Returned').length
+  const returnedCount = courseResultsData.filter((item) => item.status === 'Returned').length
+
+  async function saveGrade(result: CourseResult) {
+    const grade = draftGrades[result.id] ?? result.grade
+    if (!grade) {
+      show('Select a grade before saving.', 'warning')
+      return
+    }
+    if (!gradeOptions.includes(grade)) {
+      show('Select a valid letter grade.', 'warning')
+      return
+    }
+    await runResultAction(result.id, () => updateCourseResultGrade(result.id, grade))
+  }
+
+  async function submitGrade(result: CourseResult) {
+    const grade = draftGrades[result.id] ?? result.grade
+    if (!grade) {
+      show('Select a grade before submitting.', 'warning')
+      return
+    }
+    await runResultAction(result.id, () => submitCourseResult(result.id))
+  }
+
+  async function runResultAction(resultId: string, action: () => Promise<boolean>) {
+    if (busyResultIdsRef.current.has(resultId)) return
+    busyResultIdsRef.current.add(resultId)
+    setBusyResultIds((prev) => new Set(prev).add(resultId))
+    try {
+      await action()
+    } finally {
+      busyResultIdsRef.current.delete(resultId)
+      setBusyResultIds((prev) => {
+        const next = new Set(prev)
+        next.delete(resultId)
+        return next
+      })
+    }
+  }
+
+  async function saveSection() {
+    if (!sectionDraft.course || !sectionDraft.sectionCode || !sectionDraft.capacity) return
+    const saved = await createCourseSection({
+      courseCode: sectionDraft.course.split('|')[0],
+      department: sectionDraft.course.split('|')[2],
+      sectionCode: sectionDraft.sectionCode.trim(),
+      capacity: Number(sectionDraft.capacity),
+    })
+    if (saved) {
+      setSectionDraft({ course: '', sectionCode: 'A', capacity: '60' })
+    }
+  }
+
+  async function saveEnrollment() {
+    if (!enrollmentDraft.section || !enrollmentDraft.student) return
+    const saved = await enrollStudentInSection(enrollmentDraft.section.split('|')[0], enrollmentDraft.student.split('|')[0])
+    if (saved) setEnrollmentDraft({ section: '', student: '' })
+  }
+
+  function updateDraft(resultId: string, grade: string) {
+    setDraftGrades((prev) => ({ ...prev, [resultId]: grade }))
+  }
+
+  const entryResults = visibleResults.filter((item) => ['Draft', 'Returned', 'Submitted'].includes(item.status))
+  const approvalResults = visibleResults.filter((item) => ['Submitted', 'Approved', 'Returned'].includes(item.status))
+  const postingResults = visibleResults.filter((item) => ['Approved', 'Posted'].includes(item.status))
+  const studentResults = visibleResults.filter((item) => item.status === 'Posted')
+
+  return (
+    <div className="view-stack" ref={ref} tabIndex={-1}>
+      <section className="dashboard-hero">
+        <div>
+          <span className="eyebrow">Course Results</span>
+          <h2>{headlineFor(role)}</h2>
+          <p className="text-muted">Instructor entry, department approval, and registrar posting are separated so grades become official only after academic review.</p>
+        </div>
+        <div className="dashboard-hero-meta">
+          <span>Workflow</span>
+          <strong>{role === 'Instructor' ? `${draftCount} to enter` : `${submittedCount} pending`}</strong>
+          <small>{submittedCount} submitted, {approvedCount} approved, {postedCount} posted</small>
+        </div>
+      </section>
+
+      {role === 'Instructor' && (
+        <InstructorWorkspace
+          results={courseResultsData}
+          draftCount={draftCount}
+          submittedCount={submittedCount}
+          returnedCount={returnedCount}
+        />
+      )}
+
+      <section className="stat-grid">
+        <article className="stat-card">
+          <span>Total Results</span>
+          <strong>{courseResultsData.length}</strong>
+          <small>Visible to your role</small>
+        </article>
+        <article className="stat-card">
+          <span>Department Review</span>
+          <strong>{submittedCount}</strong>
+          <small>Submitted by instructors</small>
+        </article>
+        <article className="stat-card">
+          <span>Official Records</span>
+          <strong>{postedCount}</strong>
+          <small>Posted to transcript records</small>
+        </article>
+        {role === 'Instructor' && (
+          <article className="stat-card">
+            <span>Returned</span>
+            <strong>{returnedCount}</strong>
+            <small>Needs correction before resubmission</small>
+          </article>
+        )}
+      </section>
+
+      <div className="toolbar">
+        <label>
+          <Search size={18} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by student, course, semester, department, instructor, or status"
+            type="search"
+            aria-label="Search course results"
+          />
+        </label>
+        <Select
+          label="Department"
+          value={departmentFilter}
+          options={departmentOptions}
+          onChange={(event) => setDepartmentFilter(event.target.value)}
+        />
+        <Select
+          label="Course"
+          value={courseFilter}
+          options={courseOptions}
+          onChange={(event) => setCourseFilter(event.target.value)}
+        />
+        <Select
+          label="Batch"
+          value={batchFilter}
+          options={batchOptions}
+          onChange={(event) => setBatchFilter(event.target.value)}
+        />
+        <Select
+          label="Sex"
+          value={sexFilter}
+          options={sexOptions}
+          onChange={(event) => setSexFilter(event.target.value)}
+        />
+        <Select
+          label="Student"
+          value={studentFilter}
+          options={studentOptions}
+          onChange={(event) => setStudentFilter(event.target.value)}
+        />
+        <Select
+          label="Status"
+          value={statusFilter}
+          options={['All statuses', 'Draft', 'Returned', 'Submitted', 'Approved', 'Posted', 'Dropped']}
+          onChange={(event) => setStatusFilter(event.target.value)}
+        />
+        <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => {
+          setQuery('')
+          setDepartmentFilter('All departments')
+          setCourseFilter('All courses')
+          setBatchFilter('All batches')
+          setSexFilter('All sexes')
+          setStudentFilter('All students')
+          setStatusFilter('All statuses')
+        }}>
+          Reset
+        </Button>
+      </div>
+
+      {activeSubView === 'entry' && (
+        <section className="panel">
+          <PanelTitle icon={BookOpenCheck} title="Instructor Grade Entry" />
+          <ResultActionTable
+            results={entryResults}
+            emptyMessage="No assigned course results are waiting for grade entry."
+            renderActions={(result) => (
+              result.status === 'Submitted' ? (
+                <span className="text-muted text-sm">Waiting for department review</span>
+              ) : (
+                <div className="button-row">
+                  <Select
+                    label="Grade"
+                    value={draftGrades[result.id] ?? result.grade}
+                    options={gradeOptions}
+                    onChange={(event) => updateDraft(result.id, event.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Save size={16} />}
+                    onClick={() => saveGrade(result)}
+                    disabled={loading || busyResultIds.has(result.id)}
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    size="sm"
+                    icon={<Send size={16} />}
+                    onClick={() => submitGrade(result)}
+                    disabled={loading || busyResultIds.has(result.id)}
+                  >
+                    Submit
+                  </Button>
+                </div>
+              )
+            )}
+          />
+        </section>
+      )}
+
+      {activeSubView === 'assignments' && (
+        <section className="panel">
+          <PanelTitle icon={UserPlus} title="Course Sections & Enrollment" />
+          <div className="assignment-form-grid">
+            <Select
+              label="Course"
+              value={sectionDraft.course}
+              options={['', ...sectionCourseOptions]}
+              getOptionLabel={(option) => {
+                if (!option) return 'Select course'
+                const [code, title, department, yearLevel, semester] = option.split('|')
+                return `${code} - ${title} (${department}, ${yearLevel}, ${semester})`
+              }}
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, course: event.target.value }))}
+            />
+            <Input
+              label="Section"
+              value={sectionDraft.sectionCode}
+              maxLength={12}
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, sectionCode: event.target.value.toUpperCase() }))}
+            />
+            <Input
+              label="Capacity"
+              type="number"
+              min={1}
+              value={sectionDraft.capacity}
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, capacity: event.target.value }))}
+            />
+            <Button
+              icon={<UserPlus size={16} />}
+              onClick={saveSection}
+              disabled={loading || !sectionDraft.course || !sectionDraft.sectionCode || !Number(sectionDraft.capacity)}
+            >
+              Create Section
+            </Button>
+          </div>
+          <div className="assignment-form-grid assignment-enroll-grid">
+            <Select
+              label="Section"
+              value={enrollmentDraft.section}
+              options={['', ...sectionOptions]}
+              getOptionLabel={(option) => {
+                if (!option) return 'Select section'
+                const [, code, title, department, enrolled] = option.split('|')
+                return `${code} - ${title} (${department}, ${enrolled})`
+              }}
+              onChange={(event) => setEnrollmentDraft((prev) => ({ ...prev, section: event.target.value }))}
+            />
+            <Select
+              label="Student"
+              value={enrollmentDraft.student}
+              options={['', ...assignmentStudents]}
+              getOptionLabel={(option) => {
+                if (!option) return 'Select student'
+                const [studentId, fullName, department, yearLevel] = option.split('|')
+                return `${fullName} (${studentId}) - ${department}, ${yearLevel}`
+              }}
+              onChange={(event) => setEnrollmentDraft((prev) => ({ ...prev, student: event.target.value }))}
+            />
+            <Button
+              icon={<UsersRound size={16} />}
+              onClick={saveEnrollment}
+              disabled={loading || !enrollmentDraft.section || !enrollmentDraft.student}
+            >
+              Enroll Student
+            </Button>
+          </div>
+          <SectionSetupTable
+            sections={courseSectionsData}
+            instructorOptions={assignmentInstructors}
+            onAssign={(section, instructor) => assignSectionInstructor(section.id, instructor.split('|')[0])}
+            loading={loading}
+          />
+          <EnrollmentActionTable
+            results={courseResultsData.filter((result) => ['Draft', 'Returned', 'Submitted', 'Dropped'].includes(result.status))}
+            sections={courseSectionsData}
+            dropReasons={dropReasons}
+            onReasonChange={(resultId, reason) => setDropReasons((prev) => ({ ...prev, [resultId]: reason }))}
+            onDrop={async (result, sectionId) => {
+              const dropped = await dropStudentFromSection(sectionId, result.studentId, dropReasons[result.id] ?? '')
+              if (dropped) {
+                setDropReasons((prev) => {
+                  const next = { ...prev }
+                  delete next[result.id]
+                  return next
+                })
+              }
+            }}
+            loading={loading}
+          />
+          <p className="text-muted text-sm">Students are enrolled into course sections. Instructors see students through the section they teach; grade rows are created from enrollment.</p>
+        </section>
+      )}
+
+      {activeSubView === 'approval' && (
+        <section className="panel">
+          <PanelTitle icon={CheckCircle2} title="Department Approval Queue" />
+          <ResultActionTable
+            results={approvalResults}
+            emptyMessage="No submitted results are waiting for department review."
+            renderActions={(result) => (
+              <div className="button-row">
+                <Button
+                  size="sm"
+                  icon={<CheckCircle2 size={16} />}
+                  onClick={() => approveCourseResult(result.id)}
+                  disabled={loading || result.status !== 'Submitted'}
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => returnCourseResult(result.id, 'Returned from department review')}
+                  disabled={loading || !['Submitted', 'Approved'].includes(result.status)}
+                >
+                  Return
+                </Button>
+              </div>
+            )}
+          />
+        </section>
+      )}
+
+      {activeSubView === 'posting' && (
+        <section className="panel">
+          <PanelTitle icon={Upload} title="Registrar Posting" />
+          <ResultActionTable
+            results={postingResults}
+            emptyMessage="No approved course results are ready for registrar posting."
+            renderActions={(result) => (
+              <Button
+                size="sm"
+                icon={<FileCheck2 size={16} />}
+                onClick={() => postCourseResult(result.id)}
+                disabled={loading || result.status !== 'Approved'}
+              >
+                Post
+              </Button>
+            )}
+          />
+        </section>
+      )}
+
+      {activeSubView === 'mine' && (
+        <section className="panel">
+          <PanelTitle icon={BookOpenCheck} title="My Posted Results" />
+          <DataTable
+            headers={['Course', 'Department', 'Batch', 'Credit', 'Grade', 'Status']}
+            rows={studentResults.map((result) => [
+              `${result.courseCode} - ${result.course}`,
+              result.department,
+              `${result.batch || 'Not set'} / ${result.semester}`,
+              result.credit,
+              result.grade || 'Pending',
+              result.status,
+            ])}
+            emptyMessage="No posted course results are available yet."
+          />
+        </section>
+      )}
+    </div>
+  )
+}
+
+function InstructorWorkspace({
+  results,
+  draftCount,
+  submittedCount,
+  returnedCount,
+}: {
+  results: CourseResult[]
+  draftCount: number
+  submittedCount: number
+  returnedCount: number
+}) {
+  const courseSummaries = Array.from(
+    results.reduce((map, result) => {
+      const key = `${result.courseCode} - ${result.course}`
+      const current = map.get(key) ?? {
+        label: key,
+        semester: result.semester,
+        total: 0,
+        ready: 0,
+        submitted: 0,
+        returned: 0,
+        departments: new Set<string>(),
+        batches: new Set<string>(),
+        sexes: new Set<string>(),
+        students: new Set<string>(),
+      }
+      current.total += 1
+      if (result.grade) current.ready += 1
+      if (result.status === 'Submitted') current.submitted += 1
+      if (result.status === 'Returned') current.returned += 1
+      if (result.department) current.departments.add(result.department)
+      if (result.batch) current.batches.add(result.batch)
+      if (result.sex) current.sexes.add(result.sex)
+      if (result.studentId) current.students.add(result.studentId)
+      map.set(key, current)
+      return map
+    }, new Map<string, {
+      label: string
+      semester: string
+      total: number
+      ready: number
+      submitted: number
+      returned: number
+      departments: Set<string>
+      batches: Set<string>
+      sexes: Set<string>
+      students: Set<string>
+    }>()),
+  ).map(([, summary]) => summary)
+
+  return (
+    <section className="instructor-workspace-grid">
+      <div className="panel instructor-focus-panel">
+        <PanelTitle icon={ClipboardList} title="Teaching Load" />
+        <div className="instructor-load-list">
+          {courseSummaries.length === 0 ? (
+            <p className="text-muted">No course results are currently assigned.</p>
+          ) : (
+            courseSummaries.map((course) => (
+              <div className="instructor-course-row" key={course.label}>
+                <div>
+                  <strong>{course.label}</strong>
+                  <span>{course.semester} / {course.departments.size} department{course.departments.size === 1 ? '' : 's'} / {course.batches.size} batch{course.batches.size === 1 ? '' : 'es'}</span>
+                  <small>{course.students.size} students / {Array.from(course.sexes).join(', ') || 'Sex not specified'}</small>
+                </div>
+                <div>
+                  <strong>{course.ready}/{course.total}</strong>
+                  <span>Grades entered</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+      <div className="panel instructor-focus-panel">
+        <PanelTitle icon={UsersRound} title="Result Status" />
+        <div className="instructor-status-stack">
+          <StatusMetric label="Need entry" value={draftCount} tone={draftCount > 0 ? 'warning' : 'good'} />
+          <StatusMetric label="Submitted" value={submittedCount} tone="info" />
+          <StatusMetric label="Returned" value={returnedCount} tone={returnedCount > 0 ? 'danger' : 'muted'} />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function StatusMetric({ label, value, tone }: { label: string; value: number; tone: 'good' | 'warning' | 'info' | 'danger' | 'muted' }) {
+  return (
+    <div className={`status-metric status-metric-${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function SectionSetupTable({
+  sections,
+  instructorOptions,
+  onAssign,
+  loading,
+}: {
+  sections: CourseSection[]
+  instructorOptions: string[]
+  onAssign: (section: CourseSection, instructor: string) => void
+  loading: boolean
+}) {
+  const [selected, setSelected] = useState<Record<string, string>>({})
+
+  if (sections.length === 0) {
+    return <p className="text-muted">No course sections have been created yet.</p>
+  }
+
+  return (
+    <div className="table-wrap result-workflow-table section-setup-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Section</th>
+            <th>Department</th>
+            <th>Batch</th>
+            <th>Instructor</th>
+            <th>Enrollment</th>
+            <th>Status</th>
+            <th>Assign</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sections.map((section) => (
+            <tr key={section.id}>
+              <td>
+                <strong>{section.courseCode} - {section.sectionCode}</strong>
+                <span>{section.course}</span>
+              </td>
+              <td>{section.department}</td>
+              <td>{section.yearLevel}</td>
+              <td>{section.instructor || 'Not assigned'}</td>
+              <td>{section.enrolled}/{section.capacity}</td>
+              <td><span className={`status-pill status-${String(section.status).toLowerCase()}`}>{section.status}</span></td>
+              <td>
+                <div className="button-row">
+                  <Select
+                    label="Instructor"
+                    value={selected[section.id] ?? ''}
+                    options={['', ...instructorOptions]}
+                    getOptionLabel={(option) => option ? option.split('|')[1] : 'Select instructor'}
+                    onChange={(event) => setSelected((prev) => ({ ...prev, [section.id]: event.target.value }))}
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => onAssign(section, selected[section.id] ?? '')}
+                    disabled={loading || !selected[section.id]}
+                  >
+                    Assign
+                  </Button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function EnrollmentActionTable({
+  results,
+  sections,
+  dropReasons,
+  onReasonChange,
+  onDrop,
+  loading,
+}: {
+  results: CourseResult[]
+  sections: CourseSection[]
+  dropReasons: Record<string, string>
+  onReasonChange: (resultId: string, reason: string) => void
+  onDrop: (result: CourseResult, sectionId: string) => void
+  loading: boolean
+}) {
+  if (results.length === 0) {
+    return <p className="text-muted">No active section enrollments are available for add/drop review.</p>
+  }
+
+  return (
+    <div className="table-wrap result-workflow-table enrollment-action-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Course</th>
+            <th>Section</th>
+            <th>Semester</th>
+            <th>Status</th>
+            <th>Drop reason</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((result) => {
+            const matchingSection = sections.find((section) => section.id === result.sectionId)
+            const canDrop = ['Draft', 'Returned'].includes(result.status) && Boolean(matchingSection)
+            return (
+              <tr key={result.id}>
+                <td>
+                  <strong>{result.student}</strong>
+                  <span>{result.studentId}</span>
+                </td>
+                <td>
+                  <strong>{result.courseCode}</strong>
+                  <span>{result.course}</span>
+                </td>
+                <td>{matchingSection ? `${matchingSection.sectionCode} / ${matchingSection.instructor || 'Unassigned'}` : (result.sectionCode || 'Not linked')}</td>
+                <td>{result.semester}</td>
+                <td><span className={`status-pill status-${String(result.status).toLowerCase()}`}>{result.status}</span></td>
+                <td>
+                  <Input
+                    label="Reason"
+                    value={dropReasons[result.id] ?? ''}
+                    placeholder="Add/drop period request"
+                    onChange={(event) => onReasonChange(result.id, event.target.value)}
+                    disabled={!canDrop || loading}
+                  />
+                </td>
+                <td>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<UserMinus size={16} />}
+                    onClick={() => matchingSection && onDrop(result, matchingSection.id)}
+                    disabled={!canDrop || loading}
+                  >
+                    Drop
+                  </Button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ResultActionTable({
+  results,
+  emptyMessage,
+  renderActions,
+}: {
+  results: CourseResult[]
+  emptyMessage: string
+  renderActions: (result: CourseResult) => ReactNode
+}) {
+  if (results.length === 0) {
+    return <p className="text-muted">{emptyMessage}</p>
+  }
+
+  return (
+    <div className="table-wrap result-workflow-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Course</th>
+            <th>Department</th>
+            <th>Batch</th>
+            <th>Sex</th>
+            <th>Semester</th>
+            <th>Instructor</th>
+            <th>Grade</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((result) => (
+            <tr key={result.id}>
+              <td>
+                <strong>{result.student}</strong>
+                <span>{result.studentId}</span>
+              </td>
+              <td>
+                <strong>{result.courseCode}</strong>
+                <span>{result.course}</span>
+              </td>
+              <td>{result.department}</td>
+              <td>{result.batch || 'Not set'}</td>
+              <td>{result.sex || 'Not specified'}</td>
+              <td>{result.semester}</td>
+              <td>{result.instructor || 'Unassigned'}</td>
+              <td>{result.grade || 'Not entered'}</td>
+              <td><span className={`status-pill status-${String(result.status).toLowerCase()}`}>{result.status}</span></td>
+              <td>{renderActions(result)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function resultToRow(result: CourseResult): (string | number)[] {
+  return [
+    result.id,
+    result.studentId,
+    result.student,
+    result.courseCode,
+    result.course,
+    result.semester,
+    result.department,
+    result.batch,
+    result.sex,
+    result.instructor,
+    result.grade,
+    result.status,
+  ]
+}
+
+function defaultTab(role: string) {
+  if (role === 'Instructor') return 'entry'
+  if (role === 'Student') return 'mine'
+  if (['Registrar Manager', 'Registration Officer'].includes(role)) return 'assignments'
+  if (role === 'Records Officer') return 'posting'
+  return 'approval'
+}
+
+function headlineFor(role: string) {
+  if (role === 'Instructor') return 'Enter and submit assigned course grades'
+  if (role === 'Department Head') return 'Review submitted department grades'
+  if (['Registrar Manager', 'Records Officer'].includes(role)) return 'Post approved grades to official records'
+  if (role === 'Student') return 'View posted course results'
+  return 'Monitor course result workflow'
+}

@@ -1,0 +1,246 @@
+import { useState, type FormEvent } from 'react'
+import { Building2, Download, FileCheck2, PlusCircle, RotateCcw, Search } from 'lucide-react'
+import { usePortal } from '../../context/usePortal'
+import { downloadCsv, filterRows } from '../../lib/utils'
+import { Button } from '../../components/ui/Button'
+import { useFocusMain } from '../../hooks/useFocusManagement'
+import { DataTable } from '../../components/ui/DataTable'
+import { PanelTitle } from '../../components/ui/PanelTitle'
+import { Input } from '../../components/ui/Input'
+import { Select } from '../../components/ui/Select'
+import { useSearchParams } from 'react-router-dom'
+import type { AcademicUnit } from '../../types'
+
+export function AcademicStructurePage() {
+  const {
+    role,
+    academicUnitsData,
+    placementOptionsData,
+    courseCatalogData,
+    capacityPublished,
+    setCapacityPublished,
+    registerAcademicUnit,
+    registerDepartment,
+    refreshPortalData,
+    show,
+  } = usePortal()
+  const [query, setQuery] = useState('')
+  const [curriculumQuery, setCurriculumQuery] = useState('')
+  const [searchParams] = useSearchParams()
+  const activeSubView = searchParams.get('tab') || 'units'
+  const [unitType, setUnitType] = useState<AcademicUnit['type']>('College')
+  const [unitName, setUnitName] = useState('')
+  const [departmentUnit, setDepartmentUnit] = useState('')
+  const [departmentName, setDepartmentName] = useState('')
+  const ref = useFocusMain()
+
+  const filteredUnits = filterRows(
+    academicUnitsData.map((unit) => [unit.type, unit.name, unit.departments, unit.programs, unit.students, unit.status]),
+    query,
+  )
+
+  const canPublish = ['Registrar Manager', 'Registration Officer', 'Department Head'].includes(role)
+  const canRegisterStructure = role === 'Registrar Manager'
+
+  function handlePublish() {
+    setCapacityPublished(true)
+    show('Department capacities published for the active placement round.')
+  }
+
+  const curriculumRows = courseCatalogData.map((item) => [
+    item.code,
+    item.department,
+    item.program,
+    item.title,
+    item.credit,
+    item.yearLevel,
+    item.semester,
+  ])
+  const filteredCurriculumRows = filterRows(curriculumRows, curriculumQuery)
+  const curriculumPrograms = new Set(courseCatalogData.map((item) => item.program)).size
+  const curriculumDepartments = new Set(courseCatalogData.map((item) => item.department)).size
+  const curriculumCredits = courseCatalogData.reduce((sum, item) => sum + item.credit, 0)
+
+  const departmentRows = placementOptionsData.map((option) => [
+    option.department,
+    option.program,
+    option.capacity,
+    option.applied,
+    option.minimum,
+  ])
+
+  async function submitUnit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await registerAcademicUnit({
+      type: unitType,
+      name: unitName,
+      departments: 0,
+      programs: 0,
+      students: 0,
+      status: 'Draft',
+    })
+    if (ok) setUnitName('')
+  }
+
+  async function submitDepartment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await registerDepartment(departmentUnit, departmentName)
+    if (ok) setDepartmentName('')
+  }
+
+  return (
+    <div className="view-stack" ref={ref} tabIndex={-1}>
+      {activeSubView === 'units' && (
+        <>
+          <div className="toolbar">
+            <label>
+              <Search size={18} />
+              <input
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search college, school, department, or program"
+                value={query}
+                type="search"
+                aria-label="Search academic units"
+              />
+            </label>
+            <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => setQuery('')}>
+              Reset
+            </Button>
+          </div>
+          <section className="unit-grid">
+            {filteredUnits.map(([type, name, departments, programs, unitStudents, status]) => (
+              <article className="unit-card" key={name}>
+                <span className="badge">{type}</span>
+                <h2>{name}</h2>
+                <div className="metric-row">
+                  <span>{departments} departments</span>
+                  <span>{programs} programs</span>
+                  <span>{isNaN(Number(unitStudents)) ? String(unitStudents) : Number(unitStudents).toLocaleString()} students</span>
+                </div>
+                <p>{capacityPublished ? 'Placement capacity published' : status}</p>
+              </article>
+            ))}
+          </section>
+          <div className="button-row">
+            {canPublish && (
+              <Button variant="primary" icon={<FileCheck2 size={18} />} onClick={handlePublish}>
+                Publish capacities
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setQuery('College')}>
+              Show colleges
+            </Button>
+          </div>
+          {canRegisterStructure && (
+            <section className="split-grid">
+              <div className="panel">
+                <PanelTitle icon={Building2} title="Register Academic Unit" />
+                <p className="text-muted mb-6">Colleges, faculties, schools, institutes, and academies are registered by the registrar manager.</p>
+                <form className="admin-user-form" onSubmit={submitUnit}>
+                  <Select
+                    label="Unit type"
+                    value={unitType}
+                    onChange={(event) => setUnitType(event.target.value as AcademicUnit['type'])}
+                    options={['College', 'Faculty', 'School', 'Institute', 'Academy']}
+                  />
+                  <Input label="Unit name" value={unitName} onChange={(event) => setUnitName(event.target.value)} required />
+                  <Button type="submit" icon={<PlusCircle size={18} />}>
+                    Register unit
+                  </Button>
+                </form>
+              </div>
+              <div className="panel">
+                <PanelTitle icon={PlusCircle} title="Register Department" />
+                <p className="text-muted mb-6">Departments are created under an existing academic unit before programs, sections, and student records use them.</p>
+                <form className="admin-user-form" onSubmit={submitDepartment}>
+                  <Select
+                    label="Academic unit"
+                    value={departmentUnit}
+                    onChange={(event) => setDepartmentUnit(event.target.value)}
+                    options={['', ...academicUnitsData.map((unit) => unit.name)]}
+                  />
+                  <Input label="Department name" value={departmentName} onChange={(event) => setDepartmentName(event.target.value)} required />
+                  <Button type="submit" icon={<PlusCircle size={18} />}>
+                    Register department
+                  </Button>
+                </form>
+              </div>
+            </section>
+          )}
+          <section className="panel">
+            <PanelTitle icon={Building2} title="Department & Program Registry" />
+            <DataTable headers={['Department', 'Program', 'Capacity', 'Applicants', 'Minimum score']} rows={departmentRows} />
+          </section>
+        </>
+      )}
+
+      {activeSubView === 'curriculum' && (
+        <>
+          <section className="stat-grid">
+            <article className="stat-card">
+              <span>Courses</span>
+              <strong>{courseCatalogData.length}</strong>
+              <small>Live catalog records</small>
+            </article>
+            <article className="stat-card">
+              <span>Programs</span>
+              <strong>{curriculumPrograms}</strong>
+              <small>Programs represented in catalog</small>
+            </article>
+            <article className="stat-card">
+              <span>Credits</span>
+              <strong>{curriculumCredits}</strong>
+              <small>Total registered course credits</small>
+            </article>
+            <article className="stat-card">
+              <span>Departments</span>
+              <strong>{curriculumDepartments}</strong>
+              <small>Academic departments with catalog records</small>
+            </article>
+          </section>
+
+          <div className="panel">
+            <div className="section-head">
+              <PanelTitle icon={FileCheck2} title="Curriculum Registry" />
+              <div className="button-row">
+                <Button
+                  variant="secondary"
+                  icon={<Download size={16} />}
+                  onClick={() => {
+                    downloadCsv('curriculum-management.csv', ['Code', 'Department', 'Program', 'Course', 'Credits', 'Year level', 'Semester'], filteredCurriculumRows)
+                    show('Curriculum report exported.', 'success')
+                  }}
+                >
+                  Export catalog
+                </Button>
+                <Button variant="secondary" icon={<RotateCcw size={16} />} onClick={refreshPortalData}>
+                  Refresh
+                </Button>
+              </div>
+            </div>
+            <div className="toolbar">
+              <label>
+                <Search size={18} />
+                <input
+                  onChange={(e) => setCurriculumQuery(e.target.value)}
+                  placeholder="Search code, department, program, course, year, or semester"
+                  value={curriculumQuery}
+                  type="search"
+                  aria-label="Search curriculum catalog"
+                />
+              </label>
+              <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => setCurriculumQuery('')}>
+                Reset
+              </Button>
+            </div>
+            <DataTable
+              headers={['Code', 'Department', 'Program', 'Course', 'Credits', 'Year level', 'Semester']}
+              rows={filteredCurriculumRows}
+              emptyMessage="No curriculum records are available from the connected catalog."
+            />
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
