@@ -18,9 +18,10 @@ export function AcademicStructurePage() {
     placementOptionsData,
     courseCatalogData,
     capacityPublished,
-    setCapacityPublished,
+    publishPlacementResults,
     registerAcademicUnit,
     registerDepartment,
+    registerProgram,
     refreshPortalData,
     show,
   } = usePortal()
@@ -30,21 +31,26 @@ export function AcademicStructurePage() {
   const activeSubView = searchParams.get('tab') || 'units'
   const [unitType, setUnitType] = useState<AcademicUnit['type']>('College')
   const [unitName, setUnitName] = useState('')
+  const [parentUnit, setParentUnit] = useState('')
   const [departmentUnit, setDepartmentUnit] = useState('')
   const [departmentName, setDepartmentName] = useState('')
+  const [programDepartment, setProgramDepartment] = useState('')
+  const [programName, setProgramName] = useState('')
+  const [programDegree, setProgramDegree] = useState('Bachelor')
+  const [programDuration, setProgramDuration] = useState('4')
+  const [programCredits, setProgramCredits] = useState('120')
   const ref = useFocusMain()
 
   const filteredUnits = filterRows(
-    academicUnitsData.map((unit) => [unit.type, unit.name, unit.departments, unit.programs, unit.students, unit.status]),
+    academicUnitsData.map((unit) => [unit.type, unit.name, unit.parentUnit || '', unit.departments, unit.programs, unit.students, unit.status]),
     query,
   )
 
   const canPublish = ['Registrar Manager', 'Registration Officer', 'Department Head'].includes(role)
   const canRegisterStructure = role === 'Registrar Manager'
 
-  function handlePublish() {
-    setCapacityPublished(true)
-    show('Department capacities published for the active placement round.')
+  async function handlePublish() {
+    await publishPlacementResults()
   }
 
   const curriculumRows = courseCatalogData.map((item) => [
@@ -74,18 +80,34 @@ export function AcademicStructurePage() {
     const ok = await registerAcademicUnit({
       type: unitType,
       name: unitName,
+      parentUnit,
       departments: 0,
       programs: 0,
       students: 0,
       status: 'Draft',
     })
-    if (ok) setUnitName('')
+    if (ok) {
+      setUnitName('')
+      setParentUnit('')
+    }
   }
 
   async function submitDepartment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const ok = await registerDepartment(departmentUnit, departmentName)
     if (ok) setDepartmentName('')
+  }
+
+  async function submitProgram(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const ok = await registerProgram({
+      department: programDepartment,
+      name: programName,
+      degreeLevel: programDegree,
+      durationYears: Number(programDuration),
+      requiredCredits: Number(programCredits),
+    })
+    if (ok) setProgramName('')
   }
 
   return (
@@ -108,23 +130,24 @@ export function AcademicStructurePage() {
             </Button>
           </div>
           <section className="unit-grid">
-            {filteredUnits.map(([type, name, departments, programs, unitStudents, status]) => (
+            {filteredUnits.map(([type, name, unitParent, departments, programs, unitStudents, status]) => (
               <article className="unit-card" key={name}>
                 <span className="badge">{type}</span>
                 <h2>{name}</h2>
+                {unitParent && <p className="text-muted">Under {unitParent}</p>}
                 <div className="metric-row">
                   <span>{departments} departments</span>
                   <span>{programs} programs</span>
                   <span>{isNaN(Number(unitStudents)) ? String(unitStudents) : Number(unitStudents).toLocaleString()} students</span>
                 </div>
-                <p>{capacityPublished ? 'Placement capacity published' : status}</p>
+                <p>{capacityPublished ? 'Placement results published' : status}</p>
               </article>
             ))}
           </section>
           <div className="button-row">
             {canPublish && (
-              <Button variant="primary" icon={<FileCheck2 size={18} />} onClick={handlePublish}>
-                Publish capacities
+              <Button variant="primary" icon={<FileCheck2 size={18} />} onClick={() => void handlePublish()}>
+                Publish placement results
               </Button>
             )}
             <Button variant="secondary" onClick={() => setQuery('College')}>
@@ -144,6 +167,12 @@ export function AcademicStructurePage() {
                     options={['College', 'Faculty', 'School', 'Institute', 'Academy']}
                   />
                   <Input label="Unit name" value={unitName} onChange={(event) => setUnitName(event.target.value)} required />
+                  <Select
+                    label="Parent unit (optional)"
+                    value={parentUnit}
+                    onChange={(event) => setParentUnit(event.target.value)}
+                    options={['', ...academicUnitsData.map((unit) => unit.name)]}
+                  />
                   <Button type="submit" icon={<PlusCircle size={18} />}>
                     Register unit
                   </Button>
@@ -163,6 +192,18 @@ export function AcademicStructurePage() {
                   <Button type="submit" icon={<PlusCircle size={18} />}>
                     Register department
                   </Button>
+                </form>
+              </div>
+              <div className="panel">
+                <PanelTitle icon={PlusCircle} title="Register Program" />
+                <p className="text-muted mb-6">Add an accredited program under its department. Use the department’s registered name.</p>
+                <form className="admin-user-form" onSubmit={submitProgram}>
+                  <Input label="Department name" value={programDepartment} onChange={(event) => setProgramDepartment(event.target.value)} required />
+                  <Input label="Program name" value={programName} onChange={(event) => setProgramName(event.target.value)} required />
+                  <Select label="Degree level" value={programDegree} onChange={(event) => setProgramDegree(event.target.value)} options={['Bachelor', 'Master', 'Doctoral', 'Diploma', 'Certificate']} />
+                  <Input label="Duration (years)" type="number" min="1" max="12" value={programDuration} onChange={(event) => setProgramDuration(event.target.value)} required />
+                  <Input label="Required credits" type="number" min="1" max="500" value={programCredits} onChange={(event) => setProgramCredits(event.target.value)} required />
+                  <Button type="submit" icon={<PlusCircle size={18} />}>Register program</Button>
                 </form>
               </div>
             </section>

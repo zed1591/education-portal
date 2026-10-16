@@ -1,8 +1,25 @@
 package store
 
-import "trustnil-portal/services/api-gateway/internal/domain"
+import (
+	"time"
+
+	"trustnil-portal/services/api-gateway/internal/domain"
+)
+
+type AdminBootstrapConfig struct {
+	Username string
+	Email    string
+	FullName string
+	Password string
+}
 
 type Store interface {
+	CreateAuthSession(userID, sessionID, refreshTokenHash string, expiresAt time.Time) error
+	AuthSessionActive(userID, sessionID string) bool
+	RotateAuthSession(userID, sessionID, currentTokenHash, nextTokenHash string, expiresAt time.Time) (bool, error)
+	RevokeAuthSession(userID, sessionID string) error
+	RevokeOtherAuthSessions(userID, exceptSessionID string) error
+	TakeRateLimit(keyHash string, maxRequests int, window time.Duration) (bool, time.Duration, error)
 	Authenticate(username, password string) (domain.User, bool)
 	UserByID(userID string) (domain.User, bool)
 	Users() []domain.User
@@ -16,8 +33,14 @@ type Store interface {
 	HasPermission(role domain.Role, code string) bool
 	CreatePermission(request domain.PermissionCreateRequest) (domain.Permission, error)
 	AssignPermission(role domain.Role, code string) error
-	ChangePassword(userID, currentPassword, newPassword string) (domain.User, error)
+	ChangePassword(userID, currentPassword, newPassword, exceptSessionID string) (domain.User, error)
 	StudentProfile(studentID string) (domain.StudentProfile, bool)
+	StudentIDCardsForUser(userID string) ([]domain.StudentIDCard, error)
+	StudentIDCards(studentID string) ([]domain.StudentIDCard, error)
+	StudentIDRequests() ([]domain.StudentIDCard, error)
+	RequestStudentID(userID, reason, details string) (domain.StudentIDCard, error)
+	IssueStudentID(requestID, issuerID string, expiresAt time.Time, note string) (domain.StudentIDCard, error)
+	RejectStudentID(requestID, reviewerID, note string) (domain.StudentIDCard, error)
 	Students() []domain.StudentProfile
 	StaffRecords() []domain.StaffRecord
 	UpdateStudentProfile(studentID string, profile domain.StudentProfileUpdateRequest) (domain.StudentProfile, error)
@@ -25,11 +48,12 @@ type Store interface {
 	AcademicUnits() []domain.AcademicUnit
 	CreateAcademicUnit(request domain.AcademicUnitCreateRequest) (domain.AcademicUnit, error)
 	CreateDepartment(request domain.DepartmentCreateRequest) error
+	CreateProgram(request domain.ProgramCreateRequest) error
 	AcademicYears() []domain.AcademicYear
 	CreateAcademicYear(request domain.AcademicYearCreateRequest) (domain.AcademicYear, error)
 	ActivateAcademicYear(yearID string) (domain.AcademicYear, error)
 	PlacementOptions() []domain.PlacementOption
-	ApplyForPlacement(studentID string, preferences []string) domain.PlacementApplication
+	ApplyForPlacement(studentID string, preferences []string) (domain.PlacementApplication, error)
 	PlacementApplication(studentID string) (domain.PlacementApplication, bool)
 	PlacementRankings() []domain.PlacementRanking
 	PublishPlacementResults() ([]domain.PlacementRanking, error)
@@ -63,14 +87,15 @@ type Store interface {
 	CreateTranscriptRequest(studentID, requestType string) (domain.TranscriptRequest, error)
 	StudentTranscriptRequests(studentID string) []domain.TranscriptRequest
 	AdmissionSettings() domain.AdmissionSettings
-	UpdateAdmissionSettings(settings domain.AdmissionSettings) domain.AdmissionSettings
+	UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error)
 	StudentAdmissionApplication(userID string) (domain.AdmissionApplication, bool)
 	SaveAdmissionApplication(userID string, request domain.AdmissionApplicationRequest) (domain.AdmissionApplication, error)
 	SubmitAdmissionApplication(userID string) (domain.AdmissionApplication, error)
-	UploadAdmissionDocument(userID, document string) (domain.AdmissionApplication, error)
+	UploadAdmissionDocument(userID, document, fileName, contentType string, contents []byte) (domain.AdmissionApplication, error)
+	AdmissionDocumentFile(applicantID, document string) (domain.AdmissionDocumentFile, bool)
 	AdmissionApplications() []domain.AdmissionApplication
 	AdmissionDocumentQueue() []domain.AdmissionDocumentRecord
-	VerifyAdmissionDocument(applicantID, document string) error
+	VerifyAdmissionDocument(actorUserID, applicantID, document string) error
 	ApproveAdmissionDocuments(applicantID string) (domain.AdmissionApplication, error)
 	EnrollApplicant(applicantID string) (domain.AdmissionApplication, error)
 	AccountRequests() []domain.AccountRequest

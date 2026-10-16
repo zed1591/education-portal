@@ -62,7 +62,7 @@ export function AccountSetupPage() {
             <GraduationCap size={28} />
           </div>
           <div>
-            <strong>TrustNIL University</strong>
+            <strong>MudayHub Portal</strong>
             <span>Account setup</span>
           </div>
         </div>

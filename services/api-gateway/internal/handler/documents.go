@@ -79,7 +79,7 @@ func (h *Handler) DownloadIssuedDocument(c *gin.Context) {
 
 func renderTranscriptPDF(document domain.IssuedDocument, transcript domain.Transcript) []byte {
 	lines := []string{
-		"TrustNIL University",
+		"MudayHub Portal",
 		"Official Academic Transcript",
 		"Document ID: " + document.ID,
 		"Verification Code: " + document.VerificationCode,

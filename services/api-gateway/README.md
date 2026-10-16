@@ -1,17 +1,21 @@
-# TrustNIL API Gateway
+# MudayHub Portal API Gateway
 
-This is the API gateway for the TrustNIL University Student Portal. It uses Go + Gin, JWT authentication with HTTP-only refresh sessions, role-based authorization, and a PostgreSQL-backed store when `DATABASE_URL` is configured. If no database URL is provided, it starts a minimal in-memory store for local backend development.
+This is the API gateway for the MudayHub Portal. It uses Go + Gin, JWT authentication with HTTP-only refresh sessions, role-based authorization, and a PostgreSQL-backed store when `DATABASE_URL` is configured. If no database URL is provided, it starts a minimal in-memory store for local backend development.
 
-## Bootstrap Account
+## Administrator bootstrap
 
-Fresh environments start with one administrator account:
+In production, set `APP_ENV=production`, `DATABASE_URL`, a strong `JWT_SECRET`,
+`BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_FULL_NAME`,
+and a unique `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters with uppercase,
+lowercase, number, and symbol). The API creates the first administrator or
+installs these credentials after a migration invalidates the old seeded
+identity and password. A password change is required at first sign-in. Remove
+the bootstrap variables after startup. The API refuses to start in production
+without PostgreSQL.
 
-```text
-username: admin
-password: Admin@TrustNIL2026!
-```
-
-Use this administrator account to create registrar, department head, finance officer, and additional admin accounts. New users receive a temporary password. Self-service password changes are currently disabled by product decision.
+For local in-memory development, set `DEV_ADMIN_USERNAME`, `DEV_ADMIN_EMAIL`,
+`DEV_ADMIN_FULL_NAME`, and `DEV_ADMIN_PASSWORD`. The memory store has no
+built-in administrator account.
 
 ## Run
 
@@ -42,7 +46,7 @@ REFRESH_TOKEN_TTL_DAYS=7
 AUTH_COOKIE_SECURE=false
 ```
 
-When `DATABASE_URL` is present, the API runs SQL files from `database/migrations` at startup.
+When `DATABASE_URL` is present, the API runs SQL files from `database/migrations` at startup. Review and back up institutional data before deploying new migrations.
 
 ## Docker Compose
 
@@ -71,7 +75,7 @@ This command requires `goose`. Docker Compose does not require it because the AP
 ```bash
 curl -X POST http://localhost:8080/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"Admin@TrustNIL2026!"}'
+  -d '{"username":"<configured bootstrap username>","password":"<your bootstrap password>"}'
 ```
 
 Use the returned `accessToken`:

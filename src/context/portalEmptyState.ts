@@ -103,6 +103,8 @@ export interface PortalDataSnapshot {
   admissionDocumentsData: AdmissionDocumentRecord[]
   admissionSettingsData: AdmissionSettings | null
   academicHistoryData: (string | number)[][]
+  studentIDCardsData: []
+  studentIDRequestsData: []
 }
 
 export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapshot {
@@ -146,5 +148,7 @@ export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapsho
     admissionDocumentsData: [],
     admissionSettingsData: null,
     academicHistoryData: [],
+    studentIDCardsData: [],
+    studentIDRequestsData: [],
   }
 }

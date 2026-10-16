@@ -16,6 +16,7 @@ import type {
   Semester,
   SemesterRegistration,
   StudentProfile,
+  StudentIDCard,
   IssuedDocument,
   TranscriptRequest,
 } from '../types'
@@ -50,6 +51,7 @@ import {
   type ApiOwnProfileUpdateRequest,
   type ApiStaffRecord,
   type ApiStudentProfile,
+  type ApiStudentIDCard,
   type ApiTranscript,
   type ApiTranscriptRequest,
   type ApiRolePermissions,
@@ -59,7 +61,7 @@ import {
 import { PortalContext } from './portalContext'
 import { downloadBlob } from '../lib/utils'
 
-const legacyTokenStorageKey = 'trustnil.accessToken'
+const legacyTokenStorageKey = 'mudayhub.accessToken'
 const sessionTimeoutMs = 30 * 60 * 1000
 const emptyData = createEmptyPortalData()
 
@@ -89,6 +91,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [placementOptionsData, setPlacementOptionsData] = useState<PlacementOption[]>(emptyData.placementOptionsData)
   const [applicantsData, setApplicantsData] = useState<Applicant[]>(emptyData.applicantsData)
   const [studentProfilesData, setStudentProfilesData] = useState<StudentProfile[]>(emptyData.studentProfilesData)
+  const [studentIDCardsData, setStudentIDCardsData] = useState<StudentIDCard[]>(emptyData.studentIDCardsData)
+  const [studentIDRequestsData, setStudentIDRequestsData] = useState<StudentIDCard[]>(emptyData.studentIDRequestsData)
   const [studentRowsData, setStudentRowsData] = useState<(string | number)[][]>(emptyData.studentRowsData)
   const [staffRowsData, setStaffRowsData] = useState<(string | number)[][]>(emptyData.staffRowsData)
   const [semestersData, setSemestersData] = useState<Semester[]>(emptyData.semestersData)
@@ -144,6 +148,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setPlacementOptionsData(cleared.placementOptionsData)
     setApplicantsData(cleared.applicantsData)
     setStudentProfilesData(cleared.studentProfilesData)
+    setStudentIDCardsData([])
+    setStudentIDRequestsData([])
     setStudentRowsData(cleared.studentRowsData)
     setStaffRowsData(cleared.staffRowsData)
     setSemestersData(cleared.semestersData)
@@ -381,7 +387,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setAccessToken(session.accessToken)
       setCurrentUser(session.user)
       setRole(session.user.role)
-      setRequiresPasswordChange(false)
+      setRequiresPasswordChange(session.user.mustChangePassword)
+      if (session.user.mustChangePassword) {
+        setApiConnected(true)
+        setIsSignedIn(true)
+        setNotice('A password update is required before accessing the portal.')
+        show('Please change your temporary password to continue.', 'warning')
+        return
+      }
       await hydrateRoleData(createApiClient(() => session.accessToken), session.user.role)
       setApiConnected(true)
       setIsSignedIn(true)
@@ -397,7 +410,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [hydrateRoleData])
+  }, [hydrateRoleData, show])
 
   const signIn = useCallback(async (username: string, password: string) => {
     setLoading(true)
@@ -493,7 +506,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     try {
       if (accessToken) {
         const client = createApiClient(() => accessToken)
-        await client.createAcademicUnit({ type: unit.type, name: normalizedName, status: unit.status })
+        await client.createAcademicUnit({ type: unit.type, name: normalizedName, parentUnit: unit.parentUnit || '', status: unit.status })
         setAcademicUnitsData((await client.academicUnits()).map(toAcademicUnit))
       } else {
         let created = false
@@ -560,6 +573,30 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, show])
 
+  const registerProgram = useCallback(async (payload: { department: string; name: string; degreeLevel: string; durationYears: number; requiredCredits: number }) => {
+    const normalized = { ...payload, department: payload.department.trim(), name: payload.name.trim(), degreeLevel: payload.degreeLevel.trim() }
+    if (!normalized.department || !normalized.name || !normalized.degreeLevel || normalized.durationYears < 1 || normalized.requiredCredits < 1) {
+      show('Complete the department, program, degree, duration, and credit requirements.', 'warning')
+      return false
+    }
+    setLoading(true)
+    try {
+      if (accessToken) {
+        await createApiClient(() => accessToken).createProgram(normalized)
+        setAcademicUnitsData((await createApiClient(() => accessToken).academicUnits()).map(toAcademicUnit))
+      } else {
+        setAcademicUnitsData((prev) => prev.map((unit, index) => index === 0 ? { ...unit, programs: unit.programs + 1 } : unit))
+      }
+      show(`${normalized.name} registered under ${normalized.department}.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Program could not be registered.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
   const createAcademicYear = useCallback(async (request: ApiCreateAcademicYearRequest) => {
     if (!accessToken) {
       show('Sign in is required before creating academic years.', 'warning')
@@ -569,10 +606,20 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     try {
       const client = createApiClient(() => accessToken)
-      await client.createAcademicYear(request)
-      const [settings, years] = await Promise.all([client.adminSettings(), client.academicYears()])
-      setSystemSettingsData(settings)
-      setAcademicYearsData(years)
+      const createdYear = await client.createAcademicYear(request)
+      setAcademicYearsData((current) => [
+        createdYear,
+        ...current.filter((year) => year.id !== createdYear.id && year.name !== createdYear.name),
+      ].sort((left, right) => right.startsOn.localeCompare(left.startsOn)))
+      if (createdYear.status === 'active') {
+        setAcademicYearsData((current) => current.map((year) => (
+          year.id === createdYear.id ? createdYear : year.status === 'active' ? { ...year, status: 'closed' } : year
+        )))
+        setSystemSettingsData((settings) => settings ? { ...settings, academicYear: createdYear.name } : settings)
+      }
+      const [settingsResult, yearsResult] = await Promise.allSettled([client.adminSettings(), client.academicYears()])
+      if (settingsResult.status === 'fulfilled') setSystemSettingsData(settingsResult.value)
+      if (yearsResult.status === 'fulfilled') setAcademicYearsData(yearsResult.value)
       show('Academic year created.', 'success')
       return true
     } catch (error) {
@@ -596,10 +643,16 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     try {
       const client = createApiClient(() => accessToken)
-      await client.activateAcademicYear(yearId)
-      const [settings, years] = await Promise.all([client.adminSettings(), client.academicYears()])
-      setSystemSettingsData(settings)
-      setAcademicYearsData(years)
+      const activatedYear = await client.activateAcademicYear(yearId)
+      setAcademicYearsData((current) => current.map((year) => (
+        year.id === activatedYear.id
+          ? activatedYear
+          : year.status === 'active' ? { ...year, status: 'closed' } : year
+      )))
+      setSystemSettingsData((settings) => settings ? { ...settings, academicYear: activatedYear.name } : settings)
+      const [settingsResult, yearsResult] = await Promise.allSettled([client.adminSettings(), client.academicYears()])
+      if (settingsResult.status === 'fulfilled') setSystemSettingsData(settingsResult.value)
+      if (yearsResult.status === 'fulfilled') setAcademicYearsData(yearsResult.value)
       show('Active academic year switched.', 'success')
       return true
     } catch (error) {
@@ -916,6 +969,74 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, refreshAdminUsers, show])
 
+  const refreshStudentIDData = useCallback(async (studentId?: string) => {
+    if (!accessToken) return
+    const client = createApiClient(() => accessToken)
+    try {
+      if (role === 'Student') {
+        setStudentIDCardsData((await client.studentIDCards()).map(toStudentIDCard))
+      } else if (studentId) {
+        setStudentIDCardsData((await client.registrarStudentIDCards(studentId)).map(toStudentIDCard))
+        setStudentIDRequestsData([])
+      } else {
+        setStudentIDRequestsData((await client.registrarStudentIDRequests()).map(toStudentIDCard))
+      }
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Student ID records could not be loaded.', 'error')
+    }
+  }, [accessToken, role, show])
+
+  const requestStudentID = useCallback(async (reason: string, details: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      await client.requestStudentID(reason, details)
+      setStudentIDCardsData((await client.studentIDCards()).map(toStudentIDCard))
+      show('Student ID request submitted for registrar review.', 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Student ID request could not be submitted.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const issueStudentID = useCallback(async (requestId: string, expiresAt: string, note: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      await client.issueStudentID(requestId, expiresAt, note)
+      await refreshStudentIDData()
+      show('Student ID issued. The previous active card is now marked replaced.', 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Student ID could not be issued.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshStudentIDData, show])
+
+  const rejectStudentID = useCallback(async (requestId: string, note: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      await client.rejectStudentID(requestId, note)
+      await refreshStudentIDData()
+      show('Student ID request declined with a recorded decision note.', 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Student ID request could not be declined.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshStudentIDData, show])
+
   const createPermission = useCallback(async (request: ApiCreatePermissionRequest) => {
     if (!accessToken) {
       show('Sign in is required before managing permissions.', 'warning')
@@ -974,14 +1095,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   }, [accessToken, show])
 
   const submitPlacementApplication = useCallback(async (firstChoice?: string) => {
-    const chosenDepartment = firstChoice ?? selectedDepartment
-    setSelectedDepartment(chosenDepartment)
+    const chosenProgram = firstChoice ?? selectedDepartment
+    setSelectedDepartment(chosenProgram)
 
     const preferences = [
-      chosenDepartment,
+      chosenProgram,
       ...placementOptionsData
-        .map((item) => item.department)
-        .filter((department) => department !== chosenDepartment),
+        .map((item) => item.program)
+        .filter((program) => program !== chosenProgram),
     ].slice(0, 3)
 
     if (!apiConnected || !accessToken) {
@@ -994,9 +1115,9 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       await client.applyForPlacement(preferences)
       await hydrateRoleData(client, role)
       setApplicationSubmitted(true)
-      show(`Placement application submitted with ${chosenDepartment} as first choice.`, 'success')
-    } catch {
-      show('Placement application could not be saved. Try again after reconnecting.', 'error')
+      show(`Placement application submitted with ${chosenProgram} as first choice.`, 'success')
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Placement application could not be saved. Try again after reconnecting.', 'error')
     }
   }, [accessToken, apiConnected, hydrateRoleData, placementOptionsData, role, selectedDepartment, show])
 
@@ -1367,7 +1488,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, applyAdmissionState, show])
 
-  const uploadAdmissionDocument = useCallback(async (document: string) => {
+  const uploadAdmissionDocument = useCallback(async (document: string, file: File) => {
     if (!accessToken) {
       show('Sign in is required before uploading documents.', 'warning')
       return false
@@ -1375,9 +1496,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     try {
       const client = createApiClient(() => accessToken)
-      const app = await client.uploadAdmissionDocument(document)
+      const app = await client.uploadAdmissionDocument(document, file)
       applyAdmissionState(app)
-      show(`${document} marked as uploaded.`, 'success')
+      setAdmissionApplicationsData((previous) => previous.map((item) => item.applicantId === app.applicantId ? toAdmissionApplication(app) : item))
+      show(`${file.name} uploaded for ${document}.`, 'success')
       return true
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Document could not be uploaded.', 'error')
@@ -1386,6 +1508,26 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setLoading(false)
     }
   }, [accessToken, applyAdmissionState, show])
+
+  const downloadAdmissionDocument = useCallback(async (document: string, applicantId?: string) => {
+    if (!accessToken) {
+      show('Sign in is required to access admission files.', 'warning')
+      return false
+    }
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const blob = await client.downloadAdmissionDocument(document, applicantId)
+      const safeApplicantId = applicantId ? `${applicantId}-` : ''
+      downloadBlob(`${safeApplicantId}${document.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, blob)
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Admission document could not be opened.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
 
   const refreshAdmissionData = useCallback(async (client: ApiClient) => {
     const [applications, documents, settings] = await Promise.all([
@@ -1405,8 +1547,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const client = createApiClient(() => accessToken)
       await client.verifyAdmissionDocument(applicantId, document)
       await refreshAdmissionData(client)
-      const app = admissionApplicationsData.find((item) => item.applicantId === applicantId)
-      if (app) applyAdmissionState(app)
       show(`${document} verified.`, 'success')
       return true
     } catch (error) {
@@ -1415,7 +1555,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [accessToken, admissionApplicationsData, applyAdmissionState, refreshAdmissionData, show])
+  }, [accessToken, refreshAdmissionData, show])
 
   const approveAdmissionDocuments = useCallback(async (applicantId: string) => {
     if (!accessToken) return false
@@ -1443,7 +1583,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const app = await client.enrollApplicant(applicantId)
       applyAdmissionState(app)
       await refreshAdmissionData(client)
-      show('Applicant enrolled. Create a student portal account in System Administration.', 'success')
+      show(`Student record ${app.studentId ?? ''} created and linked to the applicant account.`, 'success')
       return true
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Applicant could not be enrolled.', 'error')
@@ -1577,6 +1717,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         updateStudentRecord,
         registerAcademicUnit,
         registerDepartment,
+        registerProgram,
         createAcademicYear,
         activateAcademicYear,
         sidebarOpen, setSidebarOpen,
@@ -1586,6 +1727,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         placementOptionsData,
         applicantsData,
         studentProfilesData,
+        studentIDCardsData,
+        studentIDRequestsData,
         studentRowsData,
         staffRowsData,
         semestersData,
@@ -1644,6 +1787,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         saveAdmissionApplication,
         submitAdmissionApplication,
         uploadAdmissionDocument,
+        downloadAdmissionDocument,
         verifyAdmissionDocument,
         approveAdmissionDocuments,
         enrollApplicant,
@@ -1651,6 +1795,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         requestTranscript,
         loadAcademicHistory,
         selectAdmissionApplicant,
+        requestStudentID,
+        issueStudentID,
+        rejectStudentID,
+        refreshStudentIDData,
       }}
     >
       {children}
@@ -1662,12 +1810,17 @@ function toAcademicUnit(unit: ApiAcademicUnit) {
   return unit
 }
 
+function toStudentIDCard(card: ApiStudentIDCard): StudentIDCard {
+  return card
+}
+
 function toApplicant(item: ApiPlacementRanking): Applicant {
   return {
     rank: item.rank,
     id: item.studentId,
     name: item.name,
     score: item.score,
+    cgpa: item.cgpa,
     firstChoice: item.firstChoice,
     status: item.status,
   }
@@ -1757,6 +1910,7 @@ function toClearanceRows(record: ApiGraduationRecord): (string | number)[][] {
 function toAdmissionApplication(app: ApiAdmissionApplication): AdmissionApplication {
   return {
     applicantId: app.applicantId,
+    studentId: app.studentId,
     fullName: app.fullName,
     phone: app.phone,
     email: app.email,
@@ -1766,6 +1920,7 @@ function toAdmissionApplication(app: ApiAdmissionApplication): AdmissionApplicat
     admissionType: app.admissionType,
     status: app.status,
     documentsUploaded: app.documentsUploaded ?? {},
+    documentsVerified: app.documentsVerified ?? {},
     submittedAt: app.submittedAt,
   }
 }

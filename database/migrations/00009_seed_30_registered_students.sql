@@ -86,23 +86,6 @@ JOIN (VALUES
 ) AS seed(department_name, program_name, degree_level, duration_years, required_credits) ON seed.department_name = d.name
 ON CONFLICT (department_id, name) DO NOTHING;
 
-INSERT INTO users (username, password_hash, full_name, email, role_id, status)
-SELECT 'admin',
-       '$2a$10$8KAQSV5x62skmMtG1WvrtOfkMMdax6R7j/6D6ePn13mav22HBEAeW',
-       'System Administrator',
-       'admin@trustnil.edu',
-       r.id,
-       'active'
-FROM roles r
-WHERE r.name = 'Admin'
-ON CONFLICT (username) DO UPDATE
-SET password_hash = EXCLUDED.password_hash,
-    full_name = EXCLUDED.full_name,
-    email = EXCLUDED.email,
-    role_id = EXCLUDED.role_id,
-    status = EXCLUDED.status,
-    updated_at = now();
-
 INSERT INTO semesters (academic_year_id, name, starts_on, ends_on, status)
 SELECT ay.id, seed.semester_name, seed.starts_on::date, seed.ends_on::date, seed.status
 FROM academic_years ay
@@ -190,50 +173,6 @@ WITH seed(student_number, full_name, phone, email, emergency_contact, address, a
     ('TNU-ST-1229', 'Yared Tamrat', '+251 911 120 229', 'yared.tamrat@student.trustnil.edu', '+251 911 220 229', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 2', 'Active', 'Male'),
     ('TNU-ST-1230', 'Tigist Alemayehu', '+251 911 120 230', 'tigist.alemayehu@student.trustnil.edu', '+251 911 220 230', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 3', 'Active', 'Female')
 )
-INSERT INTO users (username, password_hash, full_name, email, role_id, status)
-SELECT lower(replace(seed.student_number, 'TNU-ST-', 'student.')),
-       '$2a$10$dv2jWUv0DbedcQny.hOyBOsH.d2KQHfxH4HwWFl7Nel/f.mGkeMZ2',
-       seed.full_name,
-       seed.email,
-       r.id,
-       'temporary'
-FROM seed
-JOIN roles r ON r.name = 'Student'
-ON CONFLICT (username) DO NOTHING;
-
-WITH seed(student_number, full_name, phone, email, emergency_contact, address, admission_type, unit_name, department_name, program_name, year_level, academic_status, sex) AS (
-  VALUES
-    ('TNU-ST-1201', 'Sara Tesfaye', '+251 911 120 201', 'sara.tesfaye@student.trustnil.edu', '+251 911 220 201', 'Addis Ababa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 1', 'Active', 'Female'),
-    ('TNU-ST-1202', 'Yonas Kebede', '+251 911 120 202', 'yonas.kebede@student.trustnil.edu', '+251 911 220 202', 'Adama, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 1', 'Active', 'Male'),
-    ('TNU-ST-1203', 'Bethel Solomon', '+251 911 120 203', 'bethel.solomon@student.trustnil.edu', '+251 911 220 203', 'Hawassa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 2', 'Active', 'Female'),
-    ('TNU-ST-1204', 'Nahom Tadesse', '+251 911 120 204', 'nahom.tadesse@student.trustnil.edu', '+251 911 220 204', 'Bahir Dar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 2', 'Active', 'Male'),
-    ('TNU-ST-1205', 'Liya Daniel', '+251 911 120 205', 'liya.daniel@student.trustnil.edu', '+251 911 220 205', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 3', 'Active', 'Female'),
-    ('TNU-ST-1206', 'Samuel Getachew', '+251 911 120 206', 'samuel.getachew@student.trustnil.edu', '+251 911 220 206', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 4', 'Graduation review', 'Male'),
-    ('TNU-ST-1207', 'Mahi Assefa', '+251 911 120 207', 'mahi.assefa@student.trustnil.edu', '+251 911 220 207', 'Addis Ababa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 1', 'Active', 'Female'),
-    ('TNU-ST-1208', 'Eyob Alemu', '+251 911 120 208', 'eyob.alemu@student.trustnil.edu', '+251 911 220 208', 'Adama, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 1', 'Active', 'Male'),
-    ('TNU-ST-1209', 'Ruth Bekele', '+251 911 120 209', 'ruth.bekele@student.trustnil.edu', '+251 911 220 209', 'Hawassa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 2', 'Active', 'Female'),
-    ('TNU-ST-1210', 'Dagmawi Hailu', '+251 911 120 210', 'dagmawi.hailu@student.trustnil.edu', '+251 911 220 210', 'Bahir Dar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 2', 'Active', 'Male'),
-    ('TNU-ST-1211', 'Helen Girma', '+251 911 120 211', 'helen.girma@student.trustnil.edu', '+251 911 220 211', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 3', 'Active', 'Female'),
-    ('TNU-ST-1212', 'Kalkidan Mamo', '+251 911 120 212', 'kalkidan.mamo@student.trustnil.edu', '+251 911 220 212', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 4', 'Active', 'Female'),
-    ('TNU-ST-1213', 'Abenezer Fikru', '+251 911 120 213', 'abenezer.fikru@student.trustnil.edu', '+251 911 220 213', 'Addis Ababa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 1', 'Placement pending', 'Male'),
-    ('TNU-ST-1214', 'Eden Mulatu', '+251 911 120 214', 'eden.mulatu@student.trustnil.edu', '+251 911 220 214', 'Adama, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 1', 'Active', 'Female'),
-    ('TNU-ST-1215', 'Robel Tesema', '+251 911 120 215', 'robel.tesema@student.trustnil.edu', '+251 911 220 215', 'Hawassa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 2', 'Active', 'Male'),
-    ('TNU-ST-1216', 'Selamawit Haile', '+251 911 120 216', 'selamawit.haile@student.trustnil.edu', '+251 911 220 216', 'Bahir Dar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 2', 'Active', 'Female'),
-    ('TNU-ST-1217', 'Henok Worku', '+251 911 120 217', 'henok.worku@student.trustnil.edu', '+251 911 220 217', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 3', 'Active', 'Male'),
-    ('TNU-ST-1218', 'Meklit Yimer', '+251 911 120 218', 'meklit.yimer@student.trustnil.edu', '+251 911 220 218', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 4', 'Graduation review', 'Female'),
-    ('TNU-ST-1219', 'Natnael Berhanu', '+251 911 120 219', 'natnael.berhanu@student.trustnil.edu', '+251 911 220 219', 'Addis Ababa, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 1', 'Active', 'Male'),
-    ('TNU-ST-1220', 'Saron Alemayehu', '+251 911 120 220', 'saron.alemayehu@student.trustnil.edu', '+251 911 220 220', 'Adama, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 1', 'Active', 'Female'),
-    ('TNU-ST-1221', 'Biruk Mekonnen', '+251 911 120 221', 'biruk.mekonnen@student.trustnil.edu', '+251 911 220 221', 'Hawassa, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 2', 'Active', 'Male'),
-    ('TNU-ST-1222', 'Marta Kassa', '+251 911 120 222', 'marta.kassa@student.trustnil.edu', '+251 911 220 222', 'Bahir Dar, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 2', 'Active', 'Female'),
-    ('TNU-ST-1223', 'Fitsum Tsegaye', '+251 911 120 223', 'fitsum.tsegaye@student.trustnil.edu', '+251 911 220 223', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 3', 'Active', 'Male'),
-    ('TNU-ST-1224', 'Blen Abebe', '+251 911 120 224', 'blen.abebe@student.trustnil.edu', '+251 911 220 224', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 3', 'Graduation review', 'Female'),
-    ('TNU-ST-1225', 'Leul Eshetu', '+251 911 120 225', 'leul.eshetu@student.trustnil.edu', '+251 911 220 225', 'Addis Ababa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 1', 'Active', 'Male'),
-    ('TNU-ST-1226', 'Hana Tesfaye', '+251 911 120 226', 'hana.tesfaye@student.trustnil.edu', '+251 911 220 226', 'Adama, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 2', 'Active', 'Female'),
-    ('TNU-ST-1227', 'Nahome Berhe', '+251 911 120 227', 'nahome.berhe@student.trustnil.edu', '+251 911 220 227', 'Hawassa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Information Systems', 'BSc Information Systems', 'Year 3', 'Active', 'Male'),
-    ('TNU-ST-1228', 'Rahel Workineh', '+251 911 120 228', 'rahel.workineh@student.trustnil.edu', '+251 911 220 228', 'Bahir Dar, Ethiopia', 'Regular undergraduate', 'College of Business and Economics', 'Accounting and Finance', 'BA Accounting and Finance', 'Year 1', 'Active', 'Female'),
-    ('TNU-ST-1229', 'Yared Tamrat', '+251 911 120 229', 'yared.tamrat@student.trustnil.edu', '+251 911 220 229', 'Dire Dawa, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Software Engineering', 'BSc Software Engineering', 'Year 2', 'Active', 'Male'),
-    ('TNU-ST-1230', 'Tigist Alemayehu', '+251 911 120 230', 'tigist.alemayehu@student.trustnil.edu', '+251 911 220 230', 'Gondar, Ethiopia', 'Regular undergraduate', 'College of Computing and Informatics', 'Computer Science', 'BSc Computer Science', 'Year 3', 'Active', 'Female')
-)
 INSERT INTO students (
   user_id, student_number, full_name, phone, email, emergency_contact, address, admission_type,
   academic_unit_id, department_id, program_id, year_level, academic_status, sex
@@ -261,4 +200,3 @@ SET full_name = EXCLUDED.full_name,
 
 -- +goose Down
 DELETE FROM students WHERE student_number BETWEEN 'TNU-ST-1201' AND 'TNU-ST-1230';
-DELETE FROM users WHERE username BETWEEN 'student.1201' AND 'student.1230';

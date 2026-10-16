@@ -62,11 +62,11 @@ export function Sidebar() {
         aria-hidden="true"
       />
 
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="TrustNIL portal navigation">
+      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="MudayHub portal navigation">
         <button
           className="brand-block brand-button"
           type="button"
-          aria-label="Open TrustNIL University Academic Portal dashboard"
+          aria-label="Open MudayHub Portal dashboard"
           onClick={() => {
             setSidebarOpen(false)
             navigate('/')
@@ -85,8 +85,8 @@ export function Sidebar() {
             </svg>
           </div>
           <div className="brand-text">
-            <strong><span className="brand-name-main">TrustNIL</span> <span className="brand-name-accent">University</span></strong>
-            <span>Academic Portal</span>
+            <strong><span className="brand-name-main">MudayHub</span> <span className="brand-name-accent">Portal</span></strong>
+            <span>Academic Management</span>
           </div>
         </button>
 

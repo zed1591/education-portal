@@ -83,7 +83,12 @@ export function DataTable({
   const someSelected = selectable && sortedRowIds.some((id) => selectedRowIds?.has(id))
 
   return (
-    <div className="table-wrap">
+    <div
+      className="table-wrap"
+      role="region"
+      aria-label={`${headers.join(', ')} table`}
+      tabIndex={0}
+    >
       <table>
         <thead>
           <tr>

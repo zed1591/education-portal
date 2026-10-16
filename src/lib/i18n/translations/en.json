@@ -1,6 +1,6 @@
 {
   "common": {
-    "appName": "TrustNIL University Portal",
+    "appName": "MudayHub Portal",
     "language": "Language",
     "english": "English",
     "amharic": "Amharic",
@@ -23,6 +23,7 @@
     "submit": "Submit",
     "logout": "Logout",
     "profile": "Profile",
+    "passwordSecurity": "Password & Security",
     "settings": "Settings",
     "help": "Help",
     "about": "About",
@@ -164,6 +165,7 @@
     "studentDirectory": "Student Directory",
     "staffRecords": "Staff Records",
     "myProfile": "My Profile",
+    "digitalIdCard": "Digital ID Card",
     "profileManagement": "Profile Management",
     "academicSummary": "Academic Summary",
     "academicHistory": "Academic History",

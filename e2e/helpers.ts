@@ -170,7 +170,7 @@ export const apiRootURL = apiBaseURL.replace(/\/api\/?$/, '')
 
 export const adminCredential: TestCredential = {
   username: process.env.E2E_ADMIN_USERNAME ?? 'admin',
-  password: process.env.E2E_ADMIN_PASSWORD ?? 'Admin@TrustNIL2026!',
+  password: process.env.E2E_ADMIN_PASSWORD ?? '',
   role: 'Admin',
 }
 

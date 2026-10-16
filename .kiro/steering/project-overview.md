@@ -1,8 +1,8 @@
-# TrustNIL University Student Portal - Project Overview
+# MudayHub Portal - Project Overview
 
 ## Project Summary
 
-**TrustNIL University Student Portal** is a web-based registrar and academic records management system. It's a full-stack application built with React + Vite + TypeScript on the frontend and Go + Gin on the backend, backed by PostgreSQL.
+**MudayHub Portal** is a web-based registrar and academic records management system. It's a full-stack application built with React + Vite + TypeScript on the frontend and Go + Gin on the backend, backed by PostgreSQL.
 
 **Primary Focus:** Registrar operations, academic records, department placement, transcript workflows, graduation approval, and office clearance—not attendance or course teaching.
 
@@ -315,7 +315,8 @@ make db-migrate      # Run migrations with Goose
 ### Bootstrap Admin Account
 ```
 Username: admin
-Password: Admin@TrustNIL2026!
+Password: use the administrator password configured for this environment
+Email: admin@mudayhub.edu
 ```
 
 ---

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
   ClipboardCheck,
+  Download,
   FileCheck2,
   FileUp,
   Save,
@@ -32,11 +33,10 @@ export function AdmissionPage() {
   const {
     role, apiConnected, loading,
     admissionApplication, uploadedDocuments,
-    documentsApproved, applicantEnrolled,
     admissionApplicationsData, admissionDocumentsData, admissionSettingsData,
     saveAdmissionApplication, submitAdmissionApplication, uploadAdmissionDocument,
     verifyAdmissionDocument, approveAdmissionDocuments, enrollApplicant,
-    updateAdmissionSettings, selectAdmissionApplicant,
+    updateAdmissionSettings, selectAdmissionApplicant, downloadAdmissionDocument,
   } = usePortal()
   const ref = useFocusMain()
   const [searchParams] = useSearchParams()
@@ -44,6 +44,15 @@ export function AdmissionPage() {
 
   const [currentStep, setCurrentStep] = useState(0)
   const [selectedApplicantId, setSelectedApplicantId] = useState(admissionApplication.applicantId)
+
+  useEffect(() => {
+    if (!admissionApplicationsData.length) return
+    if (!admissionApplicationsData.some((app) => app.applicantId === selectedApplicantId)) {
+      const firstApplicant = admissionApplicationsData[0]
+      setSelectedApplicantId(firstApplicant.applicantId)
+      selectAdmissionApplicant(firstApplicant.applicantId)
+    }
+  }, [admissionApplicationsData, selectedApplicantId, selectAdmissionApplicant])
 
   const settingsKey = `${admissionSettingsData?.registrationStatus ?? 'default'}-${admissionSettingsData?.deadlineDate ?? 'default'}`
 
@@ -65,7 +74,7 @@ export function AdmissionPage() {
   async function verifyPendingDocuments() {
     if (!canStaffReview(role)) return
     const pending = admissionDocumentsData.filter((row) => (
-      String(row.status).toLowerCase().includes('pending') || String(row.status).toLowerCase().includes('uploaded')
+      row.hasFile && row.status !== 'Verified'
     ))
     await Promise.all(pending.map((row) => verifyAdmissionDocument(row.applicantId, row.document)))
   }
@@ -85,7 +94,13 @@ export function AdmissionPage() {
   }
 
   const uploadedCount = requiredAdmissionDocuments.filter((document) => uploadedDocuments[document]).length
-  const allDocumentsUploaded = uploadedCount === requiredAdmissionDocuments.length
+  const selectedStaffApplication = admissionApplicationsData.find((app) => app.applicantId === selectedApplicantId)
+  const selectedStaffDocuments = admissionDocumentsData.filter((row) => row.applicantId === selectedApplicantId)
+  const allSelectedDocumentsVerified = requiredAdmissionDocuments.every((document) => (
+    selectedStaffDocuments.some((row) => row.document === document && row.hasFile && row.status === 'Verified')
+  ))
+  const selectedFileApproved = selectedStaffApplication?.status === 'Documents approved' || selectedStaffApplication?.status === 'Enrolled as student'
+  const selectedApplicantEnrolled = selectedStaffApplication?.status === 'Enrolled as student'
 
   const registrarQueueRows = useMemo(() => {
     if (admissionApplicationsData.length > 0) {
@@ -98,6 +113,7 @@ export function AdmissionPage() {
           app.grade12Result,
           `${docs}/${requiredAdmissionDocuments.length}`,
           app.status,
+          app.studentId || '—',
         ]
       })
     }
@@ -109,13 +125,14 @@ export function AdmissionPage() {
         admissionApplication.grade12Result,
         `${uploadedCount}/${requiredAdmissionDocuments.length}`,
         admissionApplication.status,
+        admissionApplication.studentId || '—',
       ]]
     }
     return []
   }, [admissionApplicationsData, admissionApplication, uploadedCount])
 
   const verificationRows = useMemo(
-    () => admissionDocumentsData.map((row) => [row.applicantName, row.document, row.uploadDate || '—', row.status]),
+    () => admissionDocumentsData.map((row) => [row.applicantName, row.document, row.fileName || 'No file', row.uploadDate || '—', row.status]),
     [admissionDocumentsData],
   )
 
@@ -132,37 +149,25 @@ export function AdmissionPage() {
 
       {activeSubView === 'queue' && canStaffReview(role) && (
         <>
-          <section className="stat-grid">
-            <article className="stat-card">
-              <span>Applications</span>
-              <strong>{registrarQueueRows.length}</strong>
-              <small>Active undergraduate admission files</small>
-            </article>
-            <article className="stat-card">
-              <span>Ready</span>
-              <strong>{registrarQueueRows.filter((row) => String(row[5]).includes('approved') || String(row[5]).includes('Enrolled')).length}</strong>
-              <small>Prepared for enrollment decision</small>
-            </article>
-            <article className="stat-card">
-              <span>Document Completion</span>
-              <strong>{uploadedCount}/{requiredAdmissionDocuments.length}</strong>
-              <small>Selected applicant file</small>
-            </article>
-          </section>
+          <div className="admission-queue-summary" aria-label="Admission queue summary">
+            <span><strong>{registrarQueueRows.length}</strong> submitted applications</span>
+            <span><strong>{registrarQueueRows.filter((row) => ['documents approved', 'enrolled as student'].includes(String(row[5]).toLowerCase())).length}</strong> ready or enrolled</span>
+            <span><strong>{selectedStaffDocuments.filter((document) => document.hasFile).length}/{requiredAdmissionDocuments.length}</strong> files uploaded for selected applicant</span>
+          </div>
           <section className="panel">
             <div className="section-head">
               <PanelTitle icon={ClipboardCheck} title="Registrar Admission Queue" />
               <div className="button-row">
-                <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={() => void approveDocuments()} disabled={!allDocumentsUploaded || documentsApproved || !selectedApplicantId} loading={loading}>
-                  {documentsApproved ? 'File approved' : 'Approve selected file'}
+                <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={() => void approveDocuments()} disabled={!allSelectedDocumentsVerified || selectedFileApproved || !selectedApplicantId} loading={loading}>
+                  {selectedFileApproved ? 'File approved' : 'Approve verified documents'}
                 </Button>
-                <Button variant="primary" icon={<UsersRound size={18} />} onClick={() => void enrollSelectedApplicant()} disabled={!documentsApproved || applicantEnrolled || !selectedApplicantId} loading={loading}>
-                  {applicantEnrolled ? 'Applicant enrolled' : 'Enroll selected applicant'}
+                <Button variant="primary" icon={<UsersRound size={18} />} onClick={() => void enrollSelectedApplicant()} disabled={!selectedFileApproved || selectedApplicantEnrolled || !selectedApplicantId} loading={loading}>
+                  {selectedApplicantEnrolled ? 'Student record created' : 'Enroll and create student record'}
                 </Button>
               </div>
             </div>
             <DataTable
-              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status']}
+              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID']}
               rows={registrarQueueRows}
               emptyMessage="No submitted applications in the queue."
             />
@@ -187,29 +192,38 @@ export function AdmissionPage() {
           <section className="panel">
             <div className="section-head">
               <PanelTitle icon={FileUp} title="Selected File Documents" />
-              <span className={allDocumentsUploaded ? 'status-pill good' : 'status-pill'}>
-                {allDocumentsUploaded ? 'Ready for approval' : `${uploadedCount}/${requiredAdmissionDocuments.length} verified`}
+              <span className={allSelectedDocumentsVerified ? 'status-pill good' : 'status-pill'}>
+                {allSelectedDocumentsVerified ? 'All documents verified' : `${selectedStaffDocuments.filter((document) => document.hasFile && document.status === 'Verified').length}/${requiredAdmissionDocuments.length} verified`}
               </span>
             </div>
-            <div className="document-grid">
-              {requiredAdmissionDocuments.map((document) => (
-                <article className="document-card" key={document}>
+            <div className="document-list">
+              {requiredAdmissionDocuments.map((document) => {
+                const record = selectedStaffDocuments.find((item) => item.document === document)
+                const verified = record?.status === 'Verified'
+                return (
+                <article className="document-list-row" key={document}>
                   <div>
                     <strong>{document}</strong>
-                    <span>{uploadedDocuments[document] ? 'Verified by admission office' : 'Pending verification'}</span>
+                    <span>{record?.hasFile ? `${record.fileName} · ${verified ? 'Verified by admissions' : 'Uploaded · pending review'}` : 'Applicant has not uploaded this document'}</span>
                   </div>
+                  {record?.hasFile && (
+                    <Button variant="secondary" size="sm" icon={<Download size={16} />} onClick={() => void downloadAdmissionDocument(document, selectedApplicantId)} loading={loading}>
+                      Open file
+                    </Button>
+                  )}
                   <Button
-                    variant={uploadedDocuments[document] ? 'secondary' : 'primary'}
+                    variant={verified ? 'secondary' : 'primary'}
                     size="sm"
                     icon={<FileCheck2 size={18} />}
                     onClick={() => void verifyDocument(document)}
-                    disabled={!!uploadedDocuments[document] || !selectedApplicantId}
+                    disabled={!record?.hasFile || verified || !selectedApplicantId}
                     loading={loading}
                   >
-                    {uploadedDocuments[document] ? 'Verified' : 'Verify'}
+                    {verified ? 'Verified' : 'Verify'}
                   </Button>
                 </article>
-              ))}
+                )
+              })}
             </div>
           </section>
         </>
@@ -239,7 +253,7 @@ export function AdmissionPage() {
             </Button>
           </div>
           <DataTable
-            headers={['Applicant', 'Document', 'Upload Date', 'Status']}
+            headers={['Applicant', 'Document', 'File', 'Upload Date', 'Status']}
             rows={verificationRows}
             emptyMessage="No documents awaiting verification."
           />
@@ -285,9 +299,11 @@ function StudentAdmissionWizard({
     admissionType: string
   }) => Promise<boolean>
   onSubmit: () => Promise<boolean>
-  onUpload: (document: string) => Promise<boolean>
+  onUpload: (document: string, file: File) => Promise<boolean>
 }) {
   const [draftApplication, setDraftApplication] = useState(admissionApplication)
+  const fileInputs = useRef<Record<string, HTMLInputElement | null>>({})
+  const [uploadError, setUploadError] = useState('')
 
   function updateDraft(field: keyof AdmissionApplication, value: string) {
     setDraftApplication((prev) => ({ ...prev, [field]: value }))
@@ -310,12 +326,26 @@ function StudentAdmissionWizard({
       const saved = await persistDraft()
       if (!saved) return
     }
+    if (currentStep === 1 && !allDocumentsUploaded) {
+      setUploadError('Upload all four required files before reviewing your application.')
+      return
+    }
+    setUploadError('')
     onNext()
   }
 
-  async function handleUpload(document: string) {
-    await persistDraft()
-    await onUpload(document)
+  async function handleUpload(document: string, file?: File) {
+    if (!file) return
+    setUploadError('')
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('Choose a file smaller than 5 MB.')
+      return
+    }
+    const saved = await persistDraft()
+    if (saved) {
+      const uploaded = await onUpload(document, file)
+      if (!uploaded) setUploadError('The file could not be uploaded. Check your connection and try again.')
+    }
   }
 
   async function handleSubmit() {
@@ -376,19 +406,33 @@ function StudentAdmissionWizard({
                 {allDocumentsUploaded ? 'Complete' : 'Incomplete'}
               </span>
             </div>
-            <div className="document-grid">
+            <div className="document-list">
               {requiredAdmissionDocuments.map((document) => (
-                <article className="document-card" key={document}>
+                <article className="document-list-row" key={document}>
                   <div>
                     <strong>{document}</strong>
                     <span>{uploadedDocuments[document] ? 'Uploaded' : 'Waiting for upload'}</span>
                   </div>
-                  <Button variant="secondary" size="sm" icon={<FileUp size={18} />} onClick={() => void handleUpload(document)} loading={loading}>
+                  <input
+                    ref={(element) => { fileInputs.current[document] = element }}
+                    type="file"
+                    className="visually-hidden"
+                    accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+                    aria-label={`Choose ${document} file`}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0]
+                      void handleUpload(document, file)
+                      event.currentTarget.value = ''
+                    }}
+                  />
+                  <Button variant="secondary" size="sm" icon={<FileUp size={18} />} onClick={() => fileInputs.current[document]?.click()} loading={loading}>
                     {uploadedDocuments[document] ? 'Replace' : 'Upload'}
                   </Button>
                 </article>
               ))}
             </div>
+            {uploadError && <p className="field-error" role="alert">{uploadError}</p>}
+            <p className="field-hint">Upload a clear PDF, JPG, or PNG file. Each file can be up to 5 MB. Files are private to your application and the admissions office.</p>
           </section>
           <div className="button-row">
             <Button variant="secondary" onClick={onPrev} icon={<ArrowLeft size={18} />}>

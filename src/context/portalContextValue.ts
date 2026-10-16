@@ -15,6 +15,7 @@ import type {
   Semester,
   SemesterRegistration,
   StudentProfile,
+  StudentIDCard,
   IssuedDocument,
   TranscriptRequest,
 } from '../types'
@@ -94,6 +95,8 @@ export interface PortalState {
   admissionDocumentsData: AdmissionDocumentRecord[]
   admissionSettingsData: AdmissionSettings | null
   academicHistoryData: (string | number)[][]
+  studentIDCardsData: StudentIDCard[]
+  studentIDRequestsData: StudentIDCard[]
 }
 
 export interface PortalContextValue extends PortalState {
@@ -115,6 +118,7 @@ export interface PortalContextValue extends PortalState {
   updateStudentRecord: (profile: StudentProfile) => Promise<boolean>
   registerAcademicUnit: (unit: AcademicUnit) => Promise<boolean>
   registerDepartment: (unitName: string, departmentName: string) => Promise<boolean>
+  registerProgram: (payload: { department: string; name: string; degreeLevel: string; durationYears: number; requiredCredits: number }) => Promise<boolean>
   createAcademicYear: (request: ApiCreateAcademicYearRequest) => Promise<boolean>
   activateAcademicYear: (yearId: string) => Promise<boolean>
   setSidebarOpen: (v: boolean) => void
@@ -153,7 +157,8 @@ export interface PortalContextValue extends PortalState {
   approveGraduationRecord: (studentId?: string) => Promise<void>
   saveAdmissionApplication: (request: ApiAdmissionApplicationRequest) => Promise<boolean>
   submitAdmissionApplication: () => Promise<boolean>
-  uploadAdmissionDocument: (document: string) => Promise<boolean>
+  uploadAdmissionDocument: (document: string, file: File) => Promise<boolean>
+  downloadAdmissionDocument: (document: string, applicantId?: string) => Promise<boolean>
   verifyAdmissionDocument: (applicantId: string, document: string) => Promise<boolean>
   approveAdmissionDocuments: (applicantId: string) => Promise<boolean>
   enrollApplicant: (applicantId: string) => Promise<boolean>
@@ -161,4 +166,8 @@ export interface PortalContextValue extends PortalState {
   requestTranscript: () => Promise<boolean>
   loadAcademicHistory: (studentId?: string) => Promise<void>
   selectAdmissionApplicant: (applicantId: string) => void
+  requestStudentID: (reason: string, details: string) => Promise<boolean>
+  issueStudentID: (requestId: string, expiresAt: string, note: string) => Promise<boolean>
+  rejectStudentID: (requestId: string, note: string) => Promise<boolean>
+  refreshStudentIDData: (studentId?: string) => Promise<void>
 }

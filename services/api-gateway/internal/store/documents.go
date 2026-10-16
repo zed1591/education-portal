@@ -36,6 +36,10 @@ func (s *MemoryStore) IssueTranscriptDocument(requestID string, issuedBy domain.
 	if !ok {
 		return domain.IssuedDocument{}, errors.New("student profile not found")
 	}
+	verificationCode, err := newVerificationCode()
+	if err != nil {
+		return domain.IssuedDocument{}, errors.New("could not generate a secure verification code")
+	}
 	documentID := fmt.Sprintf("DOC-%d", s.nextIssuedDocument)
 	s.nextIssuedDocument++
 	document := domain.IssuedDocument{
@@ -46,7 +50,7 @@ func (s *MemoryStore) IssueTranscriptDocument(requestID string, issuedBy domain.
 		Program:          profile.Program,
 		Type:             "Official Transcript",
 		Status:           "Issued",
-		VerificationCode: newVerificationCode(),
+		VerificationCode: verificationCode,
 		IssuedBy:         issuedBy.FullName,
 		IssuedAt:         time.Now().Format("2006-01-02 15:04"),
 	}
@@ -114,7 +118,10 @@ func (s *PostgresStore) IssueTranscriptDocument(requestID string, issuedBy domai
 		return domain.IssuedDocument{}, errors.New("transcript record not found")
 	}
 	snapshot, _ := json.Marshal(transcript)
-	verificationCode := newVerificationCode()
+	verificationCode, err := newVerificationCode()
+	if err != nil {
+		return domain.IssuedDocument{}, errors.New("could not generate a secure verification code")
+	}
 	checksum := checksumDocument(verificationCode, snapshot)
 
 	var document domain.IssuedDocument
@@ -247,12 +254,12 @@ func scanIssuedDocument(row interface{ Scan(...any) error }) (domain.IssuedDocum
 	return document, err
 }
 
-func newVerificationCode() string {
-	var random [5]byte
+func newVerificationCode() (string, error) {
+	var random [20]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return fmt.Sprintf("TNU-%d", time.Now().UnixNano())
+		return "", err
 	}
-	return "TNU-" + strings.ToUpper(hex.EncodeToString(random[:]))
+	return "TNU-" + strings.ToUpper(hex.EncodeToString(random[:])), nil
 }
 
 func normalizeVerificationCode(code string) string {

@@ -159,7 +159,7 @@ export function DashboardPage() {
 
   function downloadSummary() {
     const content = [
-      'TrustNIL University Academic Summary',
+      'MudayHub Portal Academic Summary',
       `Student: ${studentProfile.fullName}`,
       `ID: ${studentProfile.studentId}`,
       `Program: ${studentProfile.program}`,
@@ -168,7 +168,7 @@ export function DashboardPage() {
       `Finance clearance: ${financeCleared ? 'Complete' : 'Pending review'}`,
       `Transcript: ${transcriptApproved ? 'Approved' : transcriptSummary.status}`,
     ].join('\n')
-    downloadTextFile('trustnil-academic-summary.txt', content)
+    downloadTextFile('mudayhub-academic-summary.txt', content)
     show('Academic summary downloaded.', 'success')
   }
 
@@ -176,17 +176,7 @@ export function DashboardPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <DashboardHero
-        role={role}
-        currentUser={currentUser}
-        sessionId={sessionId}
-        studentCount={studentRowsData.length}
-        transcriptRequestCount={transcriptRequestsData.length}
-        systemUsersCount={systemUsersData.length}
-        auditCount={auditLogsData.length}
-        financePending={financeStats.pending}
-        applicantCount={admissionApplicationsData.length}
-      />
+      <DashboardHero role={role} currentUser={currentUser} sessionId={sessionId} />
 
       {analyticsFirst && (
         <RoleInsightDashboard
@@ -215,15 +205,17 @@ export function DashboardPage() {
         />
       )}
 
-      <section className="stat-grid">
-        {stats.map(([label, value, helper]) => (
-          <article className="stat-card" key={label}>
-            <span>{label}</span>
-            <strong>{value}</strong>
-            <small>{helper}</small>
-          </article>
-        ))}
-      </section>
+      {!analyticsFirst && role !== 'Student' && (
+        <section className="stat-grid" aria-label="Work summary">
+          {stats.map(([label, value, helper]) => (
+            <article className="stat-card" key={label}>
+              <span>{label}</span>
+              <strong>{value}</strong>
+              <small>{helper}</small>
+            </article>
+          ))}
+        </section>
+      )}
 
       {role === 'Student' && (
         <>
@@ -305,22 +297,10 @@ function DashboardHero({
   role,
   currentUser,
   sessionId,
-  studentCount,
-  transcriptRequestCount,
-  systemUsersCount,
-  auditCount,
-  financePending,
-  applicantCount,
 }: {
   role: Role
   currentUser: { fullName?: string; role?: string } | null
   sessionId: string
-  studentCount: number
-  transcriptRequestCount: number
-  systemUsersCount: number
-  auditCount: number
-  financePending: number
-  applicantCount: number
 }) {
   const copy = {
     Student: {
@@ -334,43 +314,43 @@ function DashboardHero({
       eyebrow: 'Registrar manager',
       title: 'Registrar operations control',
       description: 'Supervise admissions, registration, records, documents, and registrar staff activity.',
-      meta: `${studentCount} records`,
-      detail: `${transcriptRequestCount} transcript request${transcriptRequestCount === 1 ? '' : 's'}`,
+      meta: sessionId,
+      detail: 'Admissions, registration, and records',
     },
     'Admission Officer': {
       eyebrow: 'Admissions',
       title: 'Applicant review workspace',
       description: 'Review applications, verify admission documents, and prepare admitted student records.',
-      meta: `${applicantCount} applications`,
+      meta: sessionId,
       detail: 'Admissions queue',
     },
     'Registration Officer': {
       eyebrow: 'Registration',
       title: 'Section and enrollment workspace',
       description: 'Create sections, assign instructors, and manage student course enrollment.',
-      meta: `${studentCount} records`,
+      meta: sessionId,
       detail: 'Enrollment operations',
     },
     'Records Officer': {
       eyebrow: 'Academic records',
       title: 'Records and documents workspace',
       description: 'Maintain academic records, process transcripts, verify grades, and review graduation eligibility.',
-      meta: `${studentCount} records`,
-      detail: `${transcriptRequestCount} transcript request${transcriptRequestCount === 1 ? '' : 's'}`,
+      meta: sessionId,
+      detail: 'Academic records workspace',
     },
     Admin: {
       eyebrow: 'System administration',
       title: 'Institutional access and academic settings',
       description: 'Manage staff accounts, role-based access, audit trail, and academic-year configuration.',
-      meta: `${systemUsersCount} users`,
-      detail: `${auditCount} audit events`,
+      meta: sessionId,
+      detail: 'User access and institution settings',
     },
     'Finance Officer': {
       eyebrow: 'Finance office',
       title: 'Graduation clearance',
       description: 'Review student account balances and approve finance clearance for graduation.',
       meta: sessionId,
-      detail: `${financePending} pending review${financePending === 1 ? '' : 's'}`,
+      detail: 'Finance review queue',
     },
     'Department Head': {
       eyebrow: 'Department head',

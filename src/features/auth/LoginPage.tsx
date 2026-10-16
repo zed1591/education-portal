@@ -89,7 +89,7 @@ export function LoginPage() {
               <GraduationCap size={26} />
             </div>
             <div>
-              <h1>TrustNIL University</h1>
+              <h1>MudayHub Portal</h1>
               <p>{t('common.academicPortal', 'Academic Portal')}</p>
             </div>
           </div>

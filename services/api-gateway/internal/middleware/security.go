@@ -2,9 +2,12 @@ package middleware
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,13 +64,22 @@ func CSRFProtection() gin.HandlerFunc {
 }
 
 // CSRFTokenGenerator middleware generates and sets CSRF tokens
-func CSRFTokenGenerator() gin.HandlerFunc {
+func CSRFTokenGenerator(secure bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate or use existing CSRF token
 		sessionToken, err := c.Cookie("csrf-token")
 		if err != nil || sessionToken == "" {
-			sessionToken = generateCSRFToken()
-			c.SetCookie("csrf-token", sessionToken, 3600*24, "/", "", true, true)
+			sessionToken, err = generateCSRFToken()
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "could not initialize request security token"})
+				return
+			}
+			if secure {
+				c.SetSameSite(http.SameSiteNoneMode)
+			} else {
+				c.SetSameSite(http.SameSiteLaxMode)
+			}
+			c.SetCookie("csrf-token", sessionToken, 3600*24, "/", "", secure, true)
 		}
 
 		// Set token in response header for client to use
@@ -76,12 +88,12 @@ func CSRFTokenGenerator() gin.HandlerFunc {
 	}
 }
 
-func generateCSRFToken() string {
+func generateCSRFToken() (string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
-		return "error-generating-token"
+		return "", err
 	}
-	return hex.EncodeToString(bytes)
+	return hex.EncodeToString(bytes), nil
 }
 
 func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
@@ -94,6 +106,10 @@ func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 	buckets := map[string]bucket{}
 
 	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodOptions || c.Request.URL.Path == "/health" {
+			c.Next()
+			return
+		}
 		if maxRequests <= 0 || window <= 0 {
 			c.Next()
 			return
@@ -126,8 +142,70 @@ func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 	}
 }
 
-// HTTPSRedirect middleware redirects HTTP requests to HTTPS in production
-func HTTPSRedirect(enforced bool) gin.HandlerFunc {
+func SharedRateLimit(rateStore interface {
+	TakeRateLimit(keyHash string, maxRequests int, window time.Duration) (bool, time.Duration, error)
+}, maxRequests int, window time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodOptions || c.Request.URL.Path == "/health" {
+			c.Next()
+			return
+		}
+		if maxRequests <= 0 || window <= 0 {
+			c.Next()
+			return
+		}
+		key := c.ClientIP() + "|" + c.FullPath()
+		hash := sha256.Sum256([]byte(key))
+		allowed, retryAfter, err := rateStore.TakeRateLimit(hex.EncodeToString(hash[:]), maxRequests, window)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication protection is temporarily unavailable"})
+			return
+		}
+		if !allowed {
+			seconds := int(retryAfter.Seconds())
+			if seconds < 1 {
+				seconds = 1
+			}
+			c.Header("Retry-After", strconv.Itoa(seconds))
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many requests; try again shortly"})
+			return
+		}
+		c.Next()
+	}
+}
+
+// EnforceHTTPS accepts TLS directly or TLS terminated by an explicitly trusted proxy.
+func EnforceHTTPS(enforced bool, trustedProxies []string) gin.HandlerFunc {
+	trustedNetworks := make([]*net.IPNet, 0, len(trustedProxies))
+	for _, proxy := range trustedProxies {
+		if ip := net.ParseIP(proxy); ip != nil {
+			if ip.To4() != nil {
+				trustedNetworks = append(trustedNetworks, &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)})
+			} else {
+				trustedNetworks = append(trustedNetworks, &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)})
+			}
+			continue
+		}
+		if _, network, err := net.ParseCIDR(proxy); err == nil {
+			trustedNetworks = append(trustedNetworks, network)
+		}
+	}
+	isTrustedProxy := func(remote string) bool {
+		host, _, err := net.SplitHostPort(remote)
+		if err != nil {
+			host = remote
+		}
+		ip := net.ParseIP(strings.Trim(host, "[]"))
+		if ip == nil {
+			return false
+		}
+		for _, network := range trustedNetworks {
+			if network.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
 	return func(c *gin.Context) {
 		if !enforced {
 			c.Next()
@@ -135,14 +213,16 @@ func HTTPSRedirect(enforced bool) gin.HandlerFunc {
 		}
 
 		// Check if request is already HTTPS
-		if c.Request.Header.Get("X-Forwarded-Proto") == "https" || c.Request.URL.Scheme == "https" {
+		forwardedHTTPS := false
+		if isTrustedProxy(c.Request.RemoteAddr) {
+			forwardedProto := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Proto"), ",")[0])
+			forwardedHTTPS = strings.EqualFold(forwardedProto, "https")
+		}
+		if c.Request.TLS != nil || forwardedHTTPS || c.Request.URL.Scheme == "https" {
 			c.Next()
 			return
 		}
 
-		// Redirect to HTTPS
-		url := "https://" + c.Request.Host + c.Request.RequestURI
-		c.Redirect(http.StatusMovedPermanently, url)
-		c.Abort()
+		c.AbortWithStatusJSON(http.StatusUpgradeRequired, gin.H{"error": "HTTPS is required"})
 	}
 }

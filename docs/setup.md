@@ -59,13 +59,38 @@ make db-migrate
 
 This command requires `goose` to be installed.
 
-## Bootstrap Login
+## Production administrator bootstrap
 
-Fresh environments start with:
+Set `APP_ENV=production`, `DATABASE_URL`, a unique `JWT_SECRET`,
+`BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_FULL_NAME`,
+and a unique `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters with uppercase,
+lowercase, number, and symbol) before first API start. The API migrates the
+schema, then creates the first administrator or replaces the legacy seeded
+identity and password. The account must change its password at first sign-in.
+Remove all bootstrap variables from the runtime environment after startup. If
+users exist but no administrator is assigned, startup stops so an operator can
+repair access explicitly.
 
-```text
-username: admin
-password: Admin@TrustNIL2026!
-```
+The API refuses to use its in-memory store outside development and test.
+Local in-memory development requires `DEV_ADMIN_USERNAME`, `DEV_ADMIN_EMAIL`,
+`DEV_ADMIN_FULL_NAME`, and `DEV_ADMIN_PASSWORD`.
+The current seeded admissions deadline is in the past, so migration `00022`
+closes that cycle. Set a new deadline and explicitly open the next cycle in the
+Admissions configuration before accepting applications.
 
-Create remaining user accounts from the admin user management page.
+For production behind a TLS-terminating load balancer, set `TRUSTED_PROXIES`
+to the exact proxy IP addresses or CIDR ranges. Forwarded HTTPS headers are
+accepted only from those peers; do not use `0.0.0.0/0` or trust client supplied
+forwarding headers. Include the public HTTPS web origin in `ALLOWED_ORIGINS`.
+
+New student accounts receive server-backed sessions and shared API rate limits.
+Database migration `00026_sessions_and_shared_rate_limits.sql` is required.
+Students can print their digital ID from Student Records; the Code 128 barcode
+encodes the student number only and the card is formatted for standard ID-card
+printing.
+
+Before deploying the admissions migrations, back up the database and review
+the affected queue: migration `00021` clears old document-upload flags because
+those records had no file bytes, and migration `00024` returns old “enrolled”
+cases without a linked student profile to “Documents approved” so they can be
+enrolled through the completed workflow.

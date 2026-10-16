@@ -1,4 +1,4 @@
-# TrustNIL University Student Portal - Project Brief
+# MudayHub Portal - Project Brief
 
 ## Purpose
 

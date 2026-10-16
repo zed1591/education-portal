@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"regexp"
@@ -8,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"trustnil-portal/services/api-gateway/internal/auth"
@@ -64,18 +68,29 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	token, err := h.tokens.Issue(user)
+	sessionID, err := newAuthSessionID()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
+		return
+	}
+	accessToken, err := h.tokens.Issue(user, sessionID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
 		return
 	}
-	if err := h.setRefreshCookie(c, user); err != nil {
+	refreshToken, err := h.tokens.IssueRefresh(user, sessionID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue session"})
 		return
 	}
+	if err := h.store.CreateAuthSession(user.ID, sessionID, hashToken(refreshToken), time.Now().Add(time.Duration(h.tokens.RefreshTTLSeconds())*time.Second)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
+		return
+	}
+	h.setRefreshCookie(c, refreshToken)
 
 	c.JSON(http.StatusOK, domain.LoginResponse{
-		AccessToken: token,
+		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   h.tokens.TTLSeconds(),
 		User:        user,
@@ -104,18 +119,36 @@ func (h *Handler) RefreshSession(c *gin.Context) {
 		return
 	}
 
-	token, err := h.tokens.Issue(user)
+	accessToken, err := h.tokens.Issue(user, claims.SessionID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
 		return
 	}
-	if err := h.setRefreshCookie(c, user); err != nil {
+	nextRefreshToken, err := h.tokens.IssueRefresh(user, claims.SessionID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to refresh session"})
 		return
 	}
+	rotated, err := h.store.RotateAuthSession(
+		user.ID,
+		claims.SessionID,
+		hashToken(rawToken),
+		hashToken(nextRefreshToken),
+		time.Now().Add(time.Duration(h.tokens.RefreshTTLSeconds())*time.Second),
+	)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not validate session; retry shortly"})
+		return
+	}
+	if !rotated {
+		h.clearRefreshCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "session has expired or was already used; sign in again"})
+		return
+	}
+	h.setRefreshCookie(c, nextRefreshToken)
 
 	c.JSON(http.StatusOK, domain.LoginResponse{
-		AccessToken: token,
+		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   h.tokens.TTLSeconds(),
 		User:        user,
@@ -123,6 +156,14 @@ func (h *Handler) RefreshSession(c *gin.Context) {
 }
 
 func (h *Handler) Logout(c *gin.Context) {
+	if rawToken, err := c.Cookie(refreshCookieName); err == nil {
+		if claims, parseErr := h.tokens.ParseRefresh(rawToken); parseErr == nil {
+			if revokeErr := h.store.RevokeAuthSession(claims.UserID, claims.SessionID); revokeErr != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke session; retry shortly"})
+				return
+			}
+		}
+	}
 	h.clearRefreshCookie(c)
 	c.JSON(http.StatusOK, gin.H{"status": "signed out"})
 }
@@ -153,8 +194,16 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if request.NewPassword == request.CurrentPassword {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new password must be different from current password"})
+		return
+	}
+	if strings.Contains(strings.ToLower(request.NewPassword), strings.ToLower(user.Username)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password must not contain your username"})
+		return
+	}
 
-	updatedUser, err := h.store.ChangePassword(user.ID, request.CurrentPassword, request.NewPassword)
+	updatedUser, err := h.store.ChangePassword(user.ID, request.CurrentPassword, request.NewPassword, middleware.CurrentSessionID(c))
 	if err != nil {
 		if err.Error() == "current password is incorrect" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "current password is incorrect"})
@@ -168,10 +217,10 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 	c.JSON(http.StatusOK, updatedUser)
 }
 
-func (h *Handler) setRefreshCookie(c *gin.Context, user domain.User) error {
-	refreshToken, err := h.tokens.IssueRefresh(user)
-	if err != nil {
-		return err
+func (h *Handler) setRefreshCookie(c *gin.Context, refreshToken string) {
+	sameSite := http.SameSiteLaxMode
+	if h.secureCookies {
+		sameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     refreshCookieName,
@@ -180,12 +229,28 @@ func (h *Handler) setRefreshCookie(c *gin.Context, user domain.User) error {
 		MaxAge:   int(h.tokens.RefreshTTLSeconds()),
 		HttpOnly: true,
 		Secure:   h.secureCookies,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
-	return nil
+}
+
+func newAuthSessionID() (string, error) {
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(random[:]), nil
+}
+
+func hashToken(token string) string {
+	hash := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(hash[:])
 }
 
 func (h *Handler) clearRefreshCookie(c *gin.Context) {
+	sameSite := http.SameSiteLaxMode
+	if h.secureCookies {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     refreshCookieName,
 		Value:    "",
@@ -193,7 +258,7 @@ func (h *Handler) clearRefreshCookie(c *gin.Context) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   h.secureCookies,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 
@@ -285,6 +350,127 @@ func (h *Handler) StudentProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, profile)
 }
 
+func (h *Handler) StudentIDCards(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok || user.Role != domain.RoleStudent {
+		c.JSON(http.StatusForbidden, gin.H{"error": "student account required"})
+		return
+	}
+	cards, err := h.store.StudentIDCardsForUser(user.ID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, cards)
+}
+
+func (h *Handler) RequestStudentID(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok || user.Role != domain.RoleStudent {
+		c.JSON(http.StatusForbidden, gin.H{"error": "student account required"})
+		return
+	}
+	var request domain.StudentIDRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	request.Details = strings.TrimSpace(request.Details)
+	if len(request.Details) > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "request details cannot exceed 500 characters"})
+		return
+	}
+	card, err := h.store.RequestStudentID(user.ID, request.Reason, request.Details)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Requested student ID: "+request.Reason, "student_id_card", card.ID, "Pending")
+	c.JSON(http.StatusCreated, card)
+}
+
+func (h *Handler) RegistrarStudentIDCards(c *gin.Context) {
+	studentID := strings.ToUpper(strings.TrimSpace(c.Param("studentId")))
+	cards, err := h.store.StudentIDCards(studentID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, cards)
+}
+
+func (h *Handler) RegistrarStudentIDRequests(c *gin.Context) {
+	cards, err := h.store.StudentIDRequests()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "student ID requests are unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, cards)
+}
+
+func (h *Handler) IssueStudentID(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	var request domain.StudentIDIssueRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	request.Note = strings.TrimSpace(request.Note)
+	if len(request.Note) > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "decision note cannot exceed 500 characters"})
+		return
+	}
+	expiresAt, err := time.Parse("2006-01-02", request.ExpiresAt)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expiry date must use YYYY-MM-DD format"})
+		return
+	}
+	expiresAt = expiresAt.UTC().Add(24*time.Hour - time.Nanosecond)
+	if expiresAt.After(time.Now().AddDate(5, 0, 0)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expiry date cannot be more than five years away"})
+		return
+	}
+	card, err := h.store.IssueStudentID(c.Param("requestId"), user.ID, expiresAt, request.Note)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Issued student ID for "+card.StudentID, "student_id_card", card.ID, "Active")
+	c.JSON(http.StatusOK, card)
+}
+
+func (h *Handler) RejectStudentID(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	var request struct {
+		Note string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	request.Note = strings.TrimSpace(request.Note)
+	if request.Note == "" || len(request.Note) > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a decision note between 1 and 500 characters is required"})
+		return
+	}
+	card, err := h.store.RejectStudentID(c.Param("requestId"), user.ID, request.Note)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Rejected student ID request for "+card.StudentID, "student_id_card", card.ID, "Rejected")
+	c.JSON(http.StatusOK, card)
+}
+
 func (h *Handler) StudentPlacement(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok || user.StudentID == "" {
@@ -313,7 +499,12 @@ func (h *Handler) ApplyForPlacement(c *gin.Context) {
 		return
 	}
 
-	application := h.store.ApplyForPlacement(user.StudentID, request.Preferences)
+	application, err := h.store.ApplyForPlacement(user.StudentID, request.Preferences)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Submitted placement preferences for "+user.StudentID, "placement_application", user.StudentID, "Submitted")
 	c.JSON(http.StatusOK, application)
 }
 
@@ -436,12 +627,18 @@ func (h *Handler) CreateAcademicUnit(c *gin.Context) {
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	request.Type = strings.TrimSpace(request.Type)
+	request.ParentUnit = strings.TrimSpace(request.ParentUnit)
 	request.Status = strings.TrimSpace(request.Status)
 	if request.Status == "" {
 		request.Status = "Draft"
 	}
-	if request.Name == "" || request.Type == "" {
+	validTypes := map[string]bool{"College": true, "Faculty": true, "School": true, "Institute": true, "Academy": true}
+	if request.Name == "" || !validTypes[request.Type] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "academic unit type and name are required"})
+		return
+	}
+	if request.ParentUnit == request.Name {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "an academic unit cannot be its own parent"})
 		return
 	}
 
@@ -474,6 +671,27 @@ func (h *Handler) CreateDepartment(c *gin.Context) {
 	}
 
 	h.audit(c, "Registered department "+request.Name, "department", request.Name, "Created")
+	c.JSON(http.StatusCreated, gin.H{"status": "created"})
+}
+
+func (h *Handler) CreateProgram(c *gin.Context) {
+	var request domain.ProgramCreateRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	request.Department = strings.TrimSpace(request.Department)
+	request.Name = strings.TrimSpace(request.Name)
+	request.DegreeLevel = strings.TrimSpace(request.DegreeLevel)
+	if request.Department == "" || request.Name == "" || request.DegreeLevel == "" || request.DurationYears < 1 || request.RequiredCredits < 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "department, program name, degree level, duration, and required credits are required"})
+		return
+	}
+	if err := h.store.CreateProgram(request); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Registered program "+request.Name+" under "+request.Department, "program", request.Name, "Created")
 	c.JSON(http.StatusCreated, gin.H{"status": "created"})
 }
 
@@ -1026,7 +1244,7 @@ func (h *Handler) ApproveAccountRequest(c *gin.Context) {
 		return
 	}
 	if !strongPassword(request.TemporaryPassword) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 10 characters and include uppercase, lowercase, and a number"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol"})
 		return
 	}
 
@@ -1086,6 +1304,10 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
+	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account updated but existing sessions could not be revoked"})
+		return
+	}
 	h.store.AppendAudit(currentUser, "Updated account "+user.Username, "user", user.ID, "Updated")
 
 	c.JSON(http.StatusOK, user)
@@ -1101,6 +1323,10 @@ func (h *Handler) DeleteUser(c *gin.Context) {
 	user, err := h.store.DeleteUser(c.Param("userId"))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account disabled but existing sessions could not be revoked"})
 		return
 	}
 	h.store.AppendAudit(currentUser, "Deactivated account "+user.Username, "user", user.ID, "Disabled")
@@ -1132,8 +1358,8 @@ func validateCreateUserRequest(request domain.CreateUserRequest) error {
 	if !usernamePattern.MatchString(username) {
 		return errValidation("username must start with a lowercase letter and use 3-31 lowercase letters, numbers, or dots")
 	}
-	if !strings.Contains(email, "@") || !strings.HasSuffix(email, "@trustnil.edu") {
-		return errValidation("email must be a valid TrustNIL address ending with @trustnil.edu")
+	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if request.Role == domain.RoleStudent && !studentPattern.MatchString(studentID) {
 		return errValidation("student ID must match TNU-ST- followed by 4 to 6 digits")
@@ -1142,7 +1368,7 @@ func validateCreateUserRequest(request domain.CreateUserRequest) error {
 		return errValidation("department is required for academic staff accounts")
 	}
 	if !strongPassword(request.TemporaryPass) {
-		return errValidation("temporary password must be at least 10 characters and include uppercase, lowercase, and a number")
+		return errValidation("temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol")
 	}
 	return nil
 }
@@ -1153,8 +1379,8 @@ func validateInstructorAccountRequest(request domain.InstructorAccountRequest) e
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || !strings.HasSuffix(email, "@trustnil.edu") {
-		return errValidation("email must be a valid TrustNIL address ending with @trustnil.edu")
+	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if strings.TrimSpace(request.Department) == "" {
 		return errValidation("department is required for instructor account requests")
@@ -1237,8 +1463,8 @@ func validateUpdateUserRequest(request domain.UserUpdateRequest) error {
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || !strings.HasSuffix(email, "@trustnil.edu") {
-		return errValidation("email must be a valid TrustNIL address ending with @trustnil.edu")
+	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if !validRole(request.Role) {
 		return errValidation("invalid role")
@@ -1257,8 +1483,8 @@ func validateOwnProfileRequest(request domain.OwnProfileUpdateRequest) error {
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || !strings.HasSuffix(email, "@trustnil.edu") {
-		return errValidation("email must be a valid TrustNIL address ending with @trustnil.edu")
+	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	return nil
 }
@@ -1275,13 +1501,14 @@ func errValidation(message string) error {
 
 // validatePasswordStrength validates password complexity for user password changes
 func validatePasswordStrength(password string) error {
-	if len(password) < 8 {
-		return errValidation("password must be at least 8 characters long")
+	if utf8.RuneCountInString(password) < 12 {
+		return errValidation("password must be at least 12 characters long")
 	}
 
 	hasUpper := false
 	hasLower := false
 	hasDigit := false
+	hasSymbol := false
 
 	for _, ch := range password {
 		switch {
@@ -1291,6 +1518,8 @@ func validatePasswordStrength(password string) error {
 			hasLower = true
 		case unicode.IsDigit(ch):
 			hasDigit = true
+		case unicode.IsPunct(ch) || unicode.IsSymbol(ch):
+			hasSymbol = true
 		}
 	}
 
@@ -1303,40 +1532,16 @@ func validatePasswordStrength(password string) error {
 	if !hasDigit {
 		return errValidation("password must contain at least one number")
 	}
+	if !hasSymbol {
+		return errValidation("password must contain at least one symbol")
+	}
 
 	return nil
 }
 
 // strongPassword validates that password meets complexity requirements:
-// - Minimum 12 characters
-// - At least one uppercase letter
-// - At least one lowercase letter
-// - At least one digit
-// - At least one special character (!@#$%^&*)
 func strongPassword(value string) bool {
-	if len(value) < 12 {
-		return false
-	}
-
-	hasUpper := false
-	hasLower := false
-	hasDigit := false
-	hasSpecial := false
-
-	for _, ch := range value {
-		switch {
-		case unicode.IsUpper(ch):
-			hasUpper = true
-		case unicode.IsLower(ch):
-			hasLower = true
-		case unicode.IsDigit(ch):
-			hasDigit = true
-		case ch == '!' || ch == '@' || ch == '#' || ch == '$' || ch == '%' || ch == '^' || ch == '&' || ch == '*':
-			hasSpecial = true
-		}
-	}
-
-	return hasUpper && hasLower && hasDigit && hasSpecial
+	return validatePasswordStrength(value) == nil
 }
 
 func validLetterGrade(grade string) bool {
@@ -1373,6 +1578,10 @@ func (h *Handler) UpdateUserRole(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
+	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "role updated but existing sessions could not be revoked"})
+		return
+	}
 	currentUser, _ := middleware.CurrentUser(c)
 	h.store.AppendAudit(currentUser, "Changed role for "+user.Username+" to "+string(request.Role), "user", user.ID, "Updated")
 
@@ -1387,7 +1596,7 @@ func (h *Handler) ResetUserPassword(c *gin.Context) {
 	}
 	request.TemporaryPassword = strings.TrimSpace(request.TemporaryPassword)
 	if !strongPassword(request.TemporaryPassword) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 10 characters and include uppercase, lowercase, and a number"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol"})
 		return
 	}
 
@@ -1400,6 +1609,10 @@ func (h *Handler) ResetUserPassword(c *gin.Context) {
 	user, err := h.store.ResetUserPassword(c.Param("userId"), request.TemporaryPassword)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "password reset but existing sessions could not be revoked"})
 		return
 	}
 	h.store.AppendAudit(currentUser, "Reset temporary password for "+user.Username, "user", user.ID, "Temporary password issued")
@@ -1564,6 +1777,7 @@ func (h *Handler) CreateAcademicYear(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	request.Name = strings.TrimSpace(request.Name)
 
 	year, err := h.store.CreateAcademicYear(request)
 	if err != nil {
@@ -1586,8 +1800,14 @@ func (h *Handler) ActivateAcademicYear(c *gin.Context) {
 
 func validateAcademicYearRequest(request domain.AcademicYearCreateRequest) error {
 	name := strings.TrimSpace(request.Name)
-	if !regexp.MustCompile(`^\d{4}/\d{4}$`).MatchString(name) {
-		return errors.New("academic year must use YYYY/YYYY format")
+	years := regexp.MustCompile(`^(\d{4})/(\d{4})$`).FindStringSubmatch(name)
+	if len(years) != 3 {
+		return errors.New("academic year must use YYYY/YYYY format, for example 2026/2027")
+	}
+	startYear, _ := strconv.Atoi(years[1])
+	endYear, _ := strconv.Atoi(years[2])
+	if endYear != startYear+1 {
+		return errors.New("academic year must contain consecutive years, for example 2026/2027")
 	}
 	startsOn, err := time.Parse("2006-01-02", request.StartsOn)
 	if err != nil {

@@ -6,7 +6,7 @@
 
 ---
 
-**Project:** TrustNIL University Portal
+**Project:** MudayHub Portal
 **Generated:** 2026-06-01 22:19:28
 **Category:** B2B Service
 

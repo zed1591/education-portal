@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import JsBarcode from 'jsbarcode'
 import {
   BookOpenCheck,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
   UserPlus,
   UsersRound,
   XCircle,
+  KeyRound,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
 import { downloadCsv, filterRows } from '../../lib/utils'
@@ -28,6 +30,8 @@ import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { canAccess } from '../../app/navigation'
 import type { CourseResult, Role, Semester, SemesterRegistration, StudentProfile } from '../../types'
+import type { StudentIDCard } from '../../types'
+import { generateTemporaryPassword } from '../../lib/password'
 
 export function StudentRecordsPage() {
   const {
@@ -295,6 +299,9 @@ export function StudentRecordsPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      {activeSubView === 'id-card' && (
+        <StudentIDManagement role={role} studentProfile={studentProfile} selectedProfile={selectedProfile} onSelectStudent={setSelectedStudentId} students={studentDirectoryRows.map((row) => ({ id: String(row[0]), name: String(row[1]) }))} />
+      )}
       {activeSubView === 'list' && (
         <>
           <div className="toolbar">
@@ -481,11 +488,11 @@ export function StudentRecordsPage() {
                     placeholder="Staff member name"
                   />
                   <Input
-                    label="TrustNIL email"
+                    label="MudayHub email"
                     type="email"
                     value={registrarAccount.email}
                     onChange={(event) => updateRegistrarAccount('email', event.target.value)}
-                    placeholder="name@trustnil.edu"
+                    placeholder="name@mudayhub.edu"
                   />
                   <Select
                     label="Registrar role"
@@ -535,11 +542,11 @@ export function StudentRecordsPage() {
                     placeholder="Instructor name"
                   />
                   <Input
-                    label="TrustNIL email"
+                    label="MudayHub email"
                     type="email"
                     value={instructorRequest.email}
                     onChange={(event) => updateInstructorRequest('email', event.target.value)}
-                    placeholder="name@trustnil.edu"
+                    placeholder="name@mudayhub.edu"
                   />
                   <Input
                     label="Department"
@@ -799,6 +806,188 @@ export function StudentRecordsPage() {
   )
 }
 
+function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectStudent, students }: {
+  role: Role
+  studentProfile: StudentProfile
+  selectedProfile: StudentProfile
+  onSelectStudent: (studentId: string) => void
+  students: { id: string; name: string }[]
+}) {
+  const { studentIDCardsData, studentIDRequestsData, refreshStudentIDData, requestStudentID, issueStudentID, rejectStudentID, loading } = usePortal()
+  const selectedStudentId = selectedProfile.studentId || students[0]?.id || ''
+  const [reason, setReason] = useState('Initial')
+  const [details, setDetails] = useState('')
+  const [decisionNote, setDecisionNote] = useState('')
+  const [expiryDate, setExpiryDate] = useState(() => {
+    const date = new Date()
+    date.setFullYear(date.getFullYear() + 1)
+    return date.toISOString().slice(0, 10)
+  })
+  const staffRoles: Role[] = ['Registrar Manager', 'Registration Officer', 'Records Officer']
+  const isStaff = staffRoles.includes(role)
+  const profile = role === 'Student' ? studentProfile : selectedProfile
+
+  useEffect(() => { void refreshStudentIDData() }, [refreshStudentIDData])
+
+  useEffect(() => {
+    if (isStaff && selectedStudentId) void refreshStudentIDData(selectedStudentId)
+  }, [isStaff, selectedStudentId, refreshStudentIDData])
+
+  const activeCard = studentIDCardsData.find((card) => card.status === 'Active' && card.expiresAt && new Date(card.expiresAt) >= new Date())
+  const hasIssued = studentIDCardsData.some((card) => Boolean(card.issuedAt))
+  const pending = studentIDCardsData.some((card) => card.status === 'Pending')
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (await requestStudentID(reason, details)) {
+      setDetails('')
+      setReason('Initial')
+    }
+  }
+
+  function reasonOptions() {
+    if (!hasIssued) return ['Initial']
+    if (activeCard) return ['Lost', 'Stolen', 'Damaged']
+    return ['Expired']
+  }
+
+  const printableCard = isStaff && activeCard && profile.studentId === activeCard.studentId
+
+  return (
+    <section className="student-id-page">
+      <div className="student-id-toolbar no-print">
+        <div><h2>Student ID issuance</h2><p>Requests are reviewed by the registrar. Students cannot print or generate their own cards.</p></div>
+        {isStaff && printableCard && <Button type="button" variant="primary" icon={<Printer size={16} />} onClick={() => window.print()}>Print active ID</Button>}
+      </div>
+      {isStaff ? (
+        <>
+          <div className="student-id-selector no-print">
+            <Select label="Choose student record" value={selectedStudentId} onChange={(event) => onSelectStudent(event.target.value)} options={students.map((item) => item.id)} getOptionLabel={(id) => {
+              const student = students.find((item) => item.id === id)
+              return student ? `${student.name} — ${id}` : id
+            }} />
+          </div>
+          <section className="panel no-print">
+            <div className="section-head"><PanelTitle icon={KeyRound} title="Pending ID requests" /><Button type="button" variant="secondary" size="sm" onClick={() => void refreshStudentIDData()}>Refresh queue</Button></div>
+            <DataTable headers={['Student', 'Student number', 'Request', 'Requested', 'Details']} rows={studentIDRequestsData.filter((card) => card.status === 'Pending').map((card) => [card.studentName, card.studentId, card.reason, new Date(card.requestedAt).toLocaleDateString(), card.details || '—'])} emptyMessage="There are no pending student ID requests." />
+            <div className="id-request-review-list">
+              {studentIDRequestsData.filter((card) => card.status === 'Pending').map((card) => (
+                <div className="id-request-review" key={card.id}>
+                  <strong>{card.studentName} · {card.reason}</strong><span>{card.studentId} · requested {new Date(card.requestedAt).toLocaleDateString()}</span>
+                  <Input label="Decision note (optional for issue)" value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} />
+                  <Input label="ID expires on" type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.target.value)} />
+                  <div className="button-row">
+                    <Button type="button" variant="primary" loading={loading} onClick={() => { void issueStudentID(card.id, expiryDate, decisionNote).then((ok) => { if (ok) { setDecisionNote(''); void refreshStudentIDData(selectedStudentId) } }) }}>Issue and activate</Button>
+                    <Button type="button" variant="danger" loading={loading} onClick={() => {
+                      const note = window.prompt('Reason for declining this request?')?.trim() ?? ''
+                      if (note) void rejectStudentID(card.id, note)
+                    }}>Decline</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+          {printableCard && <div id="student-id-print" className="student-id-print-area"><DigitalStudentIDCard profile={profile} card={activeCard} /></div>}
+          <section className="panel no-print">
+            <PanelTitle icon={History} title="Selected student's ID history" />
+            <DataTable headers={['Card number', 'Reason', 'Status', 'Issued', 'Expires', 'Age']} rows={studentIDCardsData.map((card) => [card.cardNumber || 'Not issued', card.reason, card.status, card.issuedAt ? new Date(card.issuedAt).toLocaleDateString() : '—', card.expiresAt ? new Date(card.expiresAt).toLocaleDateString() : '—', card.issuedAt ? formatIssuedAge(card.issuedAt) : '—'])} emptyMessage="No ID request or issue history for this student." />
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="panel">
+            <div className="section-head"><PanelTitle icon={History} title="My ID history" /><span className={`status-pill ${activeCard ? 'good' : ''}`}>{activeCard ? 'Active ID issued' : hasIssued ? 'No active ID' : 'Not previously issued'}</span></div>
+            <DataTable headers={['Card number', 'Request', 'Status', 'Issued', 'Expires', 'ID age']} rows={studentIDCardsData.map((card) => [card.cardNumber || 'Not issued', card.reason, card.status, card.issuedAt ? new Date(card.issuedAt).toLocaleDateString() : '—', card.expiresAt ? new Date(card.expiresAt).toLocaleDateString() : '—', card.issuedAt ? formatIssuedAge(card.issuedAt) : '—'])} emptyMessage="No student ID has been issued yet." />
+            {studentIDCardsData.filter((card) => card.decisionNote).map((card) => <p key={card.id} className="text-muted">{card.reason} request decision: {card.decisionNote}</p>)}
+          </section>
+          <section className="panel">
+            <PanelTitle icon={KeyRound} title={hasIssued ? 'Request replacement ID' : 'Apply for your first ID'} />
+            <p className="text-muted">The registrar reviews your request and prints approved cards. Your barcode is not available to print from this account.</p>
+            {pending ? <p className="status-pill">A request is already pending registrar review.</p> : (
+              <form className="student-id-request-form" onSubmit={submitRequest}>
+                <Select label="Request type" value={reason} onChange={(event) => setReason(event.target.value)} options={reasonOptions()} />
+                <Input label="Reason or supporting details" value={details} onChange={(event) => setDetails(event.target.value)} maxLength={500} required hint="For lost, stolen, or damaged IDs, include when it happened. Do not include sensitive medical details." />
+                <Button type="submit" variant="primary" icon={<KeyRound size={16} />} loading={loading}>Submit ID request</Button>
+              </form>
+            )}
+          </section>
+        </>
+      )}
+      <p className="student-id-note no-print">The barcode encodes the unique card number. Registrar staff can verify issue status and expiry against the ID register.</p>
+    </section>
+  )
+}
+
+function formatIssuedAge(issuedAt: string) {
+  const issued = new Date(issuedAt)
+  const days = Math.max(0, Math.floor((Date.now() - issued.getTime()) / (24 * 60 * 60 * 1000)))
+  const years = Math.floor(days / 365)
+  const months = Math.floor((days % 365) / 30)
+  if (years) return `${years}y ${months}m`
+  if (months) return `${months} month${months === 1 ? '' : 's'}`
+  return `${days} day${days === 1 ? '' : 's'}`
+}
+
+function DigitalStudentIDCard({ profile, card }: { profile: StudentProfile; card: StudentIDCard }) {
+  const barcodeRef = useRef<SVGSVGElement>(null)
+  const initials = profile.fullName.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase()
+
+  useEffect(() => {
+    const svg = barcodeRef.current
+    if (!svg) return
+    svg.replaceChildren()
+    if (!card.cardNumber?.trim()) return
+    try {
+      JsBarcode(svg, card.cardNumber.trim(), {
+        format: 'CODE128',
+        displayValue: true,
+        font: 'Arial',
+        fontSize: 12,
+        height: 42,
+        margin: 0,
+        background: '#ffffff',
+        lineColor: '#111827',
+        width: 1.8,
+      })
+    } catch {
+      svg.replaceChildren()
+    }
+  }, [card.cardNumber])
+
+  return (
+    <article className="student-id-card" aria-label={`Student identification card for ${profile.fullName}`}>
+      <header className="student-id-card-header">
+        <span className="student-id-mark" aria-hidden="true">U</span>
+        <div>
+          <strong>UNIVERSITY STUDENT ID</strong>
+          <span>STUDENT SERVICES</span>
+        </div>
+        <span className="student-id-chip">STUDENT</span>
+      </header>
+      <div className="student-id-card-body">
+        <div className="student-id-avatar" aria-hidden="true">{initials || 'ST'}</div>
+        <div className="student-id-details">
+          <h3>{profile.fullName || 'Student name unavailable'}</h3>
+          <span className="student-id-number">{profile.studentId || 'Student number unavailable'}</span>
+          <span className="student-id-card-number">Card {card.cardNumber}</span>
+          <div className="student-id-meta">
+            <span><small>PROGRAM</small>{profile.program || 'Not recorded'}</span>
+            <span><small>DEPARTMENT</small>{profile.department || profile.academicUnit || 'Not recorded'}</span>
+            <span><small>YEAR</small>{profile.yearLevel || 'Not recorded'}</span>
+          </div>
+        </div>
+      </div>
+      <footer className="student-id-card-footer">
+        <span>Valid through {card.expiresAt ? new Date(card.expiresAt).toLocaleDateString() : '—'}</span>
+        <span>Issued {card.issuedAt ? new Date(card.issuedAt).toLocaleDateString() : '—'}</span>
+      </footer>
+      <div className="student-id-barcode-wrap">
+        {card.cardNumber ? <svg ref={barcodeRef} className="student-id-barcode" role="img" aria-label={`Code 128 barcode for ID card ${card.cardNumber}`} /> : <span>Barcode unavailable: ID card has not been issued.</span>}
+      </div>
+    </article>
+  )
+}
+
 function toStudentDirectoryRow(profile: StudentProfile): (string | number)[] {
   return [profile.studentId, profile.fullName, profile.department, profile.yearLevel, profile.academicStatus]
 }
@@ -828,11 +1017,6 @@ function profileFromData(profiles: StudentProfile[], row: (string | number)[] | 
 function studentUsernameFromId(studentId: string) {
   const digits = studentId.match(/\d+/g)?.join('') ?? ''
   return digits ? `student.${digits.slice(-4)}` : ''
-}
-
-function generateTemporaryPassword() {
-  const token = Math.random().toString(36).slice(2, 8)
-  return `TrustNIL${token}2026A`
 }
 
 type AcademicSummaryCourse = {

@@ -15,6 +15,7 @@ import (
 const (
 	ContextUserKey = "user"
 	ContextRoleKey = "role"
+	ContextSessionKey = "session_id"
 )
 
 func RequestID() gin.HandlerFunc {
@@ -56,17 +57,34 @@ func Authenticate(tokens *auth.TokenService, users store.Store) gin.HandlerFunc 
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
+		if !users.AuthSessionActive(claims.UserID, claims.SessionID) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "session is no longer active; sign in again"})
+			return
+		}
 
 		user, ok := users.UserByID(claims.UserID)
 		if !ok {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
 			return
 		}
+		if !sessionMayBeUsed(user.Status) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "account is not active"})
+			return
+		}
+		if user.MustChangePassword && c.Request.URL.Path != "/api/users/me/password" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "change your temporary password before using the portal"})
+			return
+		}
 
 		c.Set(ContextUserKey, user)
 		c.Set(ContextRoleKey, user.Role)
+		c.Set(ContextSessionKey, claims.SessionID)
 		c.Next()
 	}
+}
+
+func sessionMayBeUsed(status string) bool {
+	return status == "active" || status == "Active" || status == "temporary"
 }
 
 func AllowRoles(roles ...domain.Role) gin.HandlerFunc {
@@ -127,4 +145,10 @@ func CurrentUser(c *gin.Context) (domain.User, bool) {
 	}
 	user, ok := value.(domain.User)
 	return user, ok
+}
+
+func CurrentSessionID(c *gin.Context) string {
+	value, _ := c.Get(ContextSessionKey)
+	sessionID, _ := value.(string)
+	return sessionID
 }

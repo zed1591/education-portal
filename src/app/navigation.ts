@@ -80,6 +80,7 @@ export const navItems: NavItem[] = [
       { id: 'list', label: 'Student Directory', roles: [...registrarRecords, 'Department Head'] },
       { id: 'staff', label: 'Staff Records', roles: ['Registrar Manager', 'Department Head'] },
       { id: 'profile', label: 'My Profile', roles: ['Student'] },
+      { id: 'id-card', label: 'ID Requests & Issuance', roles: ['Student', 'Registrar Manager', 'Records Officer'] },
       { id: 'profile', label: 'Profile Management', roles: registrarDocuments },
       { id: 'summary', label: 'Academic Summary', roles: ['Student', 'Registrar Manager', 'Records Officer', 'Registration Officer', 'Department Head'] },
       { id: 'history', label: 'Academic History', roles: ['Student', 'Registrar Manager', 'Records Officer', 'Registration Officer', 'Department Head'] },
@@ -133,6 +134,7 @@ export const navItems: NavItem[] = [
     icon: UserCog,
     subItems: [
       { id: 'profile', label: 'Profile' },
+      { id: 'security', label: 'Password & Security' },
     ],
   },
 ]
@@ -177,6 +179,7 @@ const navLabelKeys: Record<string, string> = {
   'records.list': 'navigation.studentDirectory',
   'records.staff': 'navigation.staffRecords',
   'records.profile': 'navigation.myProfile',
+  'records.id-card': 'navigation.digitalIdCard',
   'records.summary': 'navigation.academicSummary',
   'records.history': 'navigation.academicHistory',
   results: 'navigation.courseResults',
@@ -198,6 +201,7 @@ const navLabelKeys: Record<string, string> = {
   'admin.settings': 'navigation.systemSettings',
   account: 'navigation.myAccount',
   'account.profile': 'navigation.profile',
+  'account.security': 'navigation.passwordSecurity',
 }
 
 export function getNavLabelKey(viewId: View, subItemId?: string, label?: string) {

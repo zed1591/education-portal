@@ -5,7 +5,7 @@
 The system should support flexible university structure.
 
 ```text
-TrustNIL University
+MudayHub University
 |-- Colleges
 |-- Faculties
 |-- Schools
@@ -50,20 +50,22 @@ College of Computing and Informatics
 - Final placement can be published only by authorized staff.
 - After final placement, student department and program are updated.
 
-Possible ranking formula:
+Current placement ranking formula:
 
 ```text
-Total placement score =
-  70% first-year GPA or total score
-  20% entrance result
-  10% preference or department rule
+CGPA = sum(posted course grade point × course credit) / sum(posted course credit)
+Normalized placement score = CGPA × 25
 ```
+
+Each application stores the CGPA snapshot and scoring policy version used. Program minimum scores use the normalized 100-point scale. Only posted results count. Applications require at least one posted, credit-bearing course result.
 
 Tie breakers:
 
-1. Higher subject score
-2. Higher entrance result
-3. Earlier application time
+1. Higher normalized placement score
+2. Earlier application time
+3. Student number in ascending order
+
+Gender and disability adjustments, reserved-seat quotas, and eligibility verification require an institution-approved policy. They are not currently applied.
 
 ## Transcript Rules
 

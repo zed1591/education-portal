@@ -21,7 +21,7 @@ func main() {
 
 	router := routes.NewRouter(cfg, handlers, tokenService, appStore)
 
-	log.Printf("TrustNIL API gateway listening on %s", cfg.HTTPAddr)
+	log.Printf("MudayHub API gateway listening on %s", cfg.HTTPAddr)
 	if err := router.Run(cfg.HTTPAddr); err != nil {
 		log.Fatal(err)
 	}
@@ -29,8 +29,15 @@ func main() {
 
 func newStore(cfg config.Config) store.Store {
 	if cfg.DatabaseURL == "" {
+		if cfg.Environment != "development" && cfg.Environment != "test" {
+			log.Fatal("DATABASE_URL is required outside development and test environments")
+		}
 		log.Println("DATABASE_URL is not set; using in-memory store")
-		return store.NewMemoryStore()
+		appStore, err := store.NewMemoryStore(cfg.DevelopmentAdminUsername, cfg.DevelopmentAdminEmail, cfg.DevelopmentAdminFullName, cfg.DevelopmentAdminPassword)
+		if err != nil {
+			log.Fatalf("initialize development administrator account: %v", err)
+		}
+		return appStore
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -47,6 +54,15 @@ func newStore(cfg config.Config) store.Store {
 		log.Fatalf("run migrations: %v", err)
 	}
 
+	appStore := store.NewPostgresStore(pool)
+	if err := appStore.BootstrapAdminIfNeeded(ctx, store.AdminBootstrapConfig{
+		Username: cfg.BootstrapAdminUsername,
+		Email:    cfg.BootstrapAdminEmail,
+		FullName: cfg.BootstrapAdminFullName,
+		Password: cfg.BootstrapAdminPassword,
+	}); err != nil {
+		log.Fatalf("initialize administrator account: %v", err)
+	}
 	log.Println("using PostgreSQL store")
-	return store.NewPostgresStore(pool)
+	return appStore
 }

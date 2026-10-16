@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 	"trustnil-portal/services/api-gateway/internal/domain"
@@ -79,6 +83,91 @@ func NewPostgresStore(db *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
+// BootstrapAdminIfNeeded provisions the first administrator or installs the
+// deployment-provided password after the legacy credential has been invalidated.
+func (s *PostgresStore) BootstrapAdminIfNeeded(ctx context.Context, bootstrap AdminBootstrapConfig) error {
+	bootstrap.Username = strings.TrimSpace(bootstrap.Username)
+	bootstrap.Email = strings.TrimSpace(bootstrap.Email)
+	bootstrap.FullName = strings.TrimSpace(bootstrap.FullName)
+	if bootstrap.Password != "" && len(bootstrap.Password) < 12 {
+		return errors.New("BOOTSTRAP_ADMIN_PASSWORD must contain at least 12 characters")
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days'`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(813704221)`); err != nil {
+		return err
+	}
+	var adminID, adminHash string
+	err = tx.QueryRow(ctx, `SELECT u.id::text, u.password_hash FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name = 'Admin' ORDER BY u.created_at LIMIT 1`).Scan(&adminID, &adminHash)
+	if err == nil {
+		legacy := adminHash == "!bootstrap-required!"
+		if legacy {
+			if err := validateAdminBootstrap(bootstrap); err != nil {
+				return err
+			}
+			hash, hashErr := bcrypt.GenerateFromPassword([]byte(bootstrap.Password), bcrypt.DefaultCost)
+			if hashErr != nil {
+				return hashErr
+			}
+			if _, err = tx.Exec(ctx, `UPDATE users SET username = $1, email = $2, full_name = $3, password_hash = $4, status = 'active', must_change_password = true, updated_at = now() WHERE id = $5`, bootstrap.Username, bootstrap.Email, bootstrap.FullName, string(hash), adminID); err != nil {
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var count int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 0 {
+		return errors.New("users exist but no administrator is assigned; provision an administrator manually")
+	}
+	if err := validateAdminBootstrap(bootstrap); err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(bootstrap.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO users (username, password_hash, full_name, email, role_id, status, must_change_password) SELECT $1, $2, $3, $4, id, 'active', true FROM roles WHERE name = 'Admin'`, bootstrap.Username, string(hash), bootstrap.FullName, bootstrap.Email)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("Admin role is missing; run the role seed migrations before bootstrapping")
+	}
+	return tx.Commit(ctx)
+}
+
+func validateAdminBootstrap(bootstrap AdminBootstrapConfig) error {
+	if strings.TrimSpace(bootstrap.Username) == "" || strings.TrimSpace(bootstrap.FullName) == "" || strings.TrimSpace(bootstrap.Email) == "" {
+		return errors.New("administrator username, email, and full name are required")
+	}
+	if _, err := mail.ParseAddress(bootstrap.Email); err != nil {
+		return errors.New("administrator email must be a valid email address")
+	}
+	var upper, lower, digit, symbol bool
+	for _, char := range bootstrap.Password {
+		upper = upper || unicode.IsUpper(char)
+		lower = lower || unicode.IsLower(char)
+		digit = digit || unicode.IsDigit(char)
+		symbol = symbol || unicode.IsPunct(char) || unicode.IsSymbol(char)
+	}
+	if len([]rune(bootstrap.Password)) < 12 || !upper || !lower || !digit || !symbol {
+		return errors.New("administrator password must contain at least 12 characters, uppercase and lowercase letters, a number, and a symbol")
+	}
+	return nil
+}
+
 func (s *PostgresStore) Authenticate(username, password string) (domain.User, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -105,7 +194,7 @@ func (s *PostgresStore) Authenticate(username, password string) (domain.User, bo
 		return domain.User{}, false
 	}
 
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil && hash != password {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		failedAttempts++
 		var lockUntil any
 		if failedAttempts >= 5 {
@@ -548,7 +637,7 @@ func (s *PostgresStore) AssignPermission(role domain.Role, code string) error {
 	return nil
 }
 
-func (s *PostgresStore) ChangePassword(userID, currentPassword, newPassword string) (domain.User, error) {
+func (s *PostgresStore) ChangePassword(userID, currentPassword, newPassword, exceptSessionID string) (domain.User, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -556,7 +645,7 @@ func (s *PostgresStore) ChangePassword(userID, currentPassword, newPassword stri
 	if err := s.db.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&currentHash); err != nil {
 		return domain.User{}, errors.New("user not found")
 	}
-	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil && currentHash != currentPassword {
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(currentPassword)) != nil {
 		return domain.User{}, errors.New("current password is incorrect")
 	}
 	nextHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
@@ -564,7 +653,12 @@ func (s *PostgresStore) ChangePassword(userID, currentPassword, newPassword stri
 		return domain.User{}, err
 	}
 
-	tag, err := s.db.Exec(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 		UPDATE users
 		SET password_hash = $2,
 		    status = 'active',
@@ -579,6 +673,15 @@ func (s *PostgresStore) ChangePassword(userID, currentPassword, newPassword stri
 	}
 	if tag.RowsAffected() == 0 {
 		return domain.User{}, errors.New("user not found")
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, now())
+		WHERE user_id::text = $1 AND session_id <> $2 AND revoked_at IS NULL
+	`, userID, exceptSessionID); err != nil {
+		return domain.User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.User{}, err
 	}
 
 	user, ok := s.UserByID(userID)
@@ -705,12 +808,13 @@ func (s *PostgresStore) AcademicUnits() []domain.AcademicUnit {
 	defer cancel()
 
 	rows, err := s.db.Query(ctx, `
-		SELECT au.unit_type, au.name, COUNT(DISTINCT d.id)::int, COUNT(DISTINCT p.id)::int, COUNT(DISTINCT st.id)::int, au.status
+		SELECT au.unit_type, au.name, COALESCE(parent.name, ''), COUNT(DISTINCT d.id)::int, COUNT(DISTINCT p.id)::int, COUNT(DISTINCT st.id)::int, au.status
 		FROM academic_units au
+		LEFT JOIN academic_units parent ON parent.id = au.parent_unit_id
 		LEFT JOIN departments d ON d.academic_unit_id = au.id
 		LEFT JOIN programs p ON p.department_id = d.id
 		LEFT JOIN students st ON st.academic_unit_id = au.id
-		GROUP BY au.id
+		GROUP BY au.id, parent.name
 		ORDER BY au.name
 	`)
 	if err != nil {
@@ -721,7 +825,7 @@ func (s *PostgresStore) AcademicUnits() []domain.AcademicUnit {
 	units := []domain.AcademicUnit{}
 	for rows.Next() {
 		var unit domain.AcademicUnit
-		if err := rows.Scan(&unit.Type, &unit.Name, &unit.Departments, &unit.Programs, &unit.Students, &unit.Status); err == nil {
+		if err := rows.Scan(&unit.Type, &unit.Name, &unit.ParentUnit, &unit.Departments, &unit.Programs, &unit.Students, &unit.Status); err == nil {
 			units = append(units, unit)
 		}
 	}
@@ -732,10 +836,19 @@ func (s *PostgresStore) CreateAcademicUnit(request domain.AcademicUnitCreateRequ
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
+	if request.ParentUnit != "" {
+		var parentExists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM academic_units WHERE name = $1)`, request.ParentUnit).Scan(&parentExists); err != nil {
+			return domain.AcademicUnit{}, err
+		}
+		if !parentExists {
+			return domain.AcademicUnit{}, errors.New("parent academic unit not found")
+		}
+	}
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO academic_units (unit_type, name, status)
-		VALUES ($1, $2, $3)
-	`, request.Type, request.Name, request.Status)
+		INSERT INTO academic_units (unit_type, name, status, parent_unit_id)
+		VALUES ($1, $2, $3, (SELECT id FROM academic_units WHERE name = NULLIF($4, '')))
+	`, request.Type, request.Name, request.Status, request.ParentUnit)
 	if err != nil {
 		return domain.AcademicUnit{}, err
 	}
@@ -774,6 +887,32 @@ func (s *PostgresStore) CreateDepartment(request domain.DepartmentCreateRequest)
 	return nil
 }
 
+func (s *PostgresStore) CreateProgram(request domain.ProgramCreateRequest) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tag, err := s.db.Exec(ctx, `
+		INSERT INTO programs (department_id, name, degree_level, duration_years, required_credits)
+		SELECT id, $2, $3, $4, $5
+		FROM departments
+		WHERE name = $1
+		ON CONFLICT (department_id, name) DO NOTHING
+	`, request.Department, request.Name, request.DegreeLevel, request.DurationYears, request.RequiredCredits)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var departmentExists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM departments WHERE name = $1)`, request.Department).Scan(&departmentExists); err != nil {
+			return err
+		}
+		if !departmentExists {
+			return errors.New("department not found")
+		}
+		return errors.New("program already exists in department")
+	}
+	return nil
+}
+
 func (s *PostgresStore) AcademicYears() []domain.AcademicYear {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -803,47 +942,84 @@ func (s *PostgresStore) CreateAcademicYear(request domain.AcademicYearCreateRequ
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.AcademicYear{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_year_active'))`); err != nil {
+		return domain.AcademicYear{}, err
+	}
+
 	status := request.Status
 	if status == "" {
 		status = "planned"
 	}
+	if status == "active" {
+		if _, err := tx.Exec(ctx, `UPDATE academic_years SET status = 'closed' WHERE status = 'active'`); err != nil {
+			return domain.AcademicYear{}, err
+		}
+	}
 	var year domain.AcademicYear
-	err := s.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO academic_years (name, starts_on, ends_on, status)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id::text, name, starts_on::text, ends_on::text, status
 	`, strings.TrimSpace(request.Name), request.StartsOn, request.EndsOn, status).Scan(
 		&year.ID, &year.Name, &year.StartsOn, &year.EndsOn, &year.Status,
 	)
-	return year, err
+	if err != nil {
+		var postgresError *pgconn.PgError
+		if errors.As(err, &postgresError) && postgresError.Code == "23505" {
+			return domain.AcademicYear{}, errors.New("academic year already exists")
+		}
+		return domain.AcademicYear{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.AcademicYear{}, err
+	}
+	return year, nil
 }
 
 func (s *PostgresStore) ActivateAcademicYear(yearID string) (domain.AcademicYear, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	tag, err := s.db.Exec(ctx, `
-		UPDATE academic_years
-		SET status = CASE
-			WHEN id::text = $1 THEN 'active'
-			WHEN status = 'active' THEN 'closed'
-			ELSE status
-		END
-	`, yearID)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.AcademicYear{}, err
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('academic_year_active'))`); err != nil {
+		return domain.AcademicYear{}, err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM academic_years WHERE id::text = $1)`, yearID).Scan(&exists); err != nil {
+		return domain.AcademicYear{}, err
+	}
+	if !exists {
 		return domain.AcademicYear{}, errors.New("academic year not found")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE academic_years SET status = 'closed' WHERE status = 'active' AND id::text <> $1`, yearID); err != nil {
+		return domain.AcademicYear{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE academic_years SET status = 'active' WHERE id::text = $1`, yearID); err != nil {
+		return domain.AcademicYear{}, err
 	}
 
 	var year domain.AcademicYear
-	err = s.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT id::text, name, starts_on::text, ends_on::text, status
 		FROM academic_years
 		WHERE id::text = $1
 	`, yearID).Scan(&year.ID, &year.Name, &year.StartsOn, &year.EndsOn, &year.Status)
-	return year, err
+	if err != nil {
+		return domain.AcademicYear{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.AcademicYear{}, err
+	}
+	return year, nil
 }
 
 func (s *PostgresStore) PlacementOptions() []domain.PlacementOption {
@@ -856,7 +1032,7 @@ func (s *PostgresStore) PlacementOptions() []domain.PlacementOption {
 		         SELECT COUNT(*)
 		         FROM placement_applications pa
 		         WHERE pa.placement_round_id = po.placement_round_id
-		           AND pa.preferences->>0 = d.name
+		           AND (pa.preferences->>0 = p.name OR pa.preferences->>0 = d.name)
 		       )::int,
 		       COALESCE(po.minimum_score, 0)::float8
 		FROM placement_options po
@@ -881,22 +1057,53 @@ func (s *PostgresStore) PlacementOptions() []domain.PlacementOption {
 	return options
 }
 
-func (s *PostgresStore) ApplyForPlacement(studentID string, preferences []string) domain.PlacementApplication {
+func (s *PostgresStore) ApplyForPlacement(studentID string, preferences []string) (domain.PlacementApplication, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
 	preferencesJSON, _ := json.Marshal(preferences)
-	_, _ = s.db.Exec(ctx, `
-		INSERT INTO placement_applications (placement_round_id, student_id, preferences, placement_score, entrance_result, subject_score, status)
-		SELECT pr.id, st.id, $2::jsonb, 84.2, 520, 88, 'submitted'
+	command, err := s.db.Exec(ctx, `
+		INSERT INTO placement_applications (placement_round_id, student_id, preferences, placement_score, entrance_result, subject_score, status, source_cgpa, score_policy_version)
+		SELECT pr.id, st.id, $2::jsonb, g.cgpa * 25, 0, g.cgpa * 25, 'submitted', g.cgpa, 'cgpa-x25-v1'
 		FROM placement_rounds pr, students st
-		WHERE pr.status IN ('active', 'published') AND st.student_number = $1
+		CROSS JOIN LATERAL (
+			SELECT SUM(cr.grade_point * c.credit)::float8 / NULLIF(SUM(c.credit), 0) AS cgpa
+			FROM course_results cr
+			JOIN courses c ON c.id = cr.course_id
+			WHERE cr.student_id = st.id AND cr.status = 'Posted'
+		) g
+		WHERE pr.status = 'active' AND st.student_number = $1 AND g.cgpa IS NOT NULL
 		ON CONFLICT (placement_round_id, student_id)
-		DO UPDATE SET preferences = EXCLUDED.preferences, updated_at = now()
+		DO UPDATE SET preferences = EXCLUDED.preferences, placement_score = EXCLUDED.placement_score,
+		              subject_score = EXCLUDED.subject_score, source_cgpa = EXCLUDED.source_cgpa,
+		              score_policy_version = EXCLUDED.score_policy_version, updated_at = now()
 	`, studentID, string(preferencesJSON))
+	if err != nil {
+		return domain.PlacementApplication{}, err
+	}
+	if command.RowsAffected() == 0 {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM students WHERE student_number = $1)`, studentID).Scan(&exists); err != nil {
+			return domain.PlacementApplication{}, err
+		}
+		if !exists {
+			return domain.PlacementApplication{}, errors.New("student record not found")
+		}
+		var activeRound bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM placement_rounds WHERE status = 'active')`).Scan(&activeRound); err != nil {
+			return domain.PlacementApplication{}, err
+		}
+		if !activeRound {
+			return domain.PlacementApplication{}, errors.New("there is no active placement round")
+		}
+		return domain.PlacementApplication{}, errors.New("placement requires at least one posted, credit-bearing course result")
+	}
 
-	application, _ := s.PlacementApplication(studentID)
-	return application
+	application, ok := s.PlacementApplication(studentID)
+	if !ok {
+		return domain.PlacementApplication{}, errors.New("placement application could not be loaded")
+	}
+	return application, nil
 }
 
 func (s *PostgresStore) PlacementApplication(studentID string) (domain.PlacementApplication, bool) {
@@ -906,12 +1113,12 @@ func (s *PostgresStore) PlacementApplication(studentID string) (domain.Placement
 	var app domain.PlacementApplication
 	var preferences []byte
 	err := s.db.QueryRow(ctx, `
-		SELECT st.student_number, pa.preferences, pa.placement_score::float8, pa.entrance_result::float8, pa.subject_score::float8, pa.status
+		SELECT st.student_number, pa.preferences, COALESCE(pa.source_cgpa, 0)::float8, pa.placement_score::float8, pa.entrance_result::float8, pa.subject_score::float8, pa.status
 		FROM placement_applications pa
 		JOIN students st ON st.id = pa.student_id
 		JOIN placement_rounds pr ON pr.id = pa.placement_round_id
 		WHERE st.student_number = $1 AND pr.status IN ('active', 'published')
-	`, studentID).Scan(&app.StudentID, &preferences, &app.PlacementScore, &app.EntranceResult, &app.SubjectScore, &app.ApplicationStatus)
+	`, studentID).Scan(&app.StudentID, &preferences, &app.CGPA, &app.PlacementScore, &app.EntranceResult, &app.SubjectScore, &app.ApplicationStatus)
 	if err != nil {
 		return domain.PlacementApplication{}, false
 	}
@@ -924,7 +1131,7 @@ func (s *PostgresStore) PlacementRankings() []domain.PlacementRanking {
 	defer cancel()
 
 	rows, err := s.db.Query(ctx, `
-		SELECT pr.rank, st.student_number, st.full_name, pr.score::float8, d.name, pr.status
+		SELECT pr.rank, st.student_number, st.full_name, pr.score::float8, COALESCE(pr.source_cgpa, 0)::float8, d.name, pr.status
 		FROM placement_results pr
 		JOIN students st ON st.id = pr.student_id
 		JOIN departments d ON d.id = pr.department_id
@@ -940,7 +1147,7 @@ func (s *PostgresStore) PlacementRankings() []domain.PlacementRanking {
 	rankings := []domain.PlacementRanking{}
 	for rows.Next() {
 		var ranking domain.PlacementRanking
-		if err := rows.Scan(&ranking.Rank, &ranking.StudentID, &ranking.Name, &ranking.Score, &ranking.FirstChoice, &ranking.Status); err == nil {
+		if err := rows.Scan(&ranking.Rank, &ranking.StudentID, &ranking.Name, &ranking.Score, &ranking.CGPA, &ranking.FirstChoice, &ranking.Status); err == nil {
 			rankings = append(rankings, ranking)
 		}
 	}
@@ -961,8 +1168,8 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 	if err := tx.QueryRow(ctx, `
 		SELECT id::text
 		FROM placement_rounds
-		WHERE status IN ('active', 'published')
-		ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, starts_at DESC
+		WHERE status = 'active'
+		ORDER BY starts_at DESC
 		LIMIT 1
 		FOR UPDATE
 	`).Scan(&roundID); err != nil {
@@ -971,6 +1178,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 
 	type placementOptionRecord struct {
 		department   string
+		program      string
 		departmentID string
 		programID    string
 		capacity     int
@@ -978,7 +1186,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 	}
 
 	optionRows, err := tx.Query(ctx, `
-		SELECT d.name, d.id::text, p.id::text, po.capacity, COALESCE(po.minimum_score, 0)::float8
+		SELECT d.name, p.name, d.id::text, p.id::text, po.capacity, COALESCE(po.minimum_score, 0)::float8
 		FROM placement_options po
 		JOIN departments d ON d.id = po.department_id
 		JOIN programs p ON p.id = po.program_id
@@ -990,14 +1198,16 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 	}
 	defer optionRows.Close()
 
-	optionsByDepartment := map[string]placementOptionRecord{}
+	optionsByProgram := map[string]placementOptionRecord{}
+	optionsByDepartment := map[string][]placementOptionRecord{}
 	orderedOptions := []placementOptionRecord{}
 	for optionRows.Next() {
 		var option placementOptionRecord
-		if err := optionRows.Scan(&option.department, &option.departmentID, &option.programID, &option.capacity, &option.minimum); err != nil {
+		if err := optionRows.Scan(&option.department, &option.program, &option.departmentID, &option.programID, &option.capacity, &option.minimum); err != nil {
 			return nil, err
 		}
-		optionsByDepartment[option.department] = option
+		optionsByProgram[option.program] = option
+		optionsByDepartment[option.department] = append(optionsByDepartment[option.department], option)
 		orderedOptions = append(orderedOptions, option)
 	}
 	if err := optionRows.Err(); err != nil {
@@ -1013,6 +1223,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 		name          string
 		preferences   []string
 		score         float64
+		cgpa          float64
 	}
 
 	applicationRows, err := tx.Query(ctx, `
@@ -1020,13 +1231,12 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 		       st.student_number,
 		       st.full_name,
 		       pa.preferences,
-		       pa.placement_score::float8
+		       pa.placement_score::float8,
+		       COALESCE(pa.source_cgpa, 0)::float8
 		FROM placement_applications pa
 		JOIN students st ON st.id = pa.student_id
 		WHERE pa.placement_round_id = $1 AND lower(pa.status) = 'submitted'
 		ORDER BY pa.placement_score DESC,
-		         pa.subject_score DESC,
-		         pa.entrance_result DESC,
 		         pa.submitted_at ASC,
 		         st.student_number ASC
 	`, roundID)
@@ -1045,6 +1255,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 			&application.name,
 			&preferencesJSON,
 			&application.score,
+			&application.cgpa,
 		); err != nil {
 			return nil, err
 		}
@@ -1062,7 +1273,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 		return nil, err
 	}
 
-	acceptedByDepartment := map[string]int{}
+	acceptedByProgram := map[string]int{}
 	rankings := make([]domain.PlacementRanking, 0, len(applications))
 	for index, application := range applications {
 		selected := orderedOptions[0]
@@ -1070,18 +1281,26 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 		hasPreferredOption := false
 
 		for _, preference := range application.preferences {
-			option, ok := optionsByDepartment[preference]
-			if !ok {
-				continue
+			option, ok := optionsByProgram[preference]
+			candidates := []placementOptionRecord{}
+			if ok {
+				candidates = append(candidates, option)
+			} else {
+				candidates = optionsByDepartment[preference]
 			}
-			if !hasPreferredOption {
-				selected = option
-				hasPreferredOption = true
+			for _, option := range candidates {
+				if !hasPreferredOption {
+					selected = option
+					hasPreferredOption = true
+				}
+				if application.score >= option.minimum && acceptedByProgram[option.programID] < option.capacity {
+					selected = option
+					status = "Placed"
+					acceptedByProgram[option.programID]++
+					break
+				}
 			}
-			if application.score >= option.minimum && acceptedByDepartment[option.department] < option.capacity {
-				selected = option
-				status = "Placed"
-				acceptedByDepartment[option.department]++
+			if status == "Placed" {
 				break
 			}
 		}
@@ -1095,12 +1314,27 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 			  program_id,
 			  rank,
 			  score,
+			  source_cgpa,
+			  score_policy_version,
 			  status,
 			  published_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-		`, roundID, application.studentID, selected.departmentID, selected.programID, rank, application.score, status); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+		`, roundID, application.studentID, selected.departmentID, selected.programID, rank, application.score, application.cgpa, "cgpa-x25-v1", status); err != nil {
 			return nil, err
+		}
+		if status == "Placed" {
+			if _, err := tx.Exec(ctx, `
+				UPDATE students
+				SET academic_unit_id = d.academic_unit_id,
+				    department_id = d.id,
+				    program_id = $2,
+				    updated_at = now()
+				FROM departments d
+				WHERE students.id = $3 AND d.id = $1
+			`, selected.departmentID, selected.programID, application.studentID); err != nil {
+				return nil, err
+			}
 		}
 
 		rankings = append(rankings, domain.PlacementRanking{
@@ -1108,6 +1342,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 			StudentID:   application.studentNumber,
 			Name:        application.name,
 			Score:       application.score,
+			CGPA:        application.cgpa,
 			FirstChoice: selected.department,
 			Status:      status,
 		})

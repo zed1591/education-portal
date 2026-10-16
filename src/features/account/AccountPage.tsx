@@ -6,14 +6,19 @@ import { Input } from '../../components/ui/Input'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { usePortal } from '../../context/usePortal'
 import { useFocusMain } from '../../hooks/useFocusManagement'
+import { useSearchParams } from 'react-router-dom'
+import { isStrongPassword, passwordRequirements } from '../../lib/password'
 
 export function AccountPage() {
   const {
     currentUser,
     loading,
     updateOwnProfile,
+    changeOwnPassword,
   } = usePortal()
   const ref = useFocusMain()
+  const [searchParams] = useSearchParams()
+  const activeSubView = searchParams.get('tab') || 'profile'
 
   const [fullName, setFullName] = useState(currentUser?.fullName ?? '')
   const [email, setEmail] = useState(currentUser?.email ?? '')
@@ -29,8 +34,8 @@ export function AccountPage() {
     if (!fullName.trim()) {
       nextErrors.fullName = 'Full name is required.'
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !normalizedEmail.endsWith('@trustnil.edu')) {
-      nextErrors.email = 'Use a valid university email ending with @trustnil.edu.'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || (!normalizedEmail.endsWith('@mudayhub.edu') && !normalizedEmail.endsWith('@trustnil.edu'))) {
+      nextErrors.email = 'Use a valid portal email ending with @mudayhub.edu.'
     }
 
     setErrors(nextErrors)
@@ -60,7 +65,9 @@ export function AccountPage() {
         </div>
       </section>
 
-      <section className="split-grid">
+      {activeSubView === 'security' ? (
+        <PasswordSettings loading={loading} changePassword={changeOwnPassword} />
+      ) : <section className="split-grid">
         <div className="panel">
           <div className="section-head">
             <PanelTitle icon={UserCog} title="Profile Details" />
@@ -122,7 +129,69 @@ export function AccountPage() {
             ]}
           />
         </div>
-      </section>
+      </section>}
     </div>
+  )
+}
+
+function PasswordSettings({ loading, changePassword }: { loading: boolean; changePassword: (currentPassword: string, nextPassword: string) => Promise<boolean> }) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [nextPassword, setNextPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [error, setError] = useState('')
+  const [fieldError, setFieldError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setFieldError('')
+    if (!currentPassword) {
+      setFieldError('Enter your current password.')
+      return
+    }
+    if (!isStrongPassword(nextPassword)) {
+      setFieldError('Use 12 or more characters with uppercase, lowercase, a number, and a symbol.')
+      return
+    }
+    if (nextPassword === currentPassword) {
+      setFieldError('Choose a password different from your current password.')
+      return
+    }
+    if (confirmPassword !== nextPassword) {
+      setFieldError('The password confirmation does not match.')
+      return
+    }
+    const changed = await changePassword(currentPassword, nextPassword)
+    if (changed) {
+      setCurrentPassword('')
+      setNextPassword('')
+      setConfirmPassword('')
+    } else {
+      setError('Password could not be changed. Check your current password and try again.')
+      setCurrentPassword('')
+    }
+  }
+
+  return (
+    <section className="panel account-security-panel">
+      <div className="section-head">
+        <PanelTitle icon={ShieldCheck} title="Password & Security" />
+      </div>
+      <p className="text-muted">Change your password using your current password. A strong password protects grades, records, and account details.</p>
+      <form className="account-password-form" onSubmit={submit}>
+        <Input label="Current password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+        <Input label="New password" type="password" autoComplete="new-password" value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} required aria-describedby="password-rules" />
+        <Input label="Confirm new password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
+        <div className="password-rules" id="password-rules">
+          <strong>Password requirements</strong>
+          <ul>{passwordRequirements.map((rule) => <li key={rule.id} className={rule.test(nextPassword) ? 'met' : ''}>{rule.test(nextPassword) ? '✓' : '•'} {rule.label}</li>)}</ul>
+        </div>
+        {fieldError && <p className="field-error" role="alert">{fieldError}</p>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <Button type="submit" icon={<Save size={18} />} loading={loading} disabled={loading || !isStrongPassword(nextPassword) || !currentPassword || nextPassword !== confirmPassword}>
+          Change password
+        </Button>
+      </form>
+    </section>
   )
 }

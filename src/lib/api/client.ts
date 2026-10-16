@@ -1,4 +1,5 @@
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api'
+let csrfToken: string | null = null
 
 export class ApiError extends Error {
   status: number
@@ -147,6 +148,24 @@ export type ApiStudentProfile = {
   academicStatus: string
 }
 
+export type ApiStudentIDCard = {
+  id: string
+  studentId: string
+  studentName: string
+  cardNumber?: string
+  reason: 'Initial' | 'Lost' | 'Stolen' | 'Damaged' | 'Expired' | string
+  details?: string
+  status: 'Pending' | 'Active' | 'Lost' | 'Stolen' | 'Damaged' | 'Replaced' | 'Expired' | 'Rejected' | string
+  requestedAt: string
+  issuedAt?: string
+  expiresAt?: string
+  requestedBy?: string
+  issuedBy?: string
+  reviewedAt?: string
+  reviewedBy?: string
+  decisionNote?: string
+}
+
 export type ApiPlacementOption = {
   department: string
   program: string
@@ -158,6 +177,7 @@ export type ApiPlacementOption = {
 export type ApiPlacementApplication = {
   studentId: string
   preferences: string[]
+  cgpa: number
   placementScore: number
   entranceResult: number
   subjectScore: number
@@ -169,6 +189,7 @@ export type ApiPlacementRanking = {
   studentId: string
   name: string
   score: number
+  cgpa: number
   firstChoice: string
   status: string
 }
@@ -191,6 +212,7 @@ export type ApiAuditLog = {
 export type ApiAcademicUnit = {
   type: string
   name: string
+  parentUnit?: string
   departments: number
   programs: number
   students: number
@@ -200,12 +222,21 @@ export type ApiAcademicUnit = {
 export type ApiAcademicUnitCreateRequest = {
   type: string
   name: string
+  parentUnit?: string
   status: string
 }
 
 export type ApiDepartmentCreateRequest = {
   academicUnit: string
   name: string
+}
+
+export type ApiProgramCreateRequest = {
+  department: string
+  name: string
+  degreeLevel: string
+  durationYears: number
+  requiredCredits: number
 }
 
 export type ApiTranscript = {
@@ -250,6 +281,7 @@ export type ApiIssuedDocument = {
 
 export type ApiAdmissionApplication = {
   applicantId: string
+  studentId?: string
   fullName: string
   phone: string
   email: string
@@ -259,6 +291,7 @@ export type ApiAdmissionApplication = {
   admissionType: string
   status: string
   documentsUploaded?: Record<string, boolean>
+  documentsVerified?: Record<string, boolean>
   submittedAt?: string
 }
 
@@ -285,6 +318,9 @@ export type ApiAdmissionDocumentRecord = {
   document: string
   uploadDate: string
   status: string
+  fileName?: string
+  contentType?: string
+  hasFile: boolean
 }
 
 export type ApiAcademicHistoryEntry = {
@@ -397,10 +433,10 @@ export function createApiClient(getToken: () => string | null) {
         method: 'POST',
         body: JSON.stringify({ username, password }),
       }),
-    refreshSession: () =>
-      request<LoginResponse>('/auth/refresh', {
-        method: 'POST',
-      }),
+    refreshSession: async () => {
+      if (!csrfToken) await request<{ ready: boolean }>('/auth/csrf')
+      return request<LoginResponse>('/auth/refresh', { method: 'POST' })
+    },
     logout: () =>
       request<{ status: string }>('/auth/logout', {
         method: 'POST',
@@ -429,6 +465,9 @@ export function createApiClient(getToken: () => string | null) {
     instructors: () => request<ApiUser[]>('/instructors', { token: getToken() }),
     placementOptions: () => request<ApiPlacementOption[]>('/placement/options', { token: getToken() }),
     studentProfile: () => request<ApiStudentProfile>('/student/profile', { token: getToken() }),
+    studentIDCards: () => request<ApiStudentIDCard[]>('/student/id-card', { token: getToken() }),
+    requestStudentID: (reason: string, details: string) =>
+      request<ApiStudentIDCard>('/student/id-card/requests', { method: 'POST', token: getToken(), body: JSON.stringify({ reason, details }) }),
     studentPlacement: () =>
       request<{
         options: ApiPlacementOption[]
@@ -442,6 +481,12 @@ export function createApiClient(getToken: () => string | null) {
         body: JSON.stringify({ preferences }),
       }),
     registrarStudents: () => request<ApiStudentProfile[]>('/registrar/students', { token: getToken() }),
+    registrarStudentIDCards: (studentId: string) => request<ApiStudentIDCard[]>(`/registrar/students/${encodeURIComponent(studentId)}/id-cards`, { token: getToken() }),
+    registrarStudentIDRequests: () => request<ApiStudentIDCard[]>('/registrar/id-requests', { token: getToken() }),
+    issueStudentID: (requestId: string, expiresAt: string, note: string) =>
+      request<ApiStudentIDCard>(`/registrar/id-requests/${encodeURIComponent(requestId)}/issue`, { method: 'POST', token: getToken(), body: JSON.stringify({ expiresAt, note }) }),
+    rejectStudentID: (requestId: string, note: string) =>
+      request<ApiStudentIDCard>(`/registrar/id-requests/${encodeURIComponent(requestId)}/reject`, { method: 'POST', token: getToken(), body: JSON.stringify({ note }) }),
     registrarStaff: () => request<ApiStaffRecord[]>('/registrar/staff', { token: getToken() }),
     updateStudentProfile: (studentId: string, payload: ApiStudentProfile) =>
       request<ApiStudentProfile>(`/registrar/students/${studentId}/profile`, {
@@ -457,6 +502,12 @@ export function createApiClient(getToken: () => string | null) {
       }),
     createDepartment: (payload: ApiDepartmentCreateRequest) =>
       request<{ status: string }>('/registrar/departments', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    createProgram: (payload: ApiProgramCreateRequest) =>
+      request<{ status: string }>('/registrar/programs', {
         method: 'POST',
         token: getToken(),
         body: JSON.stringify(payload),
@@ -490,12 +541,18 @@ export function createApiClient(getToken: () => string | null) {
         method: 'POST',
         token: getToken(),
       }),
-    uploadAdmissionDocument: (document: string) =>
-      request<ApiAdmissionApplication>('/student/admission/documents/upload', {
-        method: 'POST',
-        token: getToken(),
-        body: JSON.stringify({ document }),
-      }),
+    uploadAdmissionDocument: (document: string, file: File) => {
+      const form = new FormData()
+      form.append('document', document)
+      form.append('file', file, file.name)
+      return requestMultipart<ApiAdmissionApplication>('/student/admission/documents/upload', form, getToken())
+    },
+    downloadAdmissionDocument: (document: string, applicantId?: string) => requestBlob(
+      applicantId
+        ? `/registrar/admission/applications/${encodeURIComponent(applicantId)}/documents/${encodeURIComponent(document)}/file`
+        : `/student/admission/documents/${encodeURIComponent(document)}/file`,
+      { token: getToken() },
+    ),
     admissionApplications: () => request<ApiAdmissionApplication[]>('/registrar/admission/applications', { token: getToken() }),
     admissionDocumentQueue: () => request<ApiAdmissionDocumentRecord[]>('/registrar/admission/documents', { token: getToken() }),
     admissionSettings: () => request<ApiAdmissionSettings>('/registrar/admission/settings', { token: getToken() }),
@@ -719,17 +776,34 @@ async function request<T>(path: string, options: RequestInit & { token?: string 
   if (options.token) {
     headers.set('Authorization', `Bearer ${options.token}`)
   }
+  if (requiresCsrf(options.method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers,
     credentials: options.credentials ?? 'include',
   })
+  updateCsrfToken(response)
 
   if (!response.ok) {
     throw new ApiError(response.status, await readErrorMessage(response))
   }
 
+  return response.json() as Promise<T>
+}
+
+async function requestMultipart<T>(path: string, body: FormData, token?: string | null): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json' })
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers,
+    body,
+    credentials: 'include',
+  })
+  updateCsrfToken(response)
+  if (!response.ok) throw new ApiError(response.status, await readErrorMessage(response))
   return response.json() as Promise<T>
 }
 
@@ -746,12 +820,23 @@ async function requestBlob(path: string, options: RequestInit & { token?: string
     headers,
     credentials: options.credentials ?? 'include',
   })
+  updateCsrfToken(response)
 
   if (!response.ok) {
     throw new ApiError(response.status, await readErrorMessage(response))
   }
 
   return response.blob()
+}
+
+function requiresCsrf(method?: string) {
+  const normalizedMethod = (method ?? 'GET').toUpperCase()
+  return !['GET', 'HEAD', 'OPTIONS'].includes(normalizedMethod)
+}
+
+function updateCsrfToken(response: Response) {
+  const token = response.headers.get('X-CSRF-Token')
+  if (token) csrfToken = token
 }
 
 async function readErrorMessage(response: Response) {

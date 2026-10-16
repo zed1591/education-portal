@@ -39,7 +39,7 @@ export function PlacementPage() {
     : null
 
   const applicantRows = filterRows(
-    processedApplicants.map((item) => [item.rank, item.id, item.name, item.score, item.firstChoice, item.status]),
+    processedApplicants.map((item) => [item.rank, item.id, item.name, item.cgpa.toFixed(2), item.score.toFixed(1), item.firstChoice, item.status]),
     query,
   )
 
@@ -79,7 +79,7 @@ export function PlacementPage() {
                   First choice
                   <select value={selectedDepartment} onChange={(e) => setSelectedDepartment(e.target.value)}>
                     {placementOptionsData.map((item) => (
-                      <option key={item.department}>{item.department}</option>
+                      <option key={item.program} value={item.program}>{item.department} — {item.program}</option>
                     ))}
                   </select>
                 </label>
@@ -114,8 +114,10 @@ export function PlacementPage() {
           <PanelTitle icon={SlidersHorizontal} title="Screening Criteria" />
           <div className="rule-list mt-4">
             <span>Ranking source: submitted placement applications</span>
-            <span>Order: placement score, subject score, entrance result, submission time</span>
-            <span>Capacity rule: first available preference that meets department minimum</span>
+            <span>Ranking: credit-weighted CGPA from posted course results; ties resolve by submission time, then student ID</span>
+            <span>Score conversion: CGPA × 25; program minimum scores use a 100-point scale</span>
+            <span>Capacity rule: first preferred program with an open seat that meets its minimum</span>
+            <span>Gender and disability adjustments are not active until an approved policy is configured</span>
             <span>Open capacity: {totalCapacity} seats across {placementOptionsData.length} programs</span>
             <span>Minimum score range: {minimumScoreRange}</span>
           </div>
@@ -166,7 +168,7 @@ export function PlacementPage() {
               size="sm"
               icon={<LayoutPanelLeft size={16} />}
               onClick={() => {
-                downloadCsv('placement-screening-order.csv', ['Rank', 'Student ID', 'Name', 'Score', 'First choice', 'Status'], applicantRows)
+                downloadCsv('placement-screening-order.csv', ['Rank', 'Student ID', 'Name', 'CGPA (4.0)', 'Normalized score', 'First choice', 'Status'], applicantRows)
                 show('Placement screening order exported.', 'success')
               }}
             >
@@ -190,7 +192,7 @@ export function PlacementPage() {
           </Button>
         </div>
         <DataTable
-          headers={['Rank', 'Student ID', 'Name', 'Score', 'First choice', 'Status']}
+          headers={['Rank', 'Student ID', 'Name', 'CGPA (4.0)', 'Normalized score', 'First choice', 'Status']}
           rows={applicantRows}
         />
       </section>

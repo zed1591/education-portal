@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"io"
+	"mime"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -75,6 +78,7 @@ func (h *Handler) StudentAdmissionApplication(c *gin.Context) {
 		c.JSON(http.StatusOK, domain.AdmissionApplication{
 			Status:            "Draft",
 			DocumentsUploaded: map[string]bool{},
+			DocumentsVerified: map[string]bool{},
 			AdmissionType:     "Regular undergraduate",
 		})
 		return
@@ -132,23 +136,56 @@ func (h *Handler) UploadAdmissionDocument(c *gin.Context) {
 		return
 	}
 
-	document := strings.TrimSpace(c.Param("document"))
-	if document == "" {
-		var request struct {
-			Document string `json:"document" binding:"required"`
-		}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		document = strings.TrimSpace(request.Document)
+	const maxFileSize = 5 * 1024 * 1024
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize+512*1024)
+	if err := c.Request.ParseMultipartForm(1024 * 1024); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a valid PDF, JPG, or PNG file up to 5 MB."})
+		return
 	}
-	app, err := h.store.UploadAdmissionDocument(user.ID, document)
+	if c.Request.MultipartForm != nil {
+		defer c.Request.MultipartForm.RemoveAll()
+	}
+	document := strings.TrimSpace(c.PostForm("document"))
+	if document == "" {
+		document = strings.TrimSpace(c.Param("document"))
+	}
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Select the document file to upload."})
+		return
+	}
+	defer file.Close()
+	if header.Size <= 0 || header.Size > maxFileSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The file must be between 1 byte and 5 MB."})
+		return
+	}
+	contents, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
+	if err != nil || len(contents) == 0 || len(contents) > maxFileSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The file could not be read or is larger than 5 MB."})
+		return
+	}
+	contentType := http.DetectContentType(contents)
+	if contentType != "application/pdf" && contentType != "image/jpeg" && contentType != "image/png" {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "Only PDF, JPG, and PNG documents are accepted."})
+		return
+	}
+	fileName := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	fileName = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, fileName)
+	if fileName == "." || fileName == "/" || len(fileName) > 180 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The uploaded file name is not valid."})
+		return
+	}
+	app, err := h.store.UploadAdmissionDocument(user.ID, document, fileName, contentType, contents)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	h.audit(c, "Uploaded admission document "+document, "admission_application", app.ApplicantID, "Uploaded")
+	h.audit(c, "Uploaded admission document "+document+" ("+fileName+")", "admission_application", app.ApplicantID, "Uploaded")
 	c.JSON(http.StatusOK, app)
 }
 
@@ -173,12 +210,62 @@ func (h *Handler) VerifyAdmissionDocument(c *gin.Context) {
 		}
 		document = strings.TrimSpace(request.Document)
 	}
-	if err := h.store.VerifyAdmissionDocument(applicantID, document); err != nil {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	if err := h.store.VerifyAdmissionDocument(user.ID, applicantID, document); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	h.audit(c, "Verified admission document "+document+" for "+applicantID, "admission_application", applicantID, "Verified")
 	c.JSON(http.StatusOK, gin.H{"status": "verified"})
+}
+
+func (h *Handler) DownloadAdmissionDocument(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	applicantID := strings.TrimSpace(c.Param("applicantId"))
+	if applicantID == "" {
+		app, exists := h.store.StudentAdmissionApplication(user.ID)
+		if !exists {
+			c.JSON(http.StatusNotFound, gin.H{"error": "admission application not found"})
+			return
+		}
+		applicantID = app.ApplicantID
+	} else if user.Role == domain.RoleStudent {
+		app, exists := h.store.StudentAdmissionApplication(user.ID)
+		if !exists || app.ApplicantID != applicantID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "students can access only their own admission files"})
+			return
+		}
+	}
+	document := strings.TrimSpace(c.Param("document"))
+	allowedDocument := false
+	for _, required := range store.RequiredAdmissionDocuments {
+		if required == document {
+			allowedDocument = true
+			break
+		}
+	}
+	if !allowedDocument {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown document type"})
+		return
+	}
+	file, exists := h.store.AdmissionDocumentFile(applicantID, document)
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "uploaded document not found"})
+		return
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": file.FileName})
+	c.Header("Content-Disposition", disposition)
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, file.ContentType, file.Contents)
 }
 
 func (h *Handler) ApproveAdmissionDocuments(c *gin.Context) {
@@ -211,7 +298,11 @@ func (h *Handler) UpdateAdmissionSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	settings := h.store.UpdateAdmissionSettings(request)
+	settings, err := h.store.UpdateAdmissionSettings(request)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	h.audit(c, "Updated admission registration settings", "admission_settings", "active", "Updated")
 	c.JSON(http.StatusOK, settings)
 }

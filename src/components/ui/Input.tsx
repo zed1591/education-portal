@@ -18,6 +18,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(({
   required,
   id,
   className,
+  'aria-describedby': externalDescriptionIds,
   ...props
 }, ref) => {
   const generatedId = useId().replace(/:/g, '')
@@ -26,6 +27,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(({
     hint && `${inputId}-hint`,
     error && `${inputId}-error`,
     success && `${inputId}-success`,
+    externalDescriptionIds,
   ].filter(Boolean).join(' ')
 
   return (

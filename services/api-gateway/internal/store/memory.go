@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -17,16 +19,32 @@ type memoryAccount struct {
 	Password string
 }
 
+type memoryAuthSession struct {
+	UserID           string
+	RefreshTokenHash string
+	ExpiresAt        time.Time
+	Revoked          bool
+}
+
+type memoryRateLimit struct {
+	Hits    int
+	ResetAt time.Time
+}
+
 type MemoryStore struct {
 	mu                    sync.RWMutex
 	usersByID             map[string]domain.User
 	accountsByUsername    map[string]memoryAccount
 	students              map[string]domain.StudentProfile
+	studentIDCards        []domain.StudentIDCard
 	academicUnits         []domain.AcademicUnit
+	departmentNames       map[string]bool
+	programNames          map[string]bool
 	academicYears         []domain.AcademicYear
 	placementOptions      []domain.PlacementOption
 	placementApplications map[string]domain.PlacementApplication
 	placementRankings     []domain.PlacementRanking
+	placementPublished    bool
 	transcripts           map[string]domain.Transcript
 	transcriptRequests    map[string]domain.TranscriptRequest
 	issuedDocuments       map[string]domain.IssuedDocument
@@ -39,24 +57,32 @@ type MemoryStore struct {
 	accountRequests       map[string]domain.AccountRequest
 	notifications         map[string][]domain.Notification
 	permissionsByRole     map[domain.Role][]domain.Permission
+	authSessions          map[string]memoryAuthSession
+	rateLimits            map[string]memoryRateLimit
 	admissionApplications map[string]domain.AdmissionApplication
+	admissionFiles        map[string]domain.AdmissionDocumentFile
 	admissionByUserID     map[string]string
 	admissionSettings     domain.AdmissionSettings
 	nextApplicantNumber   int
+	nextStudentNumber     int
 	nextTranscriptNumber  int
 	nextIssuedDocument    int
 	nextAccountRequest    int
 	nextNotification      int
+	nextStudentIDCard     int
 }
 
-func NewMemoryStore() *MemoryStore {
-	admin := domain.User{ID: "user-admin-001", Username: "admin", FullName: "System Administrator", Email: "admin@trustnil.edu", Role: domain.RoleAdmin, Status: "Active"}
-
-	users := []domain.User{admin}
+func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword string) (*MemoryStore, error) {
+	bootstrap := AdminBootstrapConfig{Username: adminUsername, Email: adminEmail, FullName: adminFullName, Password: adminPassword}
+	if err := validateAdminBootstrap(bootstrap); err != nil {
+		return nil, err
+	}
 	store := &MemoryStore{
 		usersByID:             map[string]domain.User{},
 		accountsByUsername:    map[string]memoryAccount{},
 		students:              map[string]domain.StudentProfile{},
+		departmentNames:       map[string]bool{},
+		programNames:          map[string]bool{},
 		placementApplications: map[string]domain.PlacementApplication{},
 		transcripts:           map[string]domain.Transcript{},
 		transcriptRequests:    map[string]domain.TranscriptRequest{},
@@ -69,23 +95,30 @@ func NewMemoryStore() *MemoryStore {
 		accountRequests:       map[string]domain.AccountRequest{},
 		notifications:         map[string][]domain.Notification{},
 		permissionsByRole:     defaultPermissionsByRole(),
+		authSessions:          map[string]memoryAuthSession{},
+		rateLimits:            map[string]memoryRateLimit{},
 		admissionApplications: map[string]domain.AdmissionApplication{},
+		admissionFiles:        map[string]domain.AdmissionDocumentFile{},
 		admissionByUserID:     map[string]string{},
 		admissionSettings:     defaultAdmissionSettings(),
 		nextApplicantNumber:   18,
+		nextStudentNumber:     1301,
 		nextTranscriptNumber:  1001,
 		nextIssuedDocument:    1001,
 		nextAccountRequest:    1,
 		nextNotification:      1,
 	}
 
-	for _, user := range users {
-		store.usersByID[user.ID] = user
-		store.accountsByUsername[user.Username] = memoryAccount{User: user, Password: "Admin@TrustNIL2026!"}
+	var idBytes [16]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return nil, fmt.Errorf("generate administrator id: %w", err)
 	}
+	admin := domain.User{ID: "user-" + hex.EncodeToString(idBytes[:]), Username: adminUsername, FullName: adminFullName, Email: adminEmail, Role: domain.RoleAdmin, Status: "Active", MustChangePassword: true}
+	store.usersByID[admin.ID] = admin
+	store.accountsByUsername[admin.Username] = memoryAccount{User: admin, Password: adminPassword}
 
 	store.seed()
-	return store
+	return store, nil
 }
 
 func (s *MemoryStore) seed() {
@@ -104,6 +137,10 @@ func (s *MemoryStore) seed() {
 		{Department: "Computer Science", Program: "BSc Computer Science", Capacity: 100, Applied: 0, Minimum: 75},
 		{Department: "Information Systems", Program: "BSc Information Systems", Capacity: 85, Applied: 0, Minimum: 70},
 		{Department: "Accounting and Finance", Program: "BA Accounting and Finance", Capacity: 140, Applied: 0, Minimum: 68},
+	}
+	for _, option := range s.placementOptions {
+		s.departmentNames[strings.ToLower(option.Department)] = true
+		s.programNames[strings.ToLower(option.Program)] = true
 	}
 }
 
@@ -320,6 +357,7 @@ func (s *MemoryStore) ResetUserPassword(userID, temporaryPassword string) (domai
 	}
 
 	user.Status = "temporary"
+	user.MustChangePassword = true
 	account.User = user
 	account.Password = temporaryPassword
 	s.usersByID[userID] = user
@@ -399,7 +437,7 @@ func (s *MemoryStore) assignPermissionLocked(role domain.Role, permission domain
 	s.permissionsByRole[role] = append(s.permissionsByRole[role], permission)
 }
 
-func (s *MemoryStore) ChangePassword(userID, currentPassword, newPassword string) (domain.User, error) {
+func (s *MemoryStore) ChangePassword(userID, currentPassword, newPassword, exceptSessionID string) (domain.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -418,6 +456,12 @@ func (s *MemoryStore) ChangePassword(userID, currentPassword, newPassword string
 	account.Password = newPassword
 	s.usersByID[userID] = user
 	s.accountsByUsername[user.Username] = account
+	for id, session := range s.authSessions {
+		if session.UserID == userID && id != exceptSessionID {
+			session.Revoked = true
+			s.authSessions[id] = session
+		}
+	}
 
 	return user, nil
 }
@@ -484,9 +528,22 @@ func (s *MemoryStore) CreateAcademicUnit(request domain.AcademicUnitCreateReques
 			return domain.AcademicUnit{}, errors.New("academic unit already exists")
 		}
 	}
+	if request.ParentUnit != "" {
+		parentExists := false
+		for _, unit := range s.academicUnits {
+			if unit.Name == request.ParentUnit {
+				parentExists = true
+				break
+			}
+		}
+		if !parentExists {
+			return domain.AcademicUnit{}, errors.New("parent academic unit not found")
+		}
+	}
 	unit := domain.AcademicUnit{
 		Type:        request.Type,
 		Name:        request.Name,
+		ParentUnit:  request.ParentUnit,
 		Departments: 0,
 		Programs:    0,
 		Students:    0,
@@ -502,11 +559,33 @@ func (s *MemoryStore) CreateDepartment(request domain.DepartmentCreateRequest) e
 
 	for index, unit := range s.academicUnits {
 		if unit.Name == request.AcademicUnit {
+			if s.departmentNames[strings.ToLower(request.Name)] {
+				return errors.New("department already exists")
+			}
+			s.departmentNames[strings.ToLower(request.Name)] = true
 			s.academicUnits[index].Departments++
 			return nil
 		}
 	}
 	return errors.New("academic unit not found")
+}
+
+func (s *MemoryStore) CreateProgram(request domain.ProgramCreateRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.departmentNames[strings.ToLower(request.Department)] {
+		return errors.New("department not found")
+	}
+	key := strings.ToLower(request.Name)
+	if s.programNames[key] {
+		return errors.New("program already exists")
+	}
+	s.programNames[key] = true
+	for index := range s.academicUnits {
+		s.academicUnits[index].Programs++
+		break
+	}
+	return nil
 }
 
 func (s *MemoryStore) AcademicYears() []domain.AcademicYear {
@@ -528,6 +607,13 @@ func (s *MemoryStore) CreateAcademicYear(request domain.AcademicYearCreateReques
 	if status == "" {
 		status = "planned"
 	}
+	if status == "active" {
+		for index := range s.academicYears {
+			if s.academicYears[index].Status == "active" {
+				s.academicYears[index].Status = "closed"
+			}
+		}
+	}
 	year := domain.AcademicYear{
 		ID:       "ay-created-" + strconv.Itoa(len(s.academicYears)+1),
 		Name:     request.Name,
@@ -545,14 +631,13 @@ func (s *MemoryStore) ActivateAcademicYear(yearID string) (domain.AcademicYear, 
 
 	for index := range s.academicYears {
 		if s.academicYears[index].ID == yearID {
-			s.academicYears[index].Status = "active"
-			active := s.academicYears[index]
 			for otherIndex := range s.academicYears {
 				if otherIndex != index && s.academicYears[otherIndex].Status == "active" {
 					s.academicYears[otherIndex].Status = "closed"
 				}
 			}
-			return active, nil
+			s.academicYears[index].Status = "active"
+			return s.academicYears[index], nil
 		}
 	}
 	return domain.AcademicYear{}, errors.New("academic year not found")
@@ -564,21 +649,37 @@ func (s *MemoryStore) PlacementOptions() []domain.PlacementOption {
 	return append([]domain.PlacementOption(nil), s.placementOptions...)
 }
 
-func (s *MemoryStore) ApplyForPlacement(studentID string, preferences []string) domain.PlacementApplication {
+func (s *MemoryStore) ApplyForPlacement(studentID string, preferences []string) (domain.PlacementApplication, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var weightedPoints float64
+	var totalCredits int
+	for _, result := range s.courseResults {
+		if result.StudentID != studentID || result.Status != "Posted" || result.Credit <= 0 {
+			continue
+		}
+		weightedPoints += result.GradePoint * float64(result.Credit)
+		totalCredits += result.Credit
+	}
+	if totalCredits == 0 {
+		return domain.PlacementApplication{}, errors.New("placement requires at least one posted, credit-bearing course result")
+	}
+	if len(preferences) == 0 {
+		return domain.PlacementApplication{}, errors.New("choose at least one program preference")
+	}
+	cgpa := weightedPoints / float64(totalCredits)
 
 	application := domain.PlacementApplication{
 		StudentID:         studentID,
 		Preferences:       preferences,
-		PlacementScore:    84.2,
-		EntranceResult:    520,
-		SubjectScore:      88,
+		CGPA:              cgpa,
+		PlacementScore:    cgpa * 25,
+		SubjectScore:      cgpa * 25,
 		ApplicationStatus: "Submitted",
 	}
 	s.placementApplications[studentID] = application
 	s.refreshPlacementAppliedCountsLocked()
-	return application
+	return application, nil
 }
 
 func (s *MemoryStore) PlacementApplication(studentID string) (domain.PlacementApplication, bool) {
@@ -597,6 +698,9 @@ func (s *MemoryStore) PlacementRankings() []domain.PlacementRanking {
 func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.placementPublished {
+		return nil, errors.New("placement results for this round have already been published")
+	}
 
 	if len(s.placementOptions) == 0 {
 		return nil, errors.New("placement round has no open department capacity")
@@ -627,12 +731,14 @@ func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, erro
 		return applications[i].app.PlacementScore > applications[j].app.PlacementScore
 	})
 
-	optionsByDepartment := map[string]domain.PlacementOption{}
+	optionsByProgram := map[string]domain.PlacementOption{}
+	optionsByDepartment := map[string][]domain.PlacementOption{}
 	for _, option := range s.placementOptions {
-		optionsByDepartment[option.Department] = option
+		optionsByProgram[option.Program] = option
+		optionsByDepartment[option.Department] = append(optionsByDepartment[option.Department], option)
 	}
 
-	acceptedByDepartment := map[string]int{}
+	acceptedByProgram := map[string]int{}
 	rankings := make([]domain.PlacementRanking, 0, len(applications))
 	for index, application := range applications {
 		selected := s.placementOptions[0]
@@ -640,20 +746,34 @@ func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, erro
 		hasPreferredOption := false
 
 		for _, preference := range application.app.Preferences {
-			option, ok := optionsByDepartment[preference]
-			if !ok {
-				continue
+			option, ok := optionsByProgram[preference]
+			candidates := []domain.PlacementOption{}
+			if ok {
+				candidates = append(candidates, option)
+			} else {
+				candidates = optionsByDepartment[preference]
 			}
-			if !hasPreferredOption {
-				selected = option
-				hasPreferredOption = true
+			for _, option := range candidates {
+				if !hasPreferredOption {
+					selected = option
+					hasPreferredOption = true
+				}
+				if application.app.PlacementScore >= option.Minimum && acceptedByProgram[option.Program] < option.Capacity {
+					selected = option
+					status = "Placed"
+					acceptedByProgram[option.Program]++
+					break
+				}
 			}
-			if application.app.PlacementScore >= option.Minimum && acceptedByDepartment[option.Department] < option.Capacity {
-				selected = option
-				status = "Placed"
-				acceptedByDepartment[option.Department]++
+			if status == "Placed" {
 				break
 			}
+		}
+		if status == "Placed" {
+			profile := s.students[application.studentID]
+			profile.Department = selected.Department
+			profile.Program = selected.Program
+			s.students[application.studentID] = profile
 		}
 
 		rankings = append(rankings, domain.PlacementRanking{
@@ -661,12 +781,14 @@ func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, erro
 			StudentID:   application.studentID,
 			Name:        application.name,
 			Score:       application.app.PlacementScore,
+			CGPA:        application.app.CGPA,
 			FirstChoice: selected.Department,
 			Status:      status,
 		})
 	}
 
 	s.placementRankings = rankings
+	s.placementPublished = true
 	return append([]domain.PlacementRanking(nil), rankings...), nil
 }
 
@@ -1394,6 +1516,7 @@ func defaultPermissionsByRole() map[domain.Role][]domain.Permission {
 	departmentGrades := domain.Permission{Code: "department:approve_grades", Description: "Approve submitted department course results"}
 	financeClearance := domain.Permission{Code: "finance:manage_clearance", Description: "Manage finance clearance"}
 	adminUsers := domain.Permission{Code: "admin:manage_users", Description: "Manage users and roles"}
+	adminCalendar := domain.Permission{Code: "admin:manage_academic_calendar", Description: "Create and activate institutional academic years"}
 	adminAudit := domain.Permission{Code: "admin:view_audit_logs", Description: "View audit logs"}
 	adminAccountRequests := domain.Permission{Code: "admin:approve_account_requests", Description: "Approve or reject account provisioning requests"}
 	notifications := domain.Permission{Code: "notifications:view", Description: "View personal portal notifications"}
@@ -1429,6 +1552,7 @@ func defaultPermissionsByRole() map[domain.Role][]domain.Permission {
 		domain.RoleFinanceOfficer:      {financeClearance, notifications},
 		domain.RoleAdmin: {
 			adminUsers,
+			adminCalendar,
 			adminAudit,
 			adminAccountRequests,
 			notifications,

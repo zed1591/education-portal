@@ -191,7 +191,7 @@ export function TranscriptPage() {
         <div className="transcript-head">
           <div>
             <span className="eyebrow">Official academic record</span>
-            <h2>TrustNIL University Transcript</h2>
+            <h2>MudayHub Portal Transcript</h2>
           </div>
           <div className="button-row">
             {['Registrar Manager', 'Records Officer'].includes(role) && (

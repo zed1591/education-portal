@@ -18,8 +18,27 @@ export interface StudentProfile {
   academicStatus: string
 }
 
+export interface StudentIDCard {
+  id: string
+  studentId: string
+  studentName: string
+  cardNumber?: string
+  reason: string
+  details?: string
+  status: string
+  requestedAt: string
+  issuedAt?: string
+  expiresAt?: string
+  requestedBy?: string
+  issuedBy?: string
+  reviewedAt?: string
+  reviewedBy?: string
+  decisionNote?: string
+}
+
 export interface AdmissionApplication {
   applicantId: string
+  studentId?: string
   fullName: string
   phone: string
   email: string
@@ -29,6 +48,7 @@ export interface AdmissionApplication {
   admissionType: string
   status: string
   documentsUploaded?: Record<string, boolean>
+  documentsVerified?: Record<string, boolean>
   submittedAt?: string
 }
 
@@ -45,6 +65,9 @@ export interface AdmissionDocumentRecord {
   document: string
   uploadDate: string
   status: string
+  fileName?: string
+  contentType?: string
+  hasFile: boolean
 }
 
 export interface AcademicHistoryEntry {
@@ -57,6 +80,7 @@ export interface AcademicHistoryEntry {
 export interface AcademicUnit {
   type: string
   name: string
+  parentUnit?: string
   departments: number
   programs: number
   students: number
@@ -108,6 +132,7 @@ export interface Applicant {
   id: string
   name: string
   score: number
+  cgpa: number
   firstChoice: string
   status: string
 }

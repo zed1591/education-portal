@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,24 +129,34 @@ func (s *PostgresStore) AdmissionSettings() domain.AdmissionSettings {
 	return settings
 }
 
-func (s *PostgresStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) domain.AdmissionSettings {
+func (s *PostgresStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error) {
+	if err := validateAdmissionSettings(settings); err != nil {
+		return domain.AdmissionSettings{}, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	_, _ = s.db.Exec(ctx, `
+	tag, err := s.db.Exec(ctx, `
 		UPDATE admission_settings
 		SET registration_status = $1, deadline_date = $2::date, max_applicants = $3, late_fee_applied = $4, updated_at = now()
 		WHERE id = 1
 	`, settings.RegistrationStatus, settings.DeadlineDate, settings.MaxApplicants, settings.LateFeeApplied)
-	return s.AdmissionSettings()
+	if err != nil {
+		return domain.AdmissionSettings{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.AdmissionSettings{}, errors.New("admission settings record is missing")
+	}
+	return s.AdmissionSettings(), nil
 }
 
 func (s *PostgresStore) scanAdmission(row interface{ Scan(...any) error }) (domain.AdmissionApplication, error) {
 	var app domain.AdmissionApplication
 	var documentsJSON []byte
+	var verifiedDocumentsJSON []byte
 	err := row.Scan(
-		&app.ApplicantID, &app.UserID, &app.FullName, &app.Phone, &app.Email, &app.NationalID,
-		&app.Grade12Result, &app.PreferredProgram, &app.AdmissionType, &app.Status, &documentsJSON, &app.SubmittedAt,
+		&app.ApplicantID, &app.UserID, &app.StudentID, &app.FullName, &app.Phone, &app.Email, &app.NationalID,
+		&app.Grade12Result, &app.PreferredProgram, &app.AdmissionType, &app.Status, &documentsJSON, &verifiedDocumentsJSON, &app.SubmittedAt,
 	)
 	if err != nil {
 		return domain.AdmissionApplication{}, err
@@ -152,6 +164,10 @@ func (s *PostgresStore) scanAdmission(row interface{ Scan(...any) error }) (doma
 	_ = json.Unmarshal(documentsJSON, &app.DocumentsUploaded)
 	if app.DocumentsUploaded == nil {
 		app.DocumentsUploaded = map[string]bool{}
+	}
+	_ = json.Unmarshal(verifiedDocumentsJSON, &app.DocumentsVerified)
+	if app.DocumentsVerified == nil {
+		app.DocumentsVerified = map[string]bool{}
 	}
 	return app, nil
 }
@@ -161,8 +177,8 @@ func (s *PostgresStore) StudentAdmissionApplication(userID string) (domain.Admis
 	defer cancel()
 
 	row := s.db.QueryRow(ctx, `
-		SELECT applicant_id, COALESCE(user_id::text, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents,
+		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
+		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications
 		WHERE user_id = $1
@@ -179,7 +195,6 @@ func (s *PostgresStore) SaveAdmissionApplication(userID string, request domain.A
 		if app.Status != "Draft" && app.Status != "Submitted for review" {
 			return domain.AdmissionApplication{}, errors.New("application can no longer be edited")
 		}
-		documentsJSON, _ := json.Marshal(app.DocumentsUploaded)
 		_, err := s.db.Exec(ctx, `
 			UPDATE admission_applications
 			SET full_name = $2, phone = $3, email = $4, national_id = $5, grade12_result = $6,
@@ -191,7 +206,6 @@ func (s *PostgresStore) SaveAdmissionApplication(userID string, request domain.A
 		if err != nil {
 			return domain.AdmissionApplication{}, err
 		}
-		_ = documentsJSON
 		app, _ := s.StudentAdmissionApplication(userID)
 		return app, nil
 	}
@@ -222,29 +236,66 @@ func (s *PostgresStore) SubmitAdmissionApplication(userID string) (domain.Admiss
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("application not found")
 	}
-	for _, document := range RequiredAdmissionDocuments {
-		if !app.DocumentsUploaded[document] {
-			return domain.AdmissionApplication{}, errors.New("all required documents must be uploaded before submission")
-		}
+	if app.Status != "Draft" {
+		return domain.AdmissionApplication{}, errors.New("application has already been submitted")
+	}
+	if app.FullName == "" || app.Email == "" || app.PreferredProgram == "" {
+		return domain.AdmissionApplication{}, errors.New("complete personal information before submitting")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := s.db.Exec(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	defer tx.Rollback(ctx)
+	var settings domain.AdmissionSettings
+	var lateFee bool
+	err = tx.QueryRow(ctx, `SELECT registration_status, deadline_date::text, max_applicants, late_fee_applied FROM admission_settings WHERE id = 1 FOR UPDATE`).Scan(&settings.RegistrationStatus, &settings.DeadlineDate, &settings.MaxApplicants, &lateFee)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	var activeApplicants int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM admission_applications WHERE status <> 'Draft'`).Scan(&activeApplicants); err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if err = admissionClosedReason(settings, activeApplicants); err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	var missing int
+	err = tx.QueryRow(ctx, `
+		SELECT count(*) FROM unnest($2::text[]) AS required(document_type)
+		LEFT JOIN admission_document_files f ON f.applicant_id = $1 AND f.document_type = required.document_type
+		WHERE f.id IS NULL
+	`, app.ApplicantID, RequiredAdmissionDocuments).Scan(&missing)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if missing > 0 {
+		return domain.AdmissionApplication{}, errors.New("all required document files must be uploaded before submission")
+	}
+	_, err = tx.Exec(ctx, `
 		UPDATE admission_applications
 		SET status = 'Submitted for review', submitted_at = now(), updated_at = now()
-		WHERE user_id = $1
+		WHERE user_id = $1 AND status = 'Draft'
 	`, userID)
 	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return domain.AdmissionApplication{}, err
 	}
 	app, _ = s.StudentAdmissionApplication(userID)
 	return app, nil
 }
 
-func (s *PostgresStore) UploadAdmissionDocument(userID, document string) (domain.AdmissionApplication, error) {
+func (s *PostgresStore) UploadAdmissionDocument(userID, document, fileName, contentType string, contents []byte) (domain.AdmissionApplication, error) {
 	app, ok := s.StudentAdmissionApplication(userID)
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("save the application before uploading documents")
+	}
+	if app.Status == "Enrolled as student" {
+		return domain.AdmissionApplication{}, errors.New("enrolled applications cannot replace admission documents")
 	}
 	valid := false
 	for _, required := range RequiredAdmissionDocuments {
@@ -256,16 +307,71 @@ func (s *PostgresStore) UploadAdmissionDocument(userID, document string) (domain
 	if !valid {
 		return domain.AdmissionApplication{}, errors.New("unknown document type")
 	}
+	if len(contents) == 0 || len(contents) > 5*1024*1024 {
+		return domain.AdmissionApplication{}, errors.New("document must be between 1 byte and 5 MB")
+	}
 	app.DocumentsUploaded[document] = true
 	documentsJSON, _ := json.Marshal(app.DocumentsUploaded)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := s.db.Exec(ctx, `UPDATE admission_applications SET documents = $2, updated_at = now() WHERE user_id = $1`, userID, documentsJSON)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	defer tx.Rollback(ctx)
+	checksum := sha256.Sum256(contents)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO admission_document_files (
+			applicant_id, document_type, file_name, content_type, byte_size, sha256, file_contents, uploaded_by, verified_by, verified_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL)
+		ON CONFLICT (applicant_id, document_type) DO UPDATE
+		SET file_name = EXCLUDED.file_name,
+		    content_type = EXCLUDED.content_type,
+		    byte_size = EXCLUDED.byte_size,
+		    sha256 = EXCLUDED.sha256,
+		    file_contents = EXCLUDED.file_contents,
+		    uploaded_by = EXCLUDED.uploaded_by,
+		    uploaded_at = now(),
+		    verified_by = NULL,
+		    verified_at = NULL
+	`, app.ApplicantID, document, fileName, contentType, len(contents), hex.EncodeToString(checksum[:]), contents, userID)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE admission_applications
+		SET documents = $2,
+		    verified_documents = verified_documents - $3,
+		    status = CASE WHEN status = 'Documents approved' THEN 'Submitted for review' ELSE status END,
+		    updated_at = now()
+		WHERE user_id = $1
+	`, userID, documentsJSON, document)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return domain.AdmissionApplication{}, err
 	}
 	app, _ = s.StudentAdmissionApplication(userID)
 	return app, nil
+}
+
+func (s *PostgresStore) AdmissionDocumentFile(applicantID, document string) (domain.AdmissionDocumentFile, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var file domain.AdmissionDocumentFile
+	err := s.db.QueryRow(ctx, `
+		SELECT applicant_id, document_type, file_name, content_type, byte_size, sha256,
+		       to_char(uploaded_at, 'YYYY-MM-DD HH24:MI:SS'),
+		       COALESCE(to_char(verified_at, 'YYYY-MM-DD HH24:MI:SS'), ''), file_contents
+		FROM admission_document_files
+		WHERE applicant_id = $1 AND document_type = $2
+	`, applicantID, document).Scan(
+		&file.ApplicantID, &file.Document, &file.FileName, &file.ContentType, &file.Size,
+		&file.SHA256, &file.UploadedAt, &file.VerifiedAt, &file.Contents,
+	)
+	return file, err == nil
 }
 
 func (s *PostgresStore) AdmissionApplications() []domain.AdmissionApplication {
@@ -273,8 +379,8 @@ func (s *PostgresStore) AdmissionApplications() []domain.AdmissionApplication {
 	defer cancel()
 
 	rows, err := s.db.Query(ctx, `
-		SELECT applicant_id, COALESCE(user_id::text, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents,
+		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
+		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications
 		WHERE status <> 'Draft'
@@ -295,40 +401,65 @@ func (s *PostgresStore) AdmissionApplications() []domain.AdmissionApplication {
 }
 
 func (s *PostgresStore) AdmissionDocumentQueue() []domain.AdmissionDocumentRecord {
-	apps := s.AdmissionApplications()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rows, err := s.db.Query(ctx, `
+		SELECT a.applicant_id, a.full_name, required.document_type,
+		       COALESCE(to_char(f.uploaded_at, 'YYYY-MM-DD HH24:MI'), ''),
+		       COALESCE(f.file_name, ''), COALESCE(f.content_type, ''),
+	       CASE WHEN f.id IS NULL THEN 'Awaiting upload'
+	            WHEN f.verified_at IS NULL THEN 'Uploaded · pending review'
+	            ELSE 'Verified' END,
+	       f.id IS NOT NULL
+		FROM admission_applications a
+		CROSS JOIN unnest($1::text[]) AS required(document_type)
+		LEFT JOIN admission_document_files f
+		  ON f.applicant_id = a.applicant_id AND f.document_type = required.document_type
+		WHERE a.status <> 'Draft'
+		ORDER BY a.applicant_id, required.document_type
+	`, RequiredAdmissionDocuments)
+	if err != nil {
+		return []domain.AdmissionDocumentRecord{}
+	}
+	defer rows.Close()
 	records := []domain.AdmissionDocumentRecord{}
-	for _, app := range apps {
-		for _, document := range RequiredAdmissionDocuments {
-			status := "Pending review"
-			if app.DocumentsUploaded[document] {
-				if app.Status == "Documents approved" || app.Status == "Enrolled as student" {
-					status = "Verified"
-				} else {
-					status = "Uploaded"
-				}
-			}
-			records = append(records, domain.AdmissionDocumentRecord{
-				ApplicantID: app.ApplicantID, ApplicantName: app.FullName, Document: document, UploadDate: app.SubmittedAt, Status: status,
-			})
+	for rows.Next() {
+		var record domain.AdmissionDocumentRecord
+		if err := rows.Scan(&record.ApplicantID, &record.ApplicantName, &record.Document, &record.UploadDate,
+			&record.FileName, &record.ContentType, &record.Status, &record.HasFile); err == nil {
+			records = append(records, record)
 		}
 	}
 	return records
 }
 
-func (s *PostgresStore) VerifyAdmissionDocument(applicantID, document string) error {
+func (s *PostgresStore) VerifyAdmissionDocument(actorUserID, applicantID, document string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	var documentsJSON []byte
-	err := s.db.QueryRow(ctx, `SELECT documents FROM admission_applications WHERE applicant_id = $1`, applicantID).Scan(&documentsJSON)
+	if !containsRequiredAdmissionDocument(document) {
+		return errors.New("unknown document type")
+	}
+	var exists bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM admission_document_files WHERE applicant_id = $1 AND document_type = $2)`, applicantID, document).Scan(&exists)
 	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("upload the document before verifying it")
+	}
+	var status string
+	if err := s.db.QueryRow(ctx, `SELECT status FROM admission_applications WHERE applicant_id = $1`, applicantID).Scan(&status); err != nil {
 		return errors.New("application not found")
 	}
-	docs := map[string]bool{}
-	_ = json.Unmarshal(documentsJSON, &docs)
-	docs[document] = true
-	updated, _ := json.Marshal(docs)
-	_, err = s.db.Exec(ctx, `UPDATE admission_applications SET documents = $2, updated_at = now() WHERE applicant_id = $1`, applicantID, updated)
+	if status != "Submitted for review" {
+		return errors.New("only submitted applications can have documents verified")
+	}
+	_, err = s.db.Exec(ctx, `UPDATE admission_document_files SET verified_by = $3, verified_at = now() WHERE applicant_id = $1 AND document_type = $2`, applicantID, document, actorUserID)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `UPDATE admission_applications SET verified_documents = jsonb_set(verified_documents, ARRAY[$2]::text[], 'true'::jsonb, true), updated_at = now() WHERE applicant_id = $1`, applicantID, document)
 	return err
 }
 
@@ -336,9 +467,25 @@ func (s *PostgresStore) ApproveAdmissionDocuments(applicantID string) (domain.Ad
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	_, err := s.db.Exec(ctx, `UPDATE admission_applications SET status = 'Documents approved', updated_at = now() WHERE applicant_id = $1`, applicantID)
+	var missing int
+	err := s.db.QueryRow(ctx, `
+		SELECT count(*) FROM unnest($2::text[]) AS required(document_type)
+		LEFT JOIN admission_document_files f
+		  ON f.applicant_id = $1 AND f.document_type = required.document_type AND f.verified_at IS NOT NULL
+		WHERE f.id IS NULL
+	`, applicantID, RequiredAdmissionDocuments).Scan(&missing)
 	if err != nil {
 		return domain.AdmissionApplication{}, err
+	}
+	if missing > 0 {
+		return domain.AdmissionApplication{}, errors.New("all required uploaded documents must be verified before approval")
+	}
+	tag, err := s.db.Exec(ctx, `UPDATE admission_applications SET status = 'Documents approved', updated_at = now() WHERE applicant_id = $1 AND status = 'Submitted for review'`, applicantID)
+	if err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.AdmissionApplication{}, errors.New("only submitted applications can be approved")
 	}
 	return s.admissionByApplicantID(applicantID)
 }
@@ -346,17 +493,70 @@ func (s *PostgresStore) ApproveAdmissionDocuments(applicantID string) (domain.Ad
 func (s *PostgresStore) EnrollApplicant(applicantID string) (domain.AdmissionApplication, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
-	tag, err := s.db.Exec(ctx, `
-		UPDATE admission_applications
-		SET status = 'Enrolled as student', enrolled_at = now(), updated_at = now()
-		WHERE applicant_id = $1 AND status = 'Documents approved'
-	`, applicantID)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.AdmissionApplication{}, err
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	var status, userID, studentID, fullName, phone, email, admissionType, programName string
+	err = tx.QueryRow(ctx, `
+		SELECT status, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, admission_type, preferred_program
+		FROM admission_applications WHERE applicant_id = $1 FOR UPDATE
+	`, applicantID).Scan(&status, &userID, &studentID, &fullName, &phone, &email, &admissionType, &programName)
+	if err != nil {
+		return domain.AdmissionApplication{}, errors.New("application not found")
+	}
+	if status == "Enrolled as student" && studentID != "" {
+		return s.admissionByApplicantID(applicantID)
+	}
+	if status != "Documents approved" {
 		return domain.AdmissionApplication{}, errors.New("documents must be approved before enrollment")
+	}
+	if userID == "" {
+		return domain.AdmissionApplication{}, errors.New("applicant account is not linked")
+	}
+	if studentID == "" {
+		if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT student_number FROM students WHERE user_id = $1 ORDER BY created_at LIMIT 1), '')`, userID).Scan(&studentID); err != nil {
+			return domain.AdmissionApplication{}, err
+		}
+	}
+	if studentID == "" {
+		var academicUnitID, departmentID, programID string
+		err = tx.QueryRow(ctx, `
+			SELECT au.id::text, d.id::text, p.id::text
+			FROM programs p
+			JOIN departments d ON d.id = p.department_id
+			JOIN academic_units au ON au.id = d.academic_unit_id
+			WHERE p.name = $1 AND p.status = 'active'
+			ORDER BY p.created_at LIMIT 1
+		`, programName).Scan(&academicUnitID, &departmentID, &programID)
+		if err != nil {
+			return domain.AdmissionApplication{}, errors.New("the selected program is not configured for enrollment")
+		}
+		err = tx.QueryRow(ctx, `SELECT 'TNU-ST-' || lpad(nextval('student_number_seq')::text, 6, '0')`).Scan(&studentID)
+		if err != nil {
+			return domain.AdmissionApplication{}, err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO students (user_id, student_number, full_name, phone, email, admission_type, academic_unit_id, department_id, program_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`, userID, studentID, fullName, phone, email, admissionType, academicUnitID, departmentID, programID)
+		if err != nil {
+			return domain.AdmissionApplication{}, err
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE users SET full_name = $2, email = $3, updated_at = now() WHERE id = $1`, userID, fullName, email); err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE admission_applications
+		SET status = 'Enrolled as student', student_number = $2, enrolled_at = now(), updated_at = now()
+		WHERE applicant_id = $1
+	`, applicantID, studentID); err != nil {
+		return domain.AdmissionApplication{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return domain.AdmissionApplication{}, err
 	}
 	return s.admissionByApplicantID(applicantID)
 }
@@ -366,8 +566,8 @@ func (s *PostgresStore) admissionByApplicantID(applicantID string) (domain.Admis
 	defer cancel()
 
 	row := s.db.QueryRow(ctx, `
-		SELECT applicant_id, COALESCE(user_id::text, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents,
+		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
+		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications WHERE applicant_id = $1
 	`, applicantID)

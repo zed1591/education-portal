@@ -11,19 +11,11 @@ import { Button } from '../../components/ui/Button'
 import { roles } from '../../app/navigation'
 import type { Role } from '../../types'
 import { useSearchParams } from 'react-router-dom'
+import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
 const adminCreatableRoles = roles.filter((item) => item !== 'Student')
-
-function generateTemporaryPassword() {
-  const suffix = Math.random().toString(36).slice(2, 8)
-  return `Tnu${suffix}2026`
-}
-
-function validateTemporaryPassword(value: string) {
-  return value.length >= 10 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /\d/.test(value)
-}
 
 export function AdminPage() {
   const ref = useFocusMain()
@@ -115,15 +107,15 @@ export function AdminPage() {
     if (!fullName.trim()) {
       nextErrors.fullName = 'Full name is required.'
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !normalizedEmail.endsWith('@trustnil.edu')) {
-      nextErrors.email = 'Use a valid university email ending with @trustnil.edu.'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || (!normalizedEmail.endsWith('@mudayhub.edu') && !normalizedEmail.endsWith('@trustnil.edu'))) {
+      nextErrors.email = 'Use a valid portal email ending with @mudayhub.edu.'
     }
     if (role === 'Student') nextErrors.role = 'Student accounts are issued from admission or registrar workflows.'
     if ((role === 'Department Head' || role === 'Instructor') && !department) {
       nextErrors.department = 'Select the academic department for this account.'
     }
-    if (!validateTemporaryPassword(temporaryPassword)) {
-      nextErrors.temporaryPassword = 'Use at least 10 characters with uppercase, lowercase, and a number.'
+    if (!isStrongPassword(temporaryPassword)) {
+      nextErrors.temporaryPassword = 'Use 12 or more characters with uppercase, lowercase, a number, and a symbol.'
     }
 
     setErrors(nextErrors)
@@ -230,8 +222,8 @@ export function AdminPage() {
     if (!editFullName.trim()) {
       nextErrors.fullName = 'Full name is required.'
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !normalizedEmail.endsWith('@trustnil.edu')) {
-      nextErrors.email = 'Use a valid university email ending with @trustnil.edu.'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || (!normalizedEmail.endsWith('@mudayhub.edu') && !normalizedEmail.endsWith('@trustnil.edu'))) {
+      nextErrors.email = 'Use a valid portal email ending with @mudayhub.edu.'
     }
     if ((editRole === 'Department Head' || editRole === 'Instructor') && !editDepartment) {
       nextErrors.department = 'Department is required for academic staff accounts.'
@@ -269,8 +261,8 @@ export function AdminPage() {
       setEditErrors({ user: 'Select an account before issuing a temporary password.' })
       return
     }
-    if (!validateTemporaryPassword(resetTemporaryPassword)) {
-      setEditErrors({ resetTemporaryPassword: 'Use at least 10 characters with uppercase, lowercase, and a number.' })
+    if (!isStrongPassword(resetTemporaryPassword)) {
+      setEditErrors({ resetTemporaryPassword: 'Use 12 or more characters with uppercase, lowercase, a number, and a symbol.' })
       return
     }
     const user = adminUsersData.find((item) => item.id === editingUserId)
@@ -337,8 +329,9 @@ export function AdminPage() {
   async function handleCreateAcademicYear(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const nextErrors: Record<string, string> = {}
-    if (!/^\d{4}\/\d{4}$/.test(yearName.trim())) {
-      nextErrors.yearName = 'Use format 2026/2027.'
+    const yearMatch = yearName.trim().match(/^(\d{4})\/(\d{4})$/)
+    if (!yearMatch || Number(yearMatch[2]) !== Number(yearMatch[1]) + 1) {
+      nextErrors.yearName = 'Use consecutive years, for example 2026/2027.'
     }
     if (!yearStartsOn) nextErrors.yearStartsOn = 'Start date is required.'
     if (!yearEndsOn) nextErrors.yearEndsOn = 'End date is required.'
@@ -652,6 +645,16 @@ export function AdminPage() {
 
       {activeSubView === 'roles' && (
         <section className="access-control-stack">
+          <div className="panel">
+            <PanelTitle icon={UsersRound} title="Role handoffs" />
+            <p className="text-muted">Each office owns a step, then passes the record to the next responsible role.</p>
+            <ol className="role-handoff-list">
+              <li><strong>Admissions:</strong> Admission Officer reviews documents and approves the file → Admission Officer or Registrar Manager enrolls the student and issues the student number.</li>
+              <li><strong>Course results:</strong> Instructor submits grades → Department Head (within their department), Registrar Manager, or Records Officer approves or returns them → Registrar Manager or Records Officer posts the official result.</li>
+              <li><strong>Graduation:</strong> Finance Officer records clearance → Registrar Manager or Records Officer reviews eligibility and records the final academic decision.</li>
+              <li><strong>System access:</strong> Admin provisions staff accounts and roles; academic offices retain responsibility for their own decisions and records.</li>
+            </ol>
+          </div>
           <div className="panel access-control-panel">
             <div className="section-head">
               <PanelTitle icon={ShieldCheck} title="Access Control" />

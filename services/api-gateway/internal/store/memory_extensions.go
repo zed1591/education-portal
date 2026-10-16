@@ -116,12 +116,15 @@ func (s *MemoryStore) AdmissionSettings() domain.AdmissionSettings {
 	return s.admissionSettings
 }
 
-func (s *MemoryStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) domain.AdmissionSettings {
+func (s *MemoryStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error) {
+	if err := validateAdmissionSettings(settings); err != nil {
+		return domain.AdmissionSettings{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.admissionSettings = settings
 	s.appendAudit("Registrar", "Updated admission registration settings", "Success")
-	return s.admissionSettings
+	return s.admissionSettings, nil
 }
 
 func (s *MemoryStore) StudentAdmissionApplication(userID string) (domain.AdmissionApplication, bool) {
@@ -154,6 +157,7 @@ func (s *MemoryStore) SaveAdmissionApplication(userID string, request domain.Adm
 			UserID:            userID,
 			Status:            "Draft",
 			DocumentsUploaded: map[string]bool{},
+			DocumentsVerified: map[string]bool{},
 			AdmissionType:     "Regular undergraduate",
 		}
 	}
@@ -173,6 +177,9 @@ func (s *MemoryStore) SaveAdmissionApplication(userID string, request domain.Adm
 	if app.DocumentsUploaded == nil {
 		app.DocumentsUploaded = map[string]bool{}
 	}
+	if app.DocumentsVerified == nil {
+		app.DocumentsVerified = map[string]bool{}
+	}
 
 	s.admissionApplications[applicantID] = app
 	return app, nil
@@ -190,11 +197,23 @@ func (s *MemoryStore) SubmitAdmissionApplication(userID string) (domain.Admissio
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("application not found")
 	}
-	if app.FullName == "" || app.PreferredProgram == "" {
+	if app.Status != "Draft" {
+		return domain.AdmissionApplication{}, errors.New("application has already been submitted")
+	}
+	if app.FullName == "" || app.Email == "" || app.PreferredProgram == "" {
 		return domain.AdmissionApplication{}, errors.New("complete personal information before submitting")
 	}
+	activeApplicants := 0
+	for _, existing := range s.admissionApplications {
+		if existing.Status != "Draft" {
+			activeApplicants++
+		}
+	}
+	if err := admissionClosedReason(s.admissionSettings, activeApplicants); err != nil {
+		return domain.AdmissionApplication{}, err
+	}
 	for _, document := range RequiredAdmissionDocuments {
-		if !app.DocumentsUploaded[document] {
+		if _, exists := s.admissionFiles[applicantID+"\x00"+document]; !exists {
 			return domain.AdmissionApplication{}, errors.New("all required documents must be uploaded before submission")
 		}
 	}
@@ -206,7 +225,7 @@ func (s *MemoryStore) SubmitAdmissionApplication(userID string) (domain.Admissio
 	return app, nil
 }
 
-func (s *MemoryStore) UploadAdmissionDocument(userID, document string) (domain.AdmissionApplication, error) {
+func (s *MemoryStore) UploadAdmissionDocument(userID, document, fileName, contentType string, contents []byte) (domain.AdmissionApplication, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -217,6 +236,9 @@ func (s *MemoryStore) UploadAdmissionDocument(userID, document string) (domain.A
 	app, ok := s.admissionApplications[applicantID]
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("application not found")
+	}
+	if app.Status == "Enrolled as student" {
+		return domain.AdmissionApplication{}, errors.New("enrolled applications cannot replace admission documents")
 	}
 	if app.DocumentsUploaded == nil {
 		app.DocumentsUploaded = map[string]bool{}
@@ -232,10 +254,41 @@ func (s *MemoryStore) UploadAdmissionDocument(userID, document string) (domain.A
 	if !valid {
 		return domain.AdmissionApplication{}, errors.New("unknown document type")
 	}
+	if len(contents) == 0 || len(contents) > 5*1024*1024 {
+		return domain.AdmissionApplication{}, errors.New("document must be between 1 byte and 5 MB")
+	}
 
 	app.DocumentsUploaded[document] = true
+	if app.DocumentsVerified == nil {
+		app.DocumentsVerified = map[string]bool{}
+	}
+	app.DocumentsVerified[document] = false
+	if app.Status == "Documents approved" {
+		app.Status = "Submitted for review"
+	}
 	s.admissionApplications[applicantID] = app
+	key := applicantID + "\x00" + document
+	s.admissionFiles[key] = domain.AdmissionDocumentFile{
+		ApplicantID: applicantID,
+		Document:    document,
+		FileName:    fileName,
+		ContentType: contentType,
+		Size:        int64(len(contents)),
+		Contents:    append([]byte(nil), contents...),
+		UploadedAt:  time.Now().Format(time.RFC3339),
+	}
 	return app, nil
+}
+
+func (s *MemoryStore) AdmissionDocumentFile(applicantID, document string) (domain.AdmissionDocumentFile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	file, ok := s.admissionFiles[applicantID+"\x00"+document]
+	if !ok {
+		return domain.AdmissionDocumentFile{}, false
+	}
+	file.Contents = append([]byte(nil), file.Contents...)
+	return file, true
 }
 
 func (s *MemoryStore) AdmissionApplications() []domain.AdmissionApplication {
@@ -262,27 +315,30 @@ func (s *MemoryStore) AdmissionDocumentQueue() []domain.AdmissionDocumentRecord 
 			continue
 		}
 		for _, document := range RequiredAdmissionDocuments {
-			status := "Pending review"
-			if app.DocumentsUploaded[document] {
-				if app.Status == "Documents approved" || app.Status == "Enrolled as student" {
+			file, hasFile := s.admissionFiles[app.ApplicantID+"\x00"+document]
+			status := "Awaiting upload"
+			if hasFile {
+				status = "Uploaded · pending review"
+				if file.VerifiedAt != "" {
 					status = "Verified"
-				} else {
-					status = "Uploaded"
 				}
 			}
 			records = append(records, domain.AdmissionDocumentRecord{
 				ApplicantID:   app.ApplicantID,
 				ApplicantName: app.FullName,
 				Document:      document,
-				UploadDate:    app.SubmittedAt,
+				UploadDate:    file.UploadedAt,
 				Status:        status,
+				FileName:      file.FileName,
+				ContentType:   file.ContentType,
+				HasFile:       hasFile,
 			})
 		}
 	}
 	return records
 }
 
-func (s *MemoryStore) VerifyAdmissionDocument(applicantID, document string) error {
+func (s *MemoryStore) VerifyAdmissionDocument(actorUserID, applicantID, document string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -290,12 +346,22 @@ func (s *MemoryStore) VerifyAdmissionDocument(applicantID, document string) erro
 	if !ok {
 		return errors.New("application not found")
 	}
-	if app.DocumentsUploaded == nil {
-		app.DocumentsUploaded = map[string]bool{}
+	if app.Status != "Submitted for review" {
+		return errors.New("only submitted applications can have documents verified")
 	}
-	app.DocumentsUploaded[document] = true
+	if _, ok := s.admissionFiles[applicantID+"\x00"+document]; !ok {
+		return errors.New("upload the document before verifying it")
+	}
+	file := s.admissionFiles[applicantID+"\x00"+document]
+	file.VerifiedAt = time.Now().Format(time.RFC3339)
+	s.admissionFiles[applicantID+"\x00"+document] = file
+	if app.DocumentsVerified == nil {
+		app.DocumentsVerified = map[string]bool{}
+	}
+	app.DocumentsVerified[document] = true
 	s.admissionApplications[applicantID] = app
-	s.appendAudit("Registrar", fmt.Sprintf("Verified %s for %s", document, applicantID), "Verified")
+	actor := s.usersByID[actorUserID]
+	s.appendAudit(actor.Username, fmt.Sprintf("Verified %s for %s", document, applicantID), "Verified")
 	return nil
 }
 
@@ -307,8 +373,11 @@ func (s *MemoryStore) ApproveAdmissionDocuments(applicantID string) (domain.Admi
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("application not found")
 	}
+	if app.Status != "Submitted for review" {
+		return domain.AdmissionApplication{}, errors.New("only submitted applications can be approved")
+	}
 	for _, document := range RequiredAdmissionDocuments {
-		if !app.DocumentsUploaded[document] {
+		if !app.DocumentsVerified[document] {
 			return domain.AdmissionApplication{}, errors.New("all required documents must be verified before approval")
 		}
 	}
@@ -326,9 +395,53 @@ func (s *MemoryStore) EnrollApplicant(applicantID string) (domain.AdmissionAppli
 	if !ok {
 		return domain.AdmissionApplication{}, errors.New("application not found")
 	}
+	if app.Status == "Enrolled as student" && app.StudentID != "" {
+		return app, nil
+	}
 	if app.Status != "Documents approved" {
 		return domain.AdmissionApplication{}, errors.New("documents must be approved before enrollment")
 	}
+	user, exists := s.usersByID[app.UserID]
+	if !exists {
+		return domain.AdmissionApplication{}, errors.New("applicant account not found")
+	}
+	studentID := app.StudentID
+	if studentID == "" {
+		for id := range s.students {
+			if user.StudentID == id {
+				studentID = id
+				break
+			}
+		}
+	}
+	if studentID == "" {
+		for {
+			studentID = fmt.Sprintf("TNU-ST-%04d", s.nextStudentNumber)
+			s.nextStudentNumber++
+			if _, exists := s.students[studentID]; !exists {
+				break
+			}
+		}
+	}
+	department := ""
+	for _, option := range s.placementOptions {
+		if option.Program == app.PreferredProgram {
+			department = option.Department
+			break
+		}
+	}
+	s.students[studentID] = domain.StudentProfile{
+		StudentID: studentID, FullName: app.FullName, Phone: app.Phone, Email: app.Email,
+		AdmissionType: app.AdmissionType, Department: department, Program: app.PreferredProgram,
+		YearLevel: "Year 1", AcademicStatus: "Active",
+	}
+	user.StudentID = studentID
+	s.usersByID[user.ID] = user
+	if account, exists := s.accountsByUsername[user.Username]; exists {
+		account.User = user
+		s.accountsByUsername[user.Username] = account
+	}
+	app.StudentID = studentID
 	app.Status = "Enrolled as student"
 	s.admissionApplications[applicantID] = app
 	s.appendAudit("Registrar", fmt.Sprintf("Enrolled applicant %s", applicantID), "Enrolled")

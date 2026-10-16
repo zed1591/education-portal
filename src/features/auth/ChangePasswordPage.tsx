@@ -8,6 +8,7 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { isStrongPassword, passwordRequirements } from '../../lib/password'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import './login-page.css'
@@ -39,25 +40,8 @@ export function ChangePasswordPage() {
       setNewPasswordError('New password is required')
       return false
     }
-    if (value.length < 8) {
-      setNewPasswordError('Password must be at least 8 characters')
-      return false
-    }
-
-    const hasUpper = /[A-Z]/.test(value)
-    const hasLower = /[a-z]/.test(value)
-    const hasDigit = /\d/.test(value)
-
-    if (!hasUpper) {
-      setNewPasswordError('Password must contain at least one uppercase letter')
-      return false
-    }
-    if (!hasLower) {
-      setNewPasswordError('Password must contain at least one lowercase letter')
-      return false
-    }
-    if (!hasDigit) {
-      setNewPasswordError('Password must contain at least one number')
+    if (!isStrongPassword(value)) {
+      setNewPasswordError('Use 12 or more characters with uppercase, lowercase, a number, and a symbol.')
       return false
     }
 
@@ -109,7 +93,7 @@ export function ChangePasswordPage() {
 
   const isFormValid = 
     currentPassword.length > 0 &&
-    newPassword.length >= 8 &&
+    isStrongPassword(newPassword) &&
     confirmPassword === newPassword
 
   return (
@@ -236,58 +220,13 @@ export function ChangePasswordPage() {
               </button>
             </div>
 
-            <div style={{ marginTop: '12px', marginBottom: '20px' }}>
-              <p style={{ 
-                fontSize: '13px', 
-                color: 'var(--color-neutral-600)', 
-                marginBottom: '8px',
-                fontWeight: 500
-              }}>
-                Password requirements:
-              </p>
-              <ul style={{ 
-                margin: 0, 
-                paddingLeft: '20px', 
-                fontSize: '13px', 
-                color: 'var(--color-neutral-600)',
-                lineHeight: '1.8'
-              }}>
-                <li style={{ 
-                  color: newPassword.length >= 8 ? 'var(--color-success-600)' : 'inherit',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}>
-                  {newPassword.length >= 8 && <CheckCircle2 size={14} />}
-                  At least 8 characters
-                </li>
-                <li style={{ 
-                  color: /[A-Z]/.test(newPassword) ? 'var(--color-success-600)' : 'inherit',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}>
-                  {/[A-Z]/.test(newPassword) && <CheckCircle2 size={14} />}
-                  One uppercase letter
-                </li>
-                <li style={{ 
-                  color: /[a-z]/.test(newPassword) ? 'var(--color-success-600)' : 'inherit',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}>
-                  {/[a-z]/.test(newPassword) && <CheckCircle2 size={14} />}
-                  One lowercase letter
-                </li>
-                <li style={{ 
-                  color: /\d/.test(newPassword) ? 'var(--color-success-600)' : 'inherit',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}>
-                  {/\d/.test(newPassword) && <CheckCircle2 size={14} />}
-                  One number
-                </li>
+            <div className="password-rules">
+              <p>Password requirements:</p>
+              <ul>
+                {passwordRequirements.map((rule) => {
+                  const met = rule.test(newPassword)
+                  return <li key={rule.id} className={met ? 'met' : ''}>{met && <CheckCircle2 size={14} />} {rule.label}</li>
+                })}
               </ul>
             </div>
 

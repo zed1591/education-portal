@@ -51,6 +51,7 @@ type LoginResponse struct {
 type AcademicUnit struct {
 	Type        string `json:"type"`
 	Name        string `json:"name"`
+	ParentUnit  string `json:"parentUnit,omitempty"`
 	Departments int    `json:"departments"`
 	Programs    int    `json:"programs"`
 	Students    int    `json:"students"`
@@ -58,9 +59,10 @@ type AcademicUnit struct {
 }
 
 type AcademicUnitCreateRequest struct {
-	Type   string `json:"type" binding:"required"`
-	Name   string `json:"name" binding:"required"`
-	Status string `json:"status"`
+	Type       string `json:"type" binding:"required"`
+	Name       string `json:"name" binding:"required"`
+	ParentUnit string `json:"parentUnit"`
+	Status     string `json:"status"`
 }
 
 type AcademicYear struct {
@@ -83,6 +85,14 @@ type DepartmentCreateRequest struct {
 	Name         string `json:"name" binding:"required"`
 }
 
+type ProgramCreateRequest struct {
+	Department      string `json:"department" binding:"required"`
+	Name            string `json:"name" binding:"required"`
+	DegreeLevel     string `json:"degreeLevel" binding:"required"`
+	DurationYears   int    `json:"durationYears" binding:"required,min=1,max=12"`
+	RequiredCredits int    `json:"requiredCredits" binding:"required,min=1,max=500"`
+}
+
 type StudentProfile struct {
 	StudentID        string `json:"studentId"`
 	FullName         string `json:"fullName"`
@@ -100,6 +110,34 @@ type StudentProfile struct {
 
 type StudentProfileUpdateRequest = StudentProfile
 
+type StudentIDCard struct {
+	ID           string `json:"id"`
+	StudentID    string `json:"studentId"`
+	StudentName  string `json:"studentName"`
+	CardNumber   string `json:"cardNumber,omitempty"`
+	Reason       string `json:"reason"`
+	Details      string `json:"details,omitempty"`
+	Status       string `json:"status"`
+	RequestedAt  string `json:"requestedAt"`
+	IssuedAt     string `json:"issuedAt,omitempty"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	RequestedBy  string `json:"requestedBy,omitempty"`
+	IssuedBy     string `json:"issuedBy,omitempty"`
+	ReviewedAt   string `json:"reviewedAt,omitempty"`
+	ReviewedBy   string `json:"reviewedBy,omitempty"`
+	DecisionNote string `json:"decisionNote,omitempty"`
+}
+
+type StudentIDRequest struct {
+	Reason  string `json:"reason" binding:"required"`
+	Details string `json:"details"`
+}
+
+type StudentIDIssueRequest struct {
+	ExpiresAt string `json:"expiresAt" binding:"required"`
+	Note      string `json:"note"`
+}
+
 type PlacementOption struct {
 	Department string  `json:"department"`
 	Program    string  `json:"program"`
@@ -111,6 +149,7 @@ type PlacementOption struct {
 type PlacementApplication struct {
 	StudentID         string   `json:"studentId"`
 	Preferences       []string `json:"preferences"`
+	CGPA              float64  `json:"cgpa"`
 	PlacementScore    float64  `json:"placementScore"`
 	EntranceResult    float64  `json:"entranceResult"`
 	SubjectScore      float64  `json:"subjectScore"`
@@ -126,6 +165,7 @@ type PlacementRanking struct {
 	StudentID   string  `json:"studentId"`
 	Name        string  `json:"name"`
 	Score       float64 `json:"score"`
+	CGPA        float64 `json:"cgpa"`
 	FirstChoice string  `json:"firstChoice"`
 	Status      string  `json:"status"`
 }
@@ -308,6 +348,7 @@ type AcademicHistoryEntry struct {
 type AdmissionApplication struct {
 	ApplicantID       string          `json:"applicantId"`
 	UserID            string          `json:"userId,omitempty"`
+	StudentID         string          `json:"studentId,omitempty"`
 	FullName          string          `json:"fullName"`
 	Phone             string          `json:"phone"`
 	Email             string          `json:"email"`
@@ -317,6 +358,7 @@ type AdmissionApplication struct {
 	AdmissionType     string          `json:"admissionType"`
 	Status            string          `json:"status"`
 	DocumentsUploaded map[string]bool `json:"documentsUploaded"`
+	DocumentsVerified map[string]bool `json:"documentsVerified"`
 	SubmittedAt       string          `json:"submittedAt,omitempty"`
 }
 
@@ -336,6 +378,21 @@ type AdmissionDocumentRecord struct {
 	Document      string `json:"document"`
 	UploadDate    string `json:"uploadDate"`
 	Status        string `json:"status"`
+	FileName      string `json:"fileName,omitempty"`
+	ContentType   string `json:"contentType,omitempty"`
+	HasFile       bool   `json:"hasFile"`
+}
+
+type AdmissionDocumentFile struct {
+	ApplicantID string `json:"applicantId"`
+	Document    string `json:"document"`
+	FileName    string `json:"fileName"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	UploadedAt  string `json:"uploadedAt"`
+	VerifiedAt  string `json:"verifiedAt,omitempty"`
+	Contents    []byte `json:"-"`
 }
 
 type AdmissionSettings struct {

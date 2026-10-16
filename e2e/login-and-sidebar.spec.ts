@@ -45,7 +45,7 @@ test.beforeAll(async () => {
 test('login page blocks incomplete and invalid sign in attempts', async ({ page }) => {
   await page.goto('/')
 
-  await expect(page.getByText('TrustNIL University')).toBeVisible()
+  await expect(page.getByText('MudayHub Portal')).toBeVisible()
   await expect(page.getByText('Sign in to continue')).toBeVisible()
 
   const signInButton = page.getByRole('button', { name: /^sign in$/i })
