@@ -69,7 +69,7 @@ func (s *PostgresStore) ImportAdmissionApplications(actor domain.User, request d
 					row.Phone = getCol("phone", "phone_number", "mobile")
 					row.NationalID = getCol("nationalid", "national_id", "id_number")
 					row.Grade12Result = getCol("grade12result", "grade12_result", "score", "entrance_score")
-					row.PreferredProgram = getCol("preferredprogram", "preferred_program", "program", "department")
+					row.PreferredProgram = getCol("preferredprogram", "preferred_program", "program", "department", "stream", "assigned_stream", "academic_stream")
 					row.AdmissionType = getCol("admissiontype", "admission_type", "type")
 				} else {
 					if len(rec) > 0 {

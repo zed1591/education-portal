@@ -1,0 +1,32 @@
+candidate_id,full_name,gender,region,school_name,stream,national_id,grade12_result,preferred_program,admission_type,phone,email
+ET-2026-09101,Alemayehu Tadesse Girma,M,Addis Ababa,Menelik II Secondary School,Natural Science,ETH-MOE-2026-10021,524,BSc Software Engineering,Regular undergraduate,+251911234567,alemayehu.tadesse@gmail.com
+ET-2026-09102,Marta Bekele Haile,F,Oromia,Adama Secondary & Prep School,Natural Science,ETH-MOE-2026-10045,498,BSc Software Engineering,Regular undergraduate,+251912345678,marta.bekele@yahoo.com
+ET-2026-09103,Yohannes Assefa Worku,M,Amhara,Gondar Comprehensive School,Natural Science,ETH-MOE-2026-10082,512,BSc Software Engineering,Regular undergraduate,+251913456789,yohannes.assefa@gmail.com
+ET-2026-09104,Bethelhem Desta Mengistu,F,Addis Ababa,Cathedral Comprehensive School,Natural Science,ETH-MOE-2026-10115,486,BSc Software Engineering,Regular undergraduate,+251914567890,bethelhem.desta@outlook.com
+ET-2026-09105,Dawit Solomon Kebede,M,Sidama,Hawassa Millennium Secondary School,Natural Science,ETH-MOE-2026-10148,475,BSc Software Engineering,Regular undergraduate,+251915678901,dawit.solomon@gmail.com
+ET-2026-09106,Selamawit Tefera Wolde,F,Tigray,Kallamino Special Secondary School,Natural Science,ETH-MOE-2026-10173,462,BSc Software Engineering,Regular undergraduate,+251916789012,selamawit.tefera@gmail.com
+ET-2026-09107,Ephrem Kassaye Berhanu,M,Dire Dawa,Sabian Secondary School,Natural Science,ETH-MOE-2026-10204,455,BSc Software Engineering,Regular undergraduate,+251917890123,ephrem.kassaye@gmail.com
+ET-2026-09108,Hiwot Getachew Ayalew,F,Amhara,Bahir Dar Tana Haik School,Natural Science,ETH-MOE-2026-10239,448,BSc Software Engineering,Regular undergraduate,+251918901234,hiwot.getachew@yahoo.com
+ET-2026-09109,Natnael Hailu Abera,M,Addis Ababa,Bole Secondary School,Natural Science,ETH-MOE-2026-10267,490,BSc Computer Science,Regular undergraduate,+251919012345,natnael.hailu@gmail.com
+ET-2026-09110,Rahel Mulatu Negash,F,Oromia,Jimma Comprehensive Secondary School,Natural Science,ETH-MOE-2026-10301,478,BSc Computer Science,Regular undergraduate,+251920123456,rahel.mulatu@outlook.com
+ET-2026-09111,Surafel Mulugeta Zewde,M,Addis Ababa,St. Joseph School Addis,Natural Science,ETH-MOE-2026-10334,465,BSc Computer Science,Regular undergraduate,+251921234567,surafel.mulugeta@gmail.com
+ET-2026-09112,Tigist Demissie Fekadu,F,Sidama,Yirgalem Comprehensive School,Natural Science,ETH-MOE-2026-10368,452,BSc Computer Science,Regular undergraduate,+251922345678,tigist.demissie@gmail.com
+ET-2026-09113,Binyam Tesfaye Alem,M,Amhara,Dessie Hotie Secondary School,Natural Science,ETH-MOE-2026-10402,440,BSc Computer Science,Regular undergraduate,+251923456789,binyam.tesfaye@yahoo.com
+ET-2026-09114,Tsion Wondwossen Beyene,F,Addis Ababa,Tikur Anbessa Secondary School,Natural Science,ETH-MOE-2026-10435,431,BSc Computer Science,Regular undergraduate,+251924567890,tsion.wondwossen@gmail.com
+ET-2026-09115,Henok Girmay Tsegay,M,Tigray,Mekelle Comprehensive School,Natural Science,ETH-MOE-2026-10470,425,BSc Computer Science,Regular undergraduate,+251925678901,henok.girmay@outlook.com
+ET-2026-09116,Kalkidan Bogale Lemma,F,Oromia,Bishoftu Comprehensive School,Natural Science,ETH-MOE-2026-10503,418,BSc Computer Science,Regular undergraduate,+251926789012,kalkidan.bogale@gmail.com
+ET-2026-09117,Abel Sisay Legesse,M,Addis Ababa,Medhanialem Secondary School,Natural Science,ETH-MOE-2026-10538,438,BSc Information Systems,Regular undergraduate,+251927890123,abel.sisay@gmail.com
+ET-2026-09118,Meron Kassa Woldegiorgis,F,Amhara,Woldia Secondary School,Natural Science,ETH-MOE-2026-10571,422,BSc Information Systems,Regular undergraduate,+251928901234,meron.kassa@yahoo.com
+ET-2026-09119,Robel Daniel Mekonnen,M,Oromia,Nekemte Comprehensive School,Natural Science,ETH-MOE-2026-10605,415,BSc Information Systems,Regular undergraduate,+251929012345,robel.daniel@gmail.com
+ET-2026-09120,Ruth Tadesse Habte,F,Addis Ababa,Sandford International (Ethiopian National Section),Natural Science,ETH-MOE-2026-10639,408,BSc Information Systems,Regular undergraduate,+251930123456,ruth.tadesse@outlook.com
+ET-2026-09121,Samuel Birhanu Cherinet,M,South Ethiopia,Wolaita Sodo Comprehensive School,Natural Science,ETH-MOE-2026-10672,399,BSc Information Systems,Regular undergraduate,+251931234567,samuel.birhanu@gmail.com
+ET-2026-09122,Feven Mesfin Belay,F,Tigray,Axum Comprehensive School,Natural Science,ETH-MOE-2026-10706,392,BSc Information Systems,Regular undergraduate,+251932345678,feven.mesfin@gmail.com
+ET-2026-09123,Mikiyas Zinabu Asrat,M,Harari,Harar Senior Secondary School,Natural Science,ETH-MOE-2026-10740,385,BSc Information Systems,Regular undergraduate,+251933456789,mikiyas.zinabu@yahoo.com
+ET-2026-09124,Hanan Jemal Ahmed,F,Dire Dawa,Dire Dawa Comprehensive School,Social Science,ETH-MOE-2026-10774,445,BA Accounting and Finance,Regular undergraduate,+251934567890,hanan.jemal@gmail.com
+ET-2026-09125,Biruk Fikadu Gashaw,M,Amhara,Debre Markos Comprehensive School,Social Science,ETH-MOE-2026-10808,432,BA Accounting and Finance,Regular undergraduate,+251935678901,biruk.fikadu@outlook.com
+ET-2026-09126,Lidya Solomon Araya,F,Addis Ababa,Shimeles Habte Secondary School,Social Science,ETH-MOE-2026-10842,419,BA Accounting and Finance,Regular undergraduate,+251936789012,lidya.solomon@gmail.com
+ET-2026-09127,Kidus Yohannes Kidane,M,Tigray,Adigrat Comprehensive School,Social Science,ETH-MOE-2026-10875,410,BA Accounting and Finance,Regular undergraduate,+251937890123,kidus.yohannes@gmail.com
+ET-2026-09128,Saron Woubshet Ayele,F,Oromia,Asella Comprehensive Secondary School,Social Science,ETH-MOE-2026-10909,398,BA Accounting and Finance,Regular undergraduate,+251938901234,saron.woubshet@yahoo.com
+ET-2026-09129,Eyob Gizaw Tamirat,M,Addis Ababa,Kolfe Comprehensive Secondary School,Social Science,ETH-MOE-2026-10943,387,BA Accounting and Finance,Regular undergraduate,+251939012345,eyob.gizaw@gmail.com
+ET-2026-09130,Mahlet Dagne Gebre,F,South Ethiopia,Arba Minch Comprehensive School,Social Science,ETH-MOE-2026-10977,379,BA Accounting and Finance,Regular undergraduate,+251940123456,mahlet.dagne@outlook.com
+ET-2026-09131,Yared Eshetu Shibeshi,M,Benishangul-Gumuz,Assosa General Secondary School,Social Science,ETH-MOE-2026-11011,372,BA Accounting and Finance,Regular undergraduate,+251941234567,yared.eshetu@gmail.com
