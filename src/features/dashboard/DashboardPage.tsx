@@ -1632,8 +1632,8 @@ function getRoleInsightData({
       detail: 'Audit role permissions and configure system security policies.',
       priority: 'info',
       view: 'admin',
-      tab: 'permissions',
-      actionLabel: 'Manage Access',
+      tab: 'roles',
+      actionLabel: 'Access Control',
     },
   ]
 
@@ -1663,9 +1663,9 @@ function getRoleInsightData({
     ],
     actions: [
       { label: 'User management', view: 'admin', tab: 'users' },
-      { label: 'Role permissions', view: 'admin', tab: 'permissions' },
-      { label: 'Audit trail', view: 'admin', tab: 'audit' },
-      { label: 'Academic years', view: 'admin', tab: 'years' },
+      { label: 'Access control', view: 'admin', tab: 'roles' },
+      { label: 'Audit trail', view: 'admin', tab: 'logs' },
+      { label: 'Academic years', view: 'admin', tab: 'settings' },
     ],
     tasks,
   }

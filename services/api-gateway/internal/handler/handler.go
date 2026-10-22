@@ -1365,13 +1365,16 @@ func normalizeUserUpdateRequest(request *domain.UserUpdateRequest) {
 	request.Email = strings.ToLower(strings.TrimSpace(request.Email))
 	request.Department = strings.TrimSpace(request.Department)
 	request.Status = strings.ToLower(strings.TrimSpace(request.Status))
+	if request.Status == "inactive" {
+		request.Status = "disabled"
+	}
 }
 
 func isValidPortalEmail(email string) bool {
 	if !strings.Contains(email, "@") {
 		return false
 	}
-	suffixes := []string{"@mudayhub.edu", "@mudayhub.et", "@trustnil.edu", "@student.trustnil.edu"}
+	suffixes := []string{"@mudayhub.edu", "@mudayhub.et", "@trustnil.edu", "@student.trustnil.edu", "@trustnil.local"}
 	for _, suffix := range suffixes {
 		if strings.HasSuffix(email, suffix) {
 			return true
@@ -1389,7 +1392,7 @@ func validateCreateUserRequest(request domain.CreateUserRequest) error {
 		return errValidation("username must start with a lowercase letter and use 3-31 lowercase letters, numbers, or dots")
 	}
 	if !isValidPortalEmail(email) {
-		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
+		return errValidation("email must be a valid institutional address ending with @mudayhub.edu, @mudayhub.et, or @trustnil.edu")
 	}
 	if request.Role == domain.RoleStudent && !studentPattern.MatchString(studentID) {
 		return errValidation("student ID must match TNU-ST- followed by 4 to 6 digits")
@@ -1410,7 +1413,7 @@ func validateInstructorAccountRequest(request domain.InstructorAccountRequest) e
 		return errValidation("full name is required")
 	}
 	if !isValidPortalEmail(email) {
-		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
+		return errValidation("email must be a valid institutional address ending with @mudayhub.edu, @mudayhub.et, or @trustnil.edu")
 	}
 	if strings.TrimSpace(request.Department) == "" {
 		return errValidation("department is required for instructor account requests")
@@ -1494,13 +1497,13 @@ func validateUpdateUserRequest(request domain.UserUpdateRequest) error {
 		return errValidation("full name is required")
 	}
 	if !isValidPortalEmail(email) {
-		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
+		return errValidation("email must be a valid institutional address ending with @mudayhub.edu, @mudayhub.et, or @trustnil.edu")
 	}
 	if !validRole(request.Role) {
 		return errValidation("invalid role")
 	}
-	if status != "active" && status != "temporary" && status != "disabled" {
-		return errValidation("status must be active, temporary, or disabled")
+	if status != "active" && status != "temporary" && status != "disabled" && status != "inactive" {
+		return errValidation("status must be active, inactive, temporary, or disabled")
 	}
 	if (request.Role == domain.RoleDepartmentHead || request.Role == domain.RoleInstructor) && strings.TrimSpace(request.Department) == "" {
 		return errValidation("department is required for academic staff accounts")
@@ -1514,7 +1517,7 @@ func validateOwnProfileRequest(request domain.OwnProfileUpdateRequest) error {
 		return errValidation("full name is required")
 	}
 	if !isValidPortalEmail(email) {
-		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
+		return errValidation("email must be a valid institutional address ending with @mudayhub.edu, @mudayhub.et, or @trustnil.edu")
 	}
 	return nil
 }

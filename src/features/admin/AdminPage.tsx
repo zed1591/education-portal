@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CalendarRange, CheckCircle2, History, KeyRound, PlusCircle, Save, Search, Settings, ShieldCheck, Trash2, UsersRound, XCircle } from 'lucide-react'
+import { CalendarRange, Check, CheckCircle2, Copy, Edit3, History, KeyRound, PlusCircle, RotateCw, Save, Search, Settings, ShieldCheck, Trash2, UserCheck, UsersRound, XCircle } from 'lucide-react'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { useFocusMain } from '../../hooks/useFocusManagement'
@@ -15,12 +15,21 @@ import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
+const validEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const allowedEmailDomains = ['@mudayhub.edu', '@mudayhub.et', '@trustnil.edu', '@trustnil.local', '@student.trustnil.edu']
+
+function isPortalEmailValid(emailStr: string) {
+  const norm = emailStr.trim().toLowerCase()
+  return validEmailPattern.test(norm) && allowedEmailDomains.some((domain) => norm.endsWith(domain))
+}
+
 const adminCreatableRoles = roles.filter((item) => item !== 'Student')
 
 export function AdminPage() {
   const ref = useFocusMain()
   const { t } = useTranslation()
   const {
+    currentUser,
     auditLogsData,
     adminUsersData,
     accountRequestsData,
@@ -44,7 +53,20 @@ export function AdminPage() {
     loading,
   } = usePortal()
   const [searchParams] = useSearchParams()
-  const activeSubView = searchParams.get('tab') || 'users'
+  const rawSubView = (searchParams.get('tab') || 'users').toLowerCase()
+  const activeSubView = useMemo(() => {
+    switch (rawSubView) {
+      case 'permissions':
+      case 'access':
+        return 'roles'
+      case 'audit':
+        return 'logs'
+      case 'years':
+        return 'settings'
+      default:
+        return ['users', 'roles', 'logs', 'settings'].includes(rawSubView) ? rawSubView : 'users'
+    }
+  }, [rawSubView])
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -52,6 +74,8 @@ export function AdminPage() {
   const [department, setDepartment] = useState('')
   const [temporaryPassword, setTemporaryPassword] = useState(generateTemporaryPassword)
   const [createdCredential, setCreatedCredential] = useState<{ username: string; password: string } | null>(null)
+  const [modalIssuedCredential, setModalIssuedCredential] = useState<{ username: string; password: string } | null>(null)
+  const [copiedCredential, setCopiedCredential] = useState(false)
   const [selectedRequestId, setSelectedRequestId] = useState('')
   const [requestUsername, setRequestUsername] = useState('')
   const [requestTemporaryPassword, setRequestTemporaryPassword] = useState(generateTemporaryPassword)
@@ -107,8 +131,8 @@ export function AdminPage() {
     if (!fullName.trim()) {
       nextErrors.fullName = 'Full name is required.'
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || (!normalizedEmail.endsWith('@mudayhub.edu') && !normalizedEmail.endsWith('@trustnil.edu'))) {
-      nextErrors.email = 'Use a valid portal email ending with @mudayhub.edu.'
+    if (!isPortalEmailValid(normalizedEmail)) {
+      nextErrors.email = 'Use a valid portal email ending with @mudayhub.et, @mudayhub.edu, or @trustnil.edu.'
     }
     if (role === 'Student') nextErrors.role = 'Student accounts are issued from admission or registrar workflows.'
     if ((role === 'Department Head' || role === 'Instructor') && !department) {
@@ -191,6 +215,8 @@ export function AdminPage() {
     const user = adminUsersData.find((item) => item.id === userId)
     setEditingUserId(userId)
     setShowCreateAccount(false)
+    setModalIssuedCredential(null)
+    setCopiedCredential(false)
     if (!user) return
     setEditFullName(user.fullName)
     setEditEmail(user.email)
@@ -208,6 +234,8 @@ export function AdminPage() {
     setEditDepartment('')
     setEditStatus('active')
     setResetTemporaryPassword(generateTemporaryPassword())
+    setModalIssuedCredential(null)
+    setCopiedCredential(false)
     setEditErrors({})
   }
 
@@ -222,8 +250,8 @@ export function AdminPage() {
     if (!editFullName.trim()) {
       nextErrors.fullName = 'Full name is required.'
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || (!normalizedEmail.endsWith('@mudayhub.edu') && !normalizedEmail.endsWith('@trustnil.edu'))) {
-      nextErrors.email = 'Use a valid portal email ending with @mudayhub.edu.'
+    if (!isPortalEmailValid(normalizedEmail)) {
+      nextErrors.email = 'Use a valid portal email ending with @mudayhub.et, @mudayhub.edu, or @trustnil.edu.'
     }
     if ((editRole === 'Department Head' || editRole === 'Instructor') && !editDepartment) {
       nextErrors.department = 'Department is required for academic staff accounts.'
@@ -232,19 +260,27 @@ export function AdminPage() {
     setEditErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
+    const statusToSubmit = editStatus === 'inactive' ? 'disabled' : editStatus
     const ok = await updateUserAccount(editingUserId, {
       fullName: editFullName.trim(),
       email: normalizedEmail,
       role: editRole,
       department: editDepartment,
-      status: editStatus,
+      status: statusToSubmit,
     })
-    if (ok) setEditErrors({})
+    if (ok) {
+      setEditErrors({})
+      closeAccountEditor()
+    }
   }
 
   async function handleDeactivateUser(userId = editingUserId) {
     if (!userId) {
       setEditErrors({ user: 'Select an account before deactivating it.' })
+      return
+    }
+    if (userId === currentUser?.id) {
+      setEditErrors({ user: 'Admin cannot deactivate their own account.' })
       return
     }
     const ok = window.confirm('Delete access for this account? The user will no longer be able to sign in, while academic and audit records are retained.')
@@ -261,14 +297,21 @@ export function AdminPage() {
       setEditErrors({ user: 'Select an account before issuing a temporary password.' })
       return
     }
+    if (editingUserId === currentUser?.id) {
+      setEditErrors({ resetTemporaryPassword: 'Admin cannot reset their own password from user management. Use Account settings.' })
+      return
+    }
     if (!isStrongPassword(resetTemporaryPassword)) {
       setEditErrors({ resetTemporaryPassword: 'Use 12 or more characters with uppercase, lowercase, a number, and a symbol.' })
       return
     }
     const user = adminUsersData.find((item) => item.id === editingUserId)
-    const ok = await resetUserPassword(editingUserId, resetTemporaryPassword)
+    const passwordToIssue = resetTemporaryPassword
+    const ok = await resetUserPassword(editingUserId, passwordToIssue)
     if (ok) {
-      setCreatedCredential({ username: user?.username ?? editEmail, password: resetTemporaryPassword })
+      const issued = { username: user?.username ?? editEmail, password: passwordToIssue }
+      setModalIssuedCredential(issued)
+      setCreatedCredential(issued)
       setResetTemporaryPassword(generateTemporaryPassword())
       setEditStatus('temporary')
       setEditErrors({})
@@ -490,7 +533,7 @@ export function AdminPage() {
                       <td><span className={`account-status-chip ${String(user.status).toLowerCase()}`}>{t(getStatusLabelKey(user.status) ?? '', user.status)}</span></td>
                       <td className="account-row-actions">
                         <div className="button-row">
-                          <Button type="button" size="sm" variant="secondary" icon={<ShieldCheck size={16} />} onClick={() => selectUserForEdit(user.id)}>
+                          <Button type="button" size="sm" variant="secondary" icon={<Edit3 size={15} />} onClick={() => selectUserForEdit(user.id)}>
                             Edit
                           </Button>
                           <Button
@@ -499,7 +542,8 @@ export function AdminPage() {
                             variant="danger"
                             icon={<Trash2 size={14} />}
                             onClick={() => void handleDeactivateUser(user.id)}
-                            disabled={String(user.status).toLowerCase() === 'disabled'}
+                            disabled={String(user.status).toLowerCase() === 'disabled' || user.id === currentUser?.id}
+                            title={user.id === currentUser?.id ? 'Admin cannot deactivate their own account' : undefined}
                           >
                             Delete
                           </Button>
@@ -531,6 +575,34 @@ export function AdminPage() {
                   </Button>
                 </div>
                 <form className="admin-user-form account-modal-form" onSubmit={handleUpdateUser}>
+                  {selectedEditingUser.id === currentUser?.id && (
+                    <div className="selection-note mb-2" style={{ borderLeft: '3px solid #f59e0b', background: 'rgba(245, 158, 11, 0.08)' }}>
+                      <span><strong>Notice:</strong> You are currently signed in as this administrator. Account deactivation and password reset are restricted on your active session.</span>
+                    </div>
+                  )}
+                  {modalIssuedCredential && (
+                    <div className="credential-panel mb-3" role="status" style={{ marginTop: 0 }}>
+                      <div className="flex items-center justify-between">
+                        <span>New temporary credential issued</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          icon={copiedCredential ? <Check size={14} /> : <Copy size={14} />}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(`Username: ${modalIssuedCredential.username}\nPassword: ${modalIssuedCredential.password}`)
+                            setCopiedCredential(true)
+                            setTimeout(() => setCopiedCredential(false), 2500)
+                          }}
+                        >
+                          {copiedCredential ? 'Copied!' : 'Copy credentials'}
+                        </Button>
+                      </div>
+                      <strong>{modalIssuedCredential.username}</strong>
+                      <code>{modalIssuedCredential.password}</code>
+                      <small>Provide this temporary password to the user. They must update it upon first login.</small>
+                    </div>
+                  )}
                   {editErrors.user && <p className="field-error">{editErrors.user}</p>}
                   <div className="account-edit-grid">
                     <Input label="Full name" value={editFullName} onChange={(event) => setEditFullName(event.target.value)} error={editErrors.fullName} required />
@@ -544,13 +616,43 @@ export function AdminPage() {
                     {(editRole === 'Department Head' || editRole === 'Instructor') && (
                       <Select label="Department" options={departmentOptions} value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} error={editErrors.department} required />
                     )}
-                    <Select label="Status" options={['active', 'temporary', 'disabled']} value={editStatus} onChange={(event) => setEditStatus(event.target.value)} />
-                    <Input
-                      label="Temporary password"
-                      value={resetTemporaryPassword}
-                      onChange={(event) => setResetTemporaryPassword(event.target.value)}
-                      error={editErrors.resetTemporaryPassword}
+                    <Select
+                      label="Status"
+                      options={['active', 'inactive', 'temporary', 'disabled']}
+                      getOptionLabel={(opt) => {
+                        switch (opt) {
+                          case 'active': return 'Active'
+                          case 'inactive': return 'Inactive'
+                          case 'temporary': return 'Temporary (Reset required)'
+                          case 'disabled': return 'Disabled'
+                          default: return opt
+                        }
+                      }}
+                      value={editStatus}
+                      onChange={(event) => setEditStatus(event.target.value)}
                     />
+                    <div className="form-group">
+                      <div className="flex items-end gap-2">
+                        <div style={{ flex: 1 }}>
+                          <Input
+                            label="Temporary password"
+                            value={resetTemporaryPassword}
+                            onChange={(event) => setResetTemporaryPassword(event.target.value)}
+                            error={editErrors.resetTemporaryPassword}
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          icon={<RotateCw size={14} />}
+                          onClick={() => setResetTemporaryPassword(generateTemporaryPassword())}
+                          title="Generate new temporary password"
+                        >
+                          Regenerate
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                   <div className="account-editor-actions">
                     <Button
@@ -559,11 +661,20 @@ export function AdminPage() {
                       icon={<Trash2 size={16} />}
                       onClick={() => void handleDeactivateUser(selectedEditingUser.id)}
                       loading={loading}
-                      disabled={String(selectedEditingUser.status).toLowerCase() === 'disabled'}
+                      disabled={String(selectedEditingUser.status).toLowerCase() === 'disabled' || selectedEditingUser.id === currentUser?.id}
+                      title={selectedEditingUser.id === currentUser?.id ? 'Admin cannot deactivate their own account' : undefined}
                     >
                       Delete access
                     </Button>
-                    <Button type="button" variant="secondary" icon={<KeyRound size={18} />} onClick={handleResetPassword} loading={loading}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      icon={<KeyRound size={18} />}
+                      onClick={handleResetPassword}
+                      loading={loading}
+                      disabled={selectedEditingUser.id === currentUser?.id}
+                      title={selectedEditingUser.id === currentUser?.id ? 'Admin cannot reset own password from user directory' : undefined}
+                    >
                       Issue password
                     </Button>
                     <Button type="submit" icon={<Save size={18} />} loading={loading}>
@@ -662,7 +773,7 @@ export function AdminPage() {
                 <Button
                   type="button"
                   variant={showRoleAssignment ? 'outline' : 'secondary'}
-                  icon={showRoleAssignment ? <XCircle size={18} /> : <ShieldCheck size={18} />}
+                  icon={showRoleAssignment ? <XCircle size={18} /> : <UserCheck size={18} />}
                   onClick={() => setShowRoleAssignment((open) => !open)}
                 >
                   {showRoleAssignment ? 'Close role form' : 'Assign role'}
@@ -713,7 +824,7 @@ export function AdminPage() {
                       </div>
                     )}
                     {permissionErrors.roleAssignment && <p className="field-error">{permissionErrors.roleAssignment}</p>}
-                    <Button type="submit" icon={<ShieldCheck size={18} />} loading={loading}>
+                    <Button type="submit" icon={<UserCheck size={18} />} loading={loading}>
                       Update role
                     </Button>
                   </form>
