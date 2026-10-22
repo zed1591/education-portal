@@ -1,16 +1,20 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { EmptyState } from './EmptyState'
 
 interface DataTableProps {
   headers: string[]
-  rows: (string | number)[][]
+  rows: (ReactNode)[][]
   emptyMessage?: string
   emptyTitle?: string
-  rowKey?: (row: (string | number)[], index: number) => string
+  rowKey?: (row: (ReactNode)[], index: number) => string
+  selectable?: boolean
   selectedRowIds?: Set<string>
   onToggleRow?: (rowId: string) => void
   onToggleAllRows?: (rowIds: string[]) => void
+  onRowClick?: (row: (ReactNode)[], index: number) => void
+  onRowDoubleClick?: (row: (ReactNode)[], index: number) => void
+  activeRowId?: string
   loading?: boolean
   sortLabel?: string
   selectAllLabel?: string
@@ -31,6 +35,9 @@ export function DataTable({
   selectedRowIds, 
   onToggleRow, 
   onToggleAllRows,
+  onRowClick,
+  onRowDoubleClick,
+  activeRowId,
   loading = false,
   sortLabel = 'Sort',
   selectAllLabel = 'Select all rows',
@@ -43,13 +50,15 @@ export function DataTable({
     if (sortConfig.direction === null) return rows
 
     return [...rows].sort((a, b) => {
-      const aValue = a[sortConfig.key]
-      const bValue = b[sortConfig.key]
+      const aVal = a[sortConfig.key]
+      const bVal = b[sortConfig.key]
+      const aStr = typeof aVal === 'string' || typeof aVal === 'number' ? String(aVal) : ''
+      const bStr = typeof bVal === 'string' || typeof bVal === 'number' ? String(bVal) : ''
 
-      if (aValue < bValue) {
+      if (aStr < bStr) {
         return sortConfig.direction === 'asc' ? -1 : 1
       }
-      if (aValue > bValue) {
+      if (aStr > bStr) {
         return sortConfig.direction === 'asc' ? 1 : -1
       }
       return 0
@@ -77,7 +86,7 @@ export function DataTable({
     )
   }
 
-  const rowIdFor = (row: (string | number)[], index: number) => rowKey?.(row, index) ?? String(row[0])
+  const rowIdFor = (row: (ReactNode)[], index: number) => rowKey?.(row, index) ?? String(row[0])
   const sortedRowIds = sortedRows.map(rowIdFor)
   const allSelected = selectable && sortedRowIds.length > 0 && sortedRowIds.every((id) => selectedRowIds?.has(id))
   const someSelected = selectable && sortedRowIds.some((id) => selectedRowIds?.has(id))
@@ -137,8 +146,25 @@ export function DataTable({
           ) : (
             sortedRows.map((row, index) => {
               const rowId = rowIdFor(row, index)
+              const isSelected = activeRowId === rowId
+              const hasClickHandler = Boolean(onRowClick || onRowDoubleClick)
               return (
-              <tr key={`${rowId}-${index}`} className={loading ? 'opacity-50' : ''}>
+              <tr 
+                key={`${rowId}-${index}`} 
+                className={`${loading ? 'opacity-50' : ''} ${isSelected ? 'selected-row' : ''} ${hasClickHandler ? 'cursor-pointer hover-row' : ''}`}
+                onClick={(e) => {
+                  const target = e.target as HTMLElement
+                  if (target.tagName !== 'INPUT' && target.tagName !== 'BUTTON' && !target.closest('button')) {
+                    onRowClick?.(row, index)
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  const target = e.target as HTMLElement
+                  if (target.tagName !== 'INPUT' && target.tagName !== 'BUTTON' && !target.closest('button')) {
+                    onRowDoubleClick?.(row, index)
+                  }
+                }}
+              >
                 {selectable && (
                   <td className="selection-cell">
                     <input
@@ -148,6 +174,7 @@ export function DataTable({
                       checked={selectedRowIds?.has(rowId) ?? false}
                       onChange={() => onToggleRow?.(rowId)}
                     />
+                    <span style={{ fontSize: 0, opacity: 0, position: 'absolute' }}>{rowId}</span>
                   </td>
                 )}
                 {row.map((cell, cellIndex) => (

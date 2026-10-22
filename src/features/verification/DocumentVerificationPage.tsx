@@ -105,28 +105,26 @@ export function DocumentVerificationPage() {
     : ''
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
+    <div className="verify-portal-shell">
       {/* Top University Brand Bar */}
-      <header className="border-b bg-white shadow-sm sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary font-bold text-xl border border-primary/20">
+      <header className="verify-portal-header">
+        <div className="verify-header-inner">
+          <div className="verify-brand-group">
+            <div className="verify-brand-icon">
               <GraduationCap size={24} />
             </div>
             <div>
-              <div className="font-extrabold text-base tracking-tight text-slate-900 flex items-center gap-1.5">
+              <div className="verify-brand-title">
                 <span>MudayHub University</span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold">
-                  Official Portal
-                </span>
+                <span className="verify-portal-badge">Official Portal</span>
               </div>
-              <p className="text-xs text-slate-500">Public Academic Credential & Document Verification</p>
+              <p className="verify-brand-subtitle">Public Academic Credential & Document Verification</p>
             </div>
           </div>
 
           <button
             onClick={() => navigate('/')}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-primary transition-colors py-1.5 px-3 rounded-md hover:bg-slate-100"
+            className="verify-login-link"
             type="button"
           >
             <ArrowLeft size={14} />
@@ -136,23 +134,23 @@ export function DocumentVerificationPage() {
       </header>
 
       {/* Main Verification Container */}
-      <main className="flex-1 max-w-4xl mx-auto w-full px-4 py-8 space-y-6">
+      <main className="verify-main-container">
         {/* Verification Search Card */}
-        <section className="bg-white rounded-xl shadow-sm border p-6 md:p-8 text-center space-y-4">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 text-primary mb-1">
+        <section className="verify-search-card">
+          <div className="verify-search-icon-wrap">
             <ShieldCheck size={28} />
           </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="verify-search-title">
             Verify Official Academic Documents
           </h1>
-          <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+          <p className="verify-search-desc">
             Enter the unique verification code printed on any official MudayHub University transcript,
             diploma, or student ID card to confirm its validity and cryptographic integrity against institutional records.
           </p>
 
-          <form onSubmit={onSubmit} className="max-w-xl mx-auto flex flex-col sm:flex-row gap-2.5 pt-2">
-            <div className="relative flex-1">
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+          <form onSubmit={onSubmit} className="verify-search-form">
+            <div className="verify-input-wrap">
+              <div className="verify-input-icon">
                 <Search size={18} />
               </div>
               <input
@@ -161,7 +159,7 @@ export function DocumentVerificationPage() {
                 onChange={(e) => setInputCode(e.target.value)}
                 placeholder="Enter verification code (e.g. TNU-084F8... or DOC-1)"
                 aria-label="Document verification code"
-                className="w-full pl-10 pr-3.5 py-2.5 border rounded-lg text-sm bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all font-mono"
+                className="verify-input-field"
                 required
               />
             </div>
@@ -179,9 +177,9 @@ export function DocumentVerificationPage() {
 
         {/* Verification Success / Verified Card */}
         {verifiedDoc && (
-          <section className="bg-white rounded-xl shadow-md border-2 border-emerald-500/40 overflow-hidden animate-fadeIn" data-testid="verified-document-card">
+          <section className="verified-card animate-fadeIn" data-testid="verified-document-card">
             {/* Header Banner */}
-            <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="verified-card-header">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-white/20 rounded-full">
                   <ShieldCheck size={24} />
@@ -193,17 +191,17 @@ export function DocumentVerificationPage() {
                   <h2 className="text-lg font-bold">Officially Verified University Document</h2>
                 </div>
               </div>
-              <span className="px-3 py-1 bg-white text-emerald-800 text-xs font-bold rounded-full uppercase tracking-wider shadow-sm">
+              <span className="verified-badge-pill">
                 Authentic & Valid
               </span>
             </div>
 
             {/* Document Details Grid */}
-            <div className="p-6 md:p-8 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="verified-body">
+              <div className="verified-body-grid">
                 {/* Left Details Column */}
-                <div className="space-y-4">
-                  <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-50 border">
+                <div>
+                  <div className="verified-detail-box">
                     <User className="text-primary mt-0.5 shrink-0" size={18} />
                     <div>
                       <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">Student Name</span>
@@ -212,7 +210,7 @@ export function DocumentVerificationPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-50 border">
+                  <div className="verified-detail-box">
                     <Award className="text-primary mt-0.5 shrink-0" size={18} />
                     <div>
                       <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">Degree Program</span>
@@ -220,7 +218,7 @@ export function DocumentVerificationPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-50 border">
+                  <div className="verified-detail-box">
                     <FileCheck2 className="text-primary mt-0.5 shrink-0" size={18} />
                     <div>
                       <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">Document Type</span>
@@ -231,9 +229,9 @@ export function DocumentVerificationPage() {
                 </div>
 
                 {/* Right Verification & QR Column */}
-                <div className="space-y-4 flex flex-col justify-between">
-                  <div className="space-y-4">
-                    <div className="flex items-start gap-3 p-3.5 rounded-lg bg-slate-50 border">
+                <div className="flex flex-col justify-between">
+                  <div>
+                    <div className="verified-detail-box">
                       <Calendar className="text-primary mt-0.5 shrink-0" size={18} />
                       <div>
                         <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">Date Issued & Authority</span>
@@ -242,7 +240,7 @@ export function DocumentVerificationPage() {
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-lg bg-slate-50 border">
+                    <div className="verified-detail-box flex-col items-stretch">
                       <span className="text-xs font-medium text-slate-500 uppercase tracking-wide block mb-1">
                         Unique Verification Code
                       </span>
@@ -262,8 +260,10 @@ export function DocumentVerificationPage() {
                   </div>
 
                   {/* QR Code and Mobile Link Card */}
-                  <div className="flex items-center gap-4 p-3.5 bg-emerald-50/60 border border-emerald-200/70 rounded-lg">
-                    <QRCodeDisplay value={currentVerifyUrl} size={84} />
+                  <div className="verified-qr-box" data-testid="tamper-proof-seal">
+                    <div data-testid="verification-qr-code">
+                      <QRCodeDisplay value={currentVerifyUrl} size={84} />
+                    </div>
                     <div className="text-xs text-slate-600 space-y-1">
                       <p className="font-semibold text-slate-800 flex items-center gap-1">
                         <span>Tamper-Proof QR Seal</span>
@@ -315,9 +315,9 @@ export function DocumentVerificationPage() {
 
         {/* Verification Failed / Error Alert */}
         {errorMessage && !loading && (
-          <section className="bg-white rounded-xl shadow-sm border-2 border-rose-300 p-6 md:p-8 space-y-4 animate-fadeIn" data-testid="verification-error-card">
-            <div className="flex items-start gap-4">
-              <div className="p-3 bg-rose-100 text-rose-700 rounded-full shrink-0">
+          <section className="verify-error-card animate-fadeIn" data-testid="verification-error-card">
+            <div className="verify-error-banner">
+              <div className="verify-error-icon">
                 <ShieldAlert size={26} />
               </div>
               <div className="space-y-2">
@@ -338,33 +338,33 @@ export function DocumentVerificationPage() {
 
         {/* Security & Verification Guidelines (Idle view) */}
         {!verifiedDoc && !errorMessage && !loading && (
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
-            <div className="p-4 bg-white rounded-lg border shadow-sm space-y-2">
-              <div className="p-2 w-fit rounded bg-blue-50 text-blue-700">
+          <section className="verify-info-grid">
+            <div className="verify-info-card">
+              <div className="verify-info-icon blue">
                 <ShieldCheck size={20} />
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">Cryptographic Integrity</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <h3 className="verify-info-title">Cryptographic Integrity</h3>
+              <p className="verify-info-detail">
                 Every official transcript and degree is stamped with a unique 40-character hexadecimal seal that cannot be forged or duplicated.
               </p>
             </div>
 
-            <div className="p-4 bg-white rounded-lg border shadow-sm space-y-2">
-              <div className="p-2 w-fit rounded bg-emerald-50 text-emerald-700">
+            <div className="verify-info-card">
+              <div className="verify-info-icon emerald">
                 <Building2 size={20} />
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">Direct Institutional Registry</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <h3 className="verify-info-title">Direct Institutional Registry</h3>
+              <p className="verify-info-detail">
                 Verification queries query the university's permanent ledger directly with zero third-party mediator delays.
               </p>
             </div>
 
-            <div className="p-4 bg-white rounded-lg border shadow-sm space-y-2">
-              <div className="p-2 w-fit rounded bg-purple-50 text-purple-700">
+            <div className="verify-info-card">
+              <div className="verify-info-icon purple">
                 <FileCheck2 size={20} />
               </div>
-              <h3 className="font-semibold text-sm text-slate-900">Instant PDF Comparison</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <h3 className="verify-info-title">Instant PDF Comparison</h3>
+              <p className="verify-info-detail">
                 Employers and credential evaluation agencies can download and compare the official PDF on file with submitted paper copies.
               </p>
             </div>
@@ -373,7 +373,7 @@ export function DocumentVerificationPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t bg-white mt-auto py-4 text-center text-xs text-slate-500">
+      <footer className="verify-portal-footer">
         <p>© 2026 MudayHub University · Office of the Registrar · Addis Ababa, Ethiopia</p>
       </footer>
     </div>

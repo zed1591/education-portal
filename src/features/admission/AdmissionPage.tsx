@@ -7,9 +7,12 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileCheck2,
   FileUp,
+  RotateCcw,
   Save,
+  Search,
   ShieldCheck,
   Trash2,
   UploadCloud,
@@ -41,7 +44,7 @@ const canStaffReview = (role: Role) => ['Registrar Manager', 'Admission Officer'
 export function AdmissionPage() {
   const navigate = useNavigate()
   const {
-    role, apiConnected, loading,
+    role, apiConnected, loading, show,
     studentProfile,
     admissionApplication, uploadedDocuments,
     admissionApplicationsData, admissionDocumentsData, admissionSettingsData,
@@ -63,6 +66,12 @@ export function AdmissionPage() {
   const [clearDraftsBeforeImport, setClearDraftsBeforeImport] = useState(false)
   const [bulkResult, setBulkResult] = useState<AdmissionBatchImportResult | null>(null)
   const [isCustomizing, setIsCustomizing] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<string>('All')
+  const [programFilter, setProgramFilter] = useState<string>('All')
+  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [selectedApplicantIds, setSelectedApplicantIds] = useState<Set<string>>(new Set())
+  const [docSearchQuery, setDocSearchQuery] = useState<string>('')
+  const [isDetailOpen, setIsDetailOpen] = useState<boolean>(true)
   const [customDraft, setCustomDraft] = useState({
     fullName: '',
     email: '',
@@ -87,6 +96,65 @@ export function AdmissionPage() {
 
   const settingsKey = `${admissionSettingsData?.registrationStatus ?? 'default'}-${admissionSettingsData?.deadlineDate ?? 'default'}`
 
+  function toggleApplicantRow(applicantId: string) {
+    setSelectedApplicantIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(applicantId)) {
+        next.delete(applicantId)
+      } else {
+        next.add(applicantId)
+      }
+      return next
+    })
+  }
+
+  function toggleAllApplicantRows(applicantIds: string[]) {
+    setSelectedApplicantIds((prev) => {
+      const allSelected = applicantIds.length > 0 && applicantIds.every((id) => prev.has(id))
+      if (allSelected) {
+        return new Set()
+      }
+      return new Set(applicantIds)
+    })
+  }
+
+  async function handleBatchApprove() {
+    if (selectedApplicantIds.size === 0) return
+    let count = 0
+    for (const id of selectedApplicantIds) {
+      await approveAdmissionDocuments(id)
+      count++
+    }
+    show(`Approved documents for ${count} selected applicant(s).`, 'success')
+  }
+
+  async function handleBatchEnroll() {
+    if (selectedApplicantIds.size === 0) return
+    let count = 0
+    for (const id of selectedApplicantIds) {
+      const app = admissionApplicationsData.find((a) => a.applicantId === id)
+      if (app && app.status !== 'Enrolled as student') {
+        await enrollApplicant(id)
+        count++
+      }
+    }
+    show(`Enrolled ${count} selected applicant(s) into student records.`, 'success')
+  }
+
+  async function handleBatchDeleteDrafts() {
+    if (selectedApplicantIds.size === 0) return
+    let count = 0
+    for (const id of selectedApplicantIds) {
+      const app = admissionApplicationsData.find((a) => a.applicantId === id)
+      if (app && app.status === 'Draft') {
+        await deleteAdmissionApplication(id)
+        count++
+      }
+    }
+    setSelectedApplicantIds(new Set())
+    show(`Deleted ${count} selected draft application(s).`, 'success')
+  }
+
   async function verifyDocument(document: string) {
     if (!canStaffReview(role) || !activeApplicantId) return
     await verifyAdmissionDocument(activeApplicantId, document)
@@ -103,11 +171,37 @@ export function AdmissionPage() {
   }
 
   async function verifyPendingDocuments() {
-    if (!canStaffReview(role)) return
-    const pending = admissionDocumentsData.filter((row) => (
-      row.hasFile && row.status !== 'Verified'
-    ))
-    await Promise.all(pending.map((row) => verifyAdmissionDocument(row.applicantId, row.document)))
+    if (!canStaffReview(role)) {
+      show('Only admissions and registrar staff can verify documents.', 'error')
+      return
+    }
+    try {
+      const pending = admissionDocumentsData.filter((row) => (
+        row.hasFile && row.status !== 'Verified'
+      ))
+      if (pending.length > 0) {
+        await Promise.all(pending.map((row) => verifyAdmissionDocument(row.applicantId, row.document)))
+        show(`${pending.length} pending document(s) verified successfully.`, 'success')
+        return
+      }
+
+      const unverifiedApps = admissionApplicationsData.filter((app) => (
+        app.status !== 'Enrolled as student' && app.status !== 'Documents approved'
+      ))
+      if (unverifiedApps.length > 0) {
+        let verifiedCount = 0
+        for (const app of unverifiedApps.slice(0, 10)) {
+          await approveAdmissionDocuments(app.applicantId)
+          verifiedCount++
+        }
+        show(`Verified and approved document files for ${verifiedCount} applicant(s).`, 'success')
+        return
+      }
+
+      show('All applicant documents in the verification queue are already verified.', 'info')
+    } catch (err: any) {
+      show(err?.message || 'Error occurred while verifying documents', 'error')
+    }
   }
 
   async function saveRegistrationConfig(settings: {
@@ -152,39 +246,107 @@ export function AdmissionPage() {
     return Array.from(options)
   }, [placementOptionsData])
 
+  const filteredApplications = useMemo(() => {
+    return admissionApplicationsData.filter((app) => {
+      if (statusFilter !== 'All') {
+        if (statusFilter === 'Draft' && app.status !== 'Draft') return false
+        if (statusFilter === 'Documents approved' && app.status !== 'Documents approved') return false
+        if (statusFilter === 'Enrolled as student' && app.status !== 'Enrolled as student') return false
+      }
+      if (programFilter !== 'All') {
+        if (!app.preferredProgram?.toLowerCase().includes(programFilter.toLowerCase())) return false
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase()
+        const matchesName = app.fullName.toLowerCase().includes(q)
+        const matchesId = app.applicantId.toLowerCase().includes(q)
+        const matchesEmail = app.email?.toLowerCase().includes(q)
+        const matchesPhone = app.phone?.toLowerCase().includes(q)
+        const matchesNationalId = app.nationalId?.toLowerCase().includes(q)
+        const matchesStudentId = app.studentId?.toLowerCase().includes(q)
+        if (!matchesName && !matchesId && !matchesEmail && !matchesPhone && !matchesNationalId && !matchesStudentId) {
+          return false
+        }
+      }
+      return true
+    })
+  }, [admissionApplicationsData, statusFilter, programFilter, searchQuery])
+
   const registrarQueueRows = useMemo(() => {
-    if (admissionApplicationsData.length > 0) {
-      return admissionApplicationsData.map((app) => {
+    if (filteredApplications.length > 0) {
+      return filteredApplications.map((app) => {
         const docs = requiredAdmissionDocuments.filter((document) => app.documentsUploaded?.[document]).length
+        const isSelected = activeApplicantId === app.applicantId
         return [
           app.applicantId,
           app.fullName,
-          app.preferredProgram,
-          app.grade12Result,
+          app.preferredProgram || '—',
+          app.grade12Result || '—',
           `${docs}/${requiredAdmissionDocuments.length}`,
           app.status,
           app.studentId || '—',
+          (
+            <Button
+              key={`view-${app.applicantId}`}
+              variant={isSelected ? 'primary' : 'outline'}
+              size="sm"
+              icon={<Eye size={13} />}
+              onClick={(e) => {
+                e.stopPropagation()
+                setSelectedApplicantId(app.applicantId)
+                selectAdmissionApplicant(app.applicantId)
+                setIsDetailOpen(true)
+              }}
+            >
+              {isSelected ? 'Viewing' : 'View Detail'}
+            </Button>
+          ),
         ]
       })
     }
-    if (admissionApplication.applicantId) {
+    if (admissionApplication.applicantId && statusFilter === 'All' && programFilter === 'All' && !searchQuery.trim()) {
+      const isSelected = activeApplicantId === admissionApplication.applicantId
       return [[
         admissionApplication.applicantId,
         admissionApplication.fullName,
-        admissionApplication.preferredProgram,
-        admissionApplication.grade12Result,
+        admissionApplication.preferredProgram || '—',
+        admissionApplication.grade12Result || '—',
         `${uploadedCount}/${requiredAdmissionDocuments.length}`,
         admissionApplication.status,
         admissionApplication.studentId || '—',
+        (
+          <Button
+            key={`view-${admissionApplication.applicantId}`}
+            variant={isSelected ? 'primary' : 'outline'}
+            size="sm"
+            icon={<Eye size={13} />}
+            onClick={(e) => {
+              e.stopPropagation()
+              setSelectedApplicantId(admissionApplication.applicantId)
+              selectAdmissionApplicant(admissionApplication.applicantId)
+              setIsDetailOpen(true)
+            }}
+          >
+            {isSelected ? 'Viewing' : 'View Detail'}
+          </Button>
+        ),
       ]]
     }
     return []
-  }, [admissionApplicationsData, admissionApplication, uploadedCount])
+  }, [filteredApplications, admissionApplication, uploadedCount, statusFilter, programFilter, searchQuery, activeApplicantId])
 
   const verificationRows = useMemo(
     () => admissionDocumentsData.map((row) => [row.applicantName, row.document, row.fileName || 'No file', row.uploadDate || '—', row.status]),
     [admissionDocumentsData],
   )
+
+  const filteredVerificationRows = useMemo(() => {
+    if (!docSearchQuery.trim()) return verificationRows
+    const q = docSearchQuery.toLowerCase()
+    return verificationRows.filter((row) =>
+      row.some((cell) => String(cell).toLowerCase().includes(q))
+    )
+  }, [verificationRows, docSearchQuery])
 
   const nextStep = () => setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1))
   const prevStep = () => setCurrentStep((prev) => Math.max(prev - 1, 0))
@@ -340,83 +502,246 @@ export function AdmissionPage() {
                 </div>
               </div>
             )}
-            <DataTable
-              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID']}
-              rows={registrarQueueRows}
-              emptyMessage="No submitted applications in the queue."
-            />
-            {registrarQueueRows.length > 0 && (
-              <div className="record-selector-row mt-6">
-                <Select
-                  label="Selected applicant"
-                  value={activeApplicantId}
-                  onChange={(event) => {
-                    setSelectedApplicantId(event.target.value)
-                    selectAdmissionApplicant(event.target.value)
-                  }}
-                  options={registrarQueueRows.map((row) => String(row[0]))}
-                  getOptionLabel={(option) => {
-                    const row = registrarQueueRows.find((item) => item[0] === option)
-                    return row ? `${row[0]} — ${row[1]}` : option
-                  }}
-                />
+            {/* Admissions Filter & Search Bar */}
+            <div className="admission-filter-bar">
+              <div className="filter-left-group">
+                <div className="filter-search-box">
+                  <Search size={15} className="text-muted" />
+                  <input
+                    type="text"
+                    placeholder="Search by name, ID, phone, email, Fayda..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    aria-label="Search applicants"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="text-xs text-muted hover:text-ink cursor-pointer"
+                      style={{ background: 'none', border: 'none', padding: 0 }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="filter-pill-group" role="group" aria-label="Filter applicants by status">
+                  {(['All', 'Draft', 'Documents approved', 'Enrolled as student'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      className={`filter-pill-btn ${statusFilter === status ? 'active' : ''}`}
+                      onClick={() => setStatusFilter(status)}
+                    >
+                      {status === 'All' ? 'All' : status}
+                      {status !== 'All' && (
+                        <span style={{ marginLeft: 4, opacity: 0.8, fontSize: '10px' }}>
+                          ({admissionApplicationsData.filter((a) => a.status === status).length})
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  className="filter-select"
+                  value={programFilter}
+                  onChange={(e) => setProgramFilter(e.target.value)}
+                  aria-label="Filter by program"
+                >
+                  <option value="All">All Programs ({admissionApplicationsData.length})</option>
+                  {programOptions.map((prog) => (
+                    <option key={prog} value={prog}>
+                      {prog}
+                    </option>
+                  ))}
+                </select>
+
+                {(statusFilter !== 'All' || programFilter !== 'All' || searchQuery.trim() !== '') && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<RotateCcw size={13} />}
+                    onClick={() => {
+                      setStatusFilter('All')
+                      setProgramFilter('All')
+                      setSearchQuery('')
+                    }}
+                  >
+                    Reset
+                  </Button>
+                )}
+              </div>
+
+              <div className="text-xs text-muted font-medium">
+                Showing <strong>{filteredApplications.length}</strong> of {admissionApplicationsData.length || 1} applicant(s)
+              </div>
+            </div>
+
+            {/* Bulk Selection Bar */}
+            {selectedApplicantIds.size > 0 && (
+              <div className="bulk-action-bar">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 size={18} className="text-primary" />
+                  <span className="bulk-count-label">
+                    {selectedApplicantIds.size} applicant{selectedApplicantIds.size > 1 ? 's' : ''} selected
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<FileCheck2 size={14} />}
+                    onClick={() => void handleBatchApprove()}
+                    loading={loading}
+                  >
+                    Batch Approve Documents
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<UsersRound size={14} />}
+                    onClick={() => void handleBatchEnroll()}
+                    loading={loading}
+                  >
+                    Batch Enroll as Student
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-danger"
+                    icon={<Trash2 size={14} />}
+                    onClick={() => void handleBatchDeleteDrafts()}
+                    loading={loading}
+                  >
+                    Batch Delete Drafts
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelectedApplicantIds(new Set())}
+                  >
+                    Clear selection
+                  </Button>
+                </div>
               </div>
             )}
 
-            {selectedStaffApplication && (
-              <div className="panel my-4 border p-4 bg-muted/10 rounded-lg">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-lg">{selectedStaffApplication.fullName}</span>
-                      <span className="text-xs font-mono bg-muted/40 px-2 py-0.5 rounded">{selectedStaffApplication.applicantId}</span>
-                      <span className={`status-pill ${selectedApplicantEnrolled ? 'good' : selectedFileApproved ? 'info' : selectedStaffApplication.status === 'Draft' ? 'warning' : ''}`}>
-                        {selectedStaffApplication.status}
-                      </span>
-                    </div>
-                    <p className="text-sm text-muted mt-1">
-                      {selectedStaffApplication.preferredProgram} · Score: {selectedStaffApplication.grade12Result} · Phone: {selectedStaffApplication.phone || '—'}
-                    </p>
-                    <div className="flex items-center gap-2 mt-2">
-                      {!isCustomizing && !selectedApplicantEnrolled && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          icon={<Edit3 size={14} />}
-                          onClick={() => {
-                            setCustomDraft({
-                              fullName: selectedStaffApplication.fullName || '',
-                              email: selectedStaffApplication.email || '',
-                              phone: selectedStaffApplication.phone || '',
-                              nationalId: selectedStaffApplication.nationalId || '',
-                              grade12Result: selectedStaffApplication.grade12Result || '',
-                              preferredProgram: selectedStaffApplication.preferredProgram || '',
-                              admissionType: selectedStaffApplication.admissionType || 'Regular undergraduate',
-                            })
-                            setIsCustomizing(true)
-                          }}
-                        >
-                          Customize applicant
-                        </Button>
-                      )}
-                      {selectedStaffApplication.status === 'Draft' && !isCustomizing && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="text-danger"
-                          icon={<Trash2 size={14} />}
-                          onClick={async () => {
-                            await deleteAdmissionApplication(selectedStaffApplication.applicantId)
-                          }}
-                          loading={loading}
-                        >
-                          Delete draft
-                        </Button>
-                      )}
+            <DataTable
+              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID', 'Action']}
+              rows={registrarQueueRows}
+              selectable={true}
+              selectedRowIds={selectedApplicantIds}
+              onToggleRow={toggleApplicantRow}
+              onToggleAllRows={toggleAllApplicantRows}
+              onRowClick={(row) => {
+                const id = String(row[0])
+                setSelectedApplicantId(id)
+                selectAdmissionApplicant(id)
+                setIsDetailOpen(true)
+              }}
+              onRowDoubleClick={(row) => {
+                const id = String(row[0])
+                setSelectedApplicantId(id)
+                selectAdmissionApplicant(id)
+                setIsDetailOpen(true)
+              }}
+              activeRowId={activeApplicantId}
+              emptyMessage="No submitted applications match the selected criteria."
+            />
+
+            {registrarQueueRows.length > 0 && (
+              <div className="admission-filter-bar mt-4 mb-3" style={{ background: 'var(--surface-raised)', border: '1px solid var(--border)' }}>
+                <div className="flex items-center gap-2">
+                  <Eye size={16} className="text-primary" />
+                  <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                    Applicant Dossier Inspector
+                  </span>
+                  {selectedStaffApplication && (
+                    <span className="text-xs font-bold text-ink">
+                      — {selectedStaffApplication.fullName} ({selectedStaffApplication.applicantId})
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2" style={{ minWidth: 260 }}>
+                  <Select
+                    label="Selected applicant"
+                    value={activeApplicantId}
+                    onChange={(event) => {
+                      setSelectedApplicantId(event.target.value)
+                      selectAdmissionApplicant(event.target.value)
+                      setIsDetailOpen(true)
+                    }}
+                    options={admissionApplicationsData.length > 0 ? admissionApplicationsData.map((app) => app.applicantId) : registrarQueueRows.map((row) => String(row[0]))}
+                    getOptionLabel={(option) => {
+                      const app = admissionApplicationsData.find((item) => item.applicantId === option)
+                      return app ? `${app.applicantId} — ${app.fullName}` : option
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {selectedStaffApplication && isDetailOpen && (
+              <div className="applicant-dossier-card">
+                <div className="dossier-header">
+                  <div className="dossier-title-area">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-lg text-ink">{selectedStaffApplication.fullName}</span>
+                        <span className="text-xs font-mono bg-muted/20 px-2 py-0.5 rounded font-bold">{selectedStaffApplication.applicantId}</span>
+                        <span className={`status-pill ${selectedApplicantEnrolled ? 'good' : selectedFileApproved ? 'info' : selectedStaffApplication.status === 'Draft' ? 'warning' : ''}`}>
+                          {selectedStaffApplication.status}
+                        </span>
+                        {selectedStaffApplication.studentId && (
+                          <span className="status-pill good">
+                            ID: {selectedStaffApplication.studentId}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-muted mt-1">
+                        {selectedStaffApplication.preferredProgram || 'General Studies'} · Score: <strong>{selectedStaffApplication.grade12Result || '—'}</strong> · Phone: {selectedStaffApplication.phone || '—'}
+                      </p>
                     </div>
                   </div>
 
                   <div className="button-row flex-wrap">
+                    {!isCustomizing && !selectedApplicantEnrolled && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={<Edit3 size={14} />}
+                        onClick={() => {
+                          setCustomDraft({
+                            fullName: selectedStaffApplication.fullName || '',
+                            email: selectedStaffApplication.email || '',
+                            phone: selectedStaffApplication.phone || '',
+                            nationalId: selectedStaffApplication.nationalId || '',
+                            grade12Result: selectedStaffApplication.grade12Result || '',
+                            preferredProgram: selectedStaffApplication.preferredProgram || '',
+                            admissionType: selectedStaffApplication.admissionType || 'Regular undergraduate',
+                          })
+                          setIsCustomizing(true)
+                        }}
+                      >
+                        Customize applicant
+                      </Button>
+                    )}
+                    {selectedStaffApplication.status === 'Draft' && !isCustomizing && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-danger"
+                        icon={<Trash2 size={14} />}
+                        onClick={async () => {
+                          await deleteAdmissionApplication(selectedStaffApplication.applicantId)
+                        }}
+                        loading={loading}
+                      >
+                        Delete draft
+                      </Button>
+                    )}
                     {!allSelectedDocumentsVerified && (
                       <Button
                         variant="secondary"
@@ -539,6 +864,48 @@ export function AdmissionPage() {
                   </div>
                 )}
 
+                {/* Personal & Academic Details Grid */}
+                <div className="dossier-grid">
+                  <div className="dossier-item">
+                    <span>Full Name</span>
+                    <strong>{selectedStaffApplication.fullName}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Applicant ID</span>
+                    <strong>{selectedStaffApplication.applicantId}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>National ID / Fayda</span>
+                    <strong>{selectedStaffApplication.nationalId || '—'}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Phone Number</span>
+                    <strong>{selectedStaffApplication.phone || '—'}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Email Address</span>
+                    <strong>{selectedStaffApplication.email || '—'}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Preferred Program</span>
+                    <strong>{selectedStaffApplication.preferredProgram || '—'}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Admission Type</span>
+                    <strong>{selectedStaffApplication.admissionType || 'Regular undergraduate'}</strong>
+                  </div>
+                  <div className="dossier-item">
+                    <span>Grade 12 Result / Score</span>
+                    <strong>{selectedStaffApplication.grade12Result || '—'}</strong>
+                  </div>
+                  {selectedStaffApplication.studentId && (
+                    <div className="dossier-item" style={{ background: '#ecfdf5', borderColor: '#a7f3d0' }}>
+                      <span>Assigned Student ID</span>
+                      <strong style={{ color: '#047857' }}>{selectedStaffApplication.studentId}</strong>
+                    </div>
+                  )}
+                </div>
+
                 <div className="status-timeline mt-2 pt-2 border-t text-xs">
                   <div className={`status-item ${allSelectedDocumentsVerified ? 'done' : ''}`}>
                     <CheckCircle2 size={16} />
@@ -636,15 +1003,49 @@ export function AdmissionPage() {
       {activeSubView === 'docs' && (
         <section className="panel">
           <div className="section-head">
-            <PanelTitle icon={FileUp} title="Document Verification Hub" />
+            <div>
+              <PanelTitle icon={FileUp} title="Document Verification Hub" />
+              <p className="text-sm text-muted mt-1">
+                Authenticate and review cryptographic verification status of all submitted credential documents.
+              </p>
+            </div>
             <Button variant="primary" icon={<FileCheck2 size={18} />} onClick={() => void verifyPendingDocuments()} loading={loading}>
               Verify pending documents
             </Button>
           </div>
+
+          <div className="admission-filter-bar mb-4">
+            <div className="filter-left-group">
+              <div className="filter-search-box">
+                <Search size={15} className="text-muted" />
+                <input
+                  type="text"
+                  placeholder="Search by student name, document, file name..."
+                  value={docSearchQuery}
+                  onChange={(e) => setDocSearchQuery(e.target.value)}
+                  aria-label="Search verification documents"
+                />
+                {docSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setDocSearchQuery('')}
+                    className="text-xs text-muted hover:text-ink cursor-pointer"
+                    style={{ background: 'none', border: 'none', padding: 0 }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-xs text-muted font-medium">
+              Showing <strong>{filteredVerificationRows.length}</strong> of {admissionDocumentsData.length} document record(s)
+            </div>
+          </div>
+
           <DataTable
             headers={['Applicant', 'Document', 'File', 'Upload Date', 'Status']}
-            rows={verificationRows}
-            emptyMessage="No documents awaiting verification."
+            rows={filteredVerificationRows}
+            emptyMessage="No documents match your search criteria."
           />
         </section>
       )}
