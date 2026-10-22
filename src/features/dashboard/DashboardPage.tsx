@@ -699,14 +699,14 @@ function RegistrarManagerExecutiveCockpit({
                 <p className="text-xs text-muted mt-0.5">High-stakes academic governance decisions reserved exclusively for the Registrar Manager.</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-4 border rounded-lg bg-surface flex flex-col justify-between">
+            <div className="milestone-grid">
+              <div className="milestone-card">
                 <div>
-                  <div className="flex items-center gap-2 mb-1.5 text-primary font-semibold text-sm">
+                  <div className="milestone-card-top">
                     <GraduationCap size={18} />
                     <span>Degree Conferral</span>
                   </div>
-                  <p className="text-xs text-muted mb-3">
+                  <p className="milestone-card-detail">
                     Review candidates with cleared finance, library, and department standings to authorize final institutional graduation approval.
                   </p>
                 </div>
@@ -715,13 +715,13 @@ function RegistrarManagerExecutiveCockpit({
                 </Button>
               </div>
 
-              <div className="p-4 border rounded-lg bg-surface flex flex-col justify-between">
+              <div className="milestone-card">
                 <div>
-                  <div className="flex items-center gap-2 mb-1.5 text-primary font-semibold text-sm">
+                  <div className="milestone-card-top">
                     <SlidersHorizontal size={18} />
                     <span>Publish Placement</span>
                   </div>
-                  <p className="text-xs text-muted mb-3">
+                  <p className="milestone-card-detail">
                     Execute national entrance screening cutoffs and publish official department placements to the university student portal.
                   </p>
                 </div>
@@ -730,13 +730,13 @@ function RegistrarManagerExecutiveCockpit({
                 </Button>
               </div>
 
-              <div className="p-4 border rounded-lg bg-surface flex flex-col justify-between">
+              <div className="milestone-card">
                 <div>
-                  <div className="flex items-center gap-2 mb-1.5 text-primary font-semibold text-sm">
+                  <div className="milestone-card-top">
                     <FileCheck2 size={18} />
                     <span>Official Grade Posting</span>
                   </div>
-                  <p className="text-xs text-muted mb-3">
+                  <p className="milestone-card-detail">
                     Commit department-approved exam results into permanent student records and official transcript calculations.
                   </p>
                 </div>
@@ -745,13 +745,13 @@ function RegistrarManagerExecutiveCockpit({
                 </Button>
               </div>
 
-              <div className="p-4 border rounded-lg bg-surface flex flex-col justify-between">
+              <div className="milestone-card">
                 <div>
-                  <div className="flex items-center gap-2 mb-1.5 text-primary font-semibold text-sm">
+                  <div className="milestone-card-top">
                     <UsersRound size={18} />
                     <span>Staff Oversight</span>
                   </div>
-                  <p className="text-xs text-muted mb-3">
+                  <p className="milestone-card-detail">
                     Audit registrar office staff accounts, supervise operational activity logs, and allocate departmental responsibilities.
                   </p>
                 </div>
@@ -988,29 +988,29 @@ function ActionableTaskCenter({
   if (tasks.length === 0) return null
 
   return (
-    <div className="panel p-4 border border-primary/20 bg-primary/5 rounded-lg" aria-label="Actionable tasks">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-md bg-primary/10 text-primary">
+    <div className="panel action-task-center" aria-label="Actionable tasks">
+      <div className="action-task-header">
+        <div className="action-task-title-group">
+          <div className="action-task-icon">
             <ClipboardCheck size={18} />
           </div>
           <div>
-            <strong className="text-sm font-semibold">Priority Action Items</strong>
-            <span className="ml-2 text-xs text-muted">({tasks.length} pending task{tasks.length > 1 ? 's' : ''})</span>
+            <strong className="action-task-heading">Priority Action Items</strong>
+            <span className="action-task-count">({tasks.length} pending task{tasks.length > 1 ? 's' : ''})</span>
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+      <div className="action-task-grid">
         {tasks.map((task) => (
-          <div key={task.id} className="p-3 border rounded-md bg-surface flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-semibold text-xs text-foreground">{task.title}</span>
-                <span className={`status-pill ${task.priority === 'high' ? 'danger' : task.priority === 'medium' ? 'warning' : 'info'} text-[10px] py-0 px-1.5`}>
+          <div key={task.id} className="action-task-card">
+            <div className="action-task-body">
+              <div className="action-task-top">
+                <span className="action-task-name">{task.title}</span>
+                <span className={`status-pill sm ${task.priority === 'high' ? 'danger' : task.priority === 'medium' ? 'warning' : 'info'}`}>
                   {task.priority === 'high' ? 'Urgent' : task.priority === 'medium' ? 'Review' : 'Action'}
                 </span>
               </div>
-              <p className="text-xs text-muted mb-3">{task.detail}</p>
+              <p className="action-task-detail">{task.detail}</p>
             </div>
             <Button variant="primary" size="sm" onClick={onGo(task.view, task.tab)}>
               {task.actionLabel}

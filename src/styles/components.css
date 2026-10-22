@@ -2177,6 +2177,32 @@ tbody tr:hover td {
   color: var(--color-success-dark);
 }
 
+.status-pill.danger {
+  background: var(--color-error-soft);
+  color: var(--color-error);
+  border: 1px solid rgba(220, 38, 38, 0.2);
+}
+
+.status-pill.warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning-dark);
+  border: 1px solid rgba(217, 119, 6, 0.2);
+}
+
+.status-pill.info {
+  background: var(--color-info-soft);
+  color: var(--color-info-dark);
+  border: 1px solid rgba(2, 132, 199, 0.2);
+}
+
+.status-pill.sm {
+  height: 22px;
+  padding: 0 var(--space-2);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+}
+
 .status-posted,
 .status-approved {
   background: var(--color-success-soft);
@@ -3424,3 +3450,173 @@ tbody tr:hover td {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* Priority Action Items & Actionable Task Center */
+.action-task-center {
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.03) 0%, rgba(37, 99, 235, 0.01) 100%), var(--surface-card);
+  border: 1px solid rgba(37, 99, 235, 0.18) !important;
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  margin-bottom: var(--space-6);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.action-task-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.action-task-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.action-task-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.action-task-heading {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--ink);
+}
+
+.action-task-count {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  font-weight: var(--weight-normal);
+}
+
+.action-task-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+.action-task-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  min-height: 140px;
+  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.action-task-card:hover {
+  border-color: var(--color-primary-300);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+}
+
+.action-task-body {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--space-3);
+}
+
+.action-task-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.action-task-name {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  line-height: var(--leading-tight);
+}
+
+.action-task-detail {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.action-task-card button {
+  width: 100%;
+}
+
+/* Institutional Milestone Decisions */
+.milestone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.milestone-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  min-height: 160px;
+  transition: border-color var(--duration-fast) var(--ease-default);
+}
+
+.milestone-card:hover {
+  border-color: var(--color-primary-300);
+}
+
+.milestone-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--primary);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+}
+
+.milestone-card-detail {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+  line-height: 1.45;
+  margin-bottom: var(--space-3);
+}
+
+.milestone-card button {
+  width: 100%;
+}
+
+/* Common Layout Utilities */
+.flex { display: flex; }
+.flex-col { flex-direction: column; }
+.items-center { align-items: center; }
+.justify-between { justify-content: space-between; }
+.gap-1 { gap: var(--space-1); }
+.gap-2 { gap: var(--space-2); }
+.gap-3 { gap: var(--space-3); }
+.gap-4 { gap: var(--space-4); }
+.p-3 { padding: var(--space-3); }
+.p-4 { padding: var(--space-4); }
+.mb-1 { margin-bottom: var(--space-1); }
+.mb-2 { margin-bottom: var(--space-2); }
+.mb-3 { margin-bottom: var(--space-3); }
+.mb-4 { margin-bottom: var(--space-4); }
+.ml-2 { margin-left: var(--space-2); }
+.rounded-md { border-radius: var(--radius-md); }
+.rounded-lg { border-radius: var(--radius-lg); }
+.bg-surface { background: var(--surface-card); }
+.font-semibold { font-weight: var(--weight-semibold); }
+
