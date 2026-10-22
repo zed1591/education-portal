@@ -1,3 +1,10 @@
+import type {
+  PaymentTransaction,
+  TuitionStatement,
+  AdmissionBatchImportResult,
+  GradeBatchImportResult,
+} from '../../types'
+
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api'
 let csrfToken: string | null = null
 
@@ -146,6 +153,9 @@ export type ApiStudentProfile = {
   program: string
   yearLevel: string
   academicStatus: string
+  portalUsername?: string
+  hasAccount?: boolean
+  accountStatus?: string
 }
 
 export type ApiStudentIDCard = {
@@ -409,6 +419,11 @@ export type ApiCourseSectionCreateRequest = {
   department: string
   sectionCode: string
   capacity: number
+  days?: string[]
+  startTime?: string
+  endTime?: string
+  building?: string
+  room?: string
 }
 
 export type ApiGraduationRecord = {
@@ -426,7 +441,7 @@ export type ApiGraduationRecord = {
 
 export type ApiClient = ReturnType<typeof createApiClient>
 
-export function createApiClient(getToken: () => string | null) {
+export function createApiClient(getToken: () => string | null = () => null) {
   return {
     login: (username: string, password: string) =>
       request<LoginResponse>('/auth/login', {
@@ -457,6 +472,11 @@ export function createApiClient(getToken: () => string | null) {
     notifications: () => request<ApiNotification[]>('/notifications', { token: getToken() }),
     markNotificationRead: (notificationId: string) =>
       request<ApiNotification>(`/notifications/${notificationId}/read`, {
+        method: 'POST',
+        token: getToken(),
+      }),
+    markAllNotificationsRead: () =>
+      request<{ status: string }>('/notifications/read-all', {
         method: 'POST',
         token: getToken(),
       }),
@@ -579,6 +599,22 @@ export function createApiClient(getToken: () => string | null) {
         method: 'POST',
         token: getToken(),
       }),
+    updateStaffAdmissionApplication: (applicantId: string, payload: Partial<ApiAdmissionApplicationRequest>) =>
+      request<ApiAdmissionApplication>(`/registrar/admission/applications/${encodeURIComponent(applicantId)}`, {
+        method: 'PUT',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    deleteAdmissionApplication: (applicantId: string) =>
+      request<{ status: string; applicantId: string }>(`/registrar/admission/applications/${encodeURIComponent(applicantId)}`, {
+        method: 'DELETE',
+        token: getToken(),
+      }),
+    clearAdmissionDrafts: () =>
+      request<{ status: string; deletedCount: number }>('/registrar/admission/drafts', {
+        method: 'DELETE',
+        token: getToken(),
+      }),
     transcriptRequests: () => request<ApiTranscriptRequest[]>('/registrar/transcript-requests', { token: getToken() }),
     approveTranscript: (requestId: string) =>
       request<ApiTranscriptRequest>(`/registrar/transcript-requests/${requestId}/approve`, {
@@ -595,6 +631,8 @@ export function createApiClient(getToken: () => string | null) {
       requestBlob(`/registrar/documents/${encodeURIComponent(documentId)}/download`, { token: getToken() }),
     verifyIssuedDocument: (code: string) =>
       request<ApiIssuedDocument>(`/documents/verify/${encodeURIComponent(code)}`),
+    downloadVerifiedPdf: (code: string) =>
+      requestBlob(`/documents/verify/${encodeURIComponent(code)}/pdf`),
     courseCatalog: () => request<ApiCourseCatalogItem[]>('/courses', { token: getToken() }),
     courseSections: () => request<ApiCourseSection[]>('/course-sections', { token: getToken() }),
     createCourseSection: (payload: ApiCourseSectionCreateRequest) =>
@@ -762,7 +800,60 @@ export function createApiClient(getToken: () => string | null) {
         method: 'PUT',
         token: getToken(),
       }),
+    bulkImportAdmissions: (payload: { csvContent?: string; rows?: unknown[]; clearDrafts?: boolean }) =>
+      request<AdmissionBatchImportResult>('/registrar/admission/import', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    exportSectionGrades: (sectionId: string) =>
+      requestText(`/instructor/course-sections/${sectionId}/grades/export`, { token: getToken() }),
+    importSectionGrades: (sectionId: string, payload: { csvContent?: string; grades?: unknown[] }) =>
+      request<GradeBatchImportResult>(`/instructor/course-sections/${sectionId}/grades/import`, {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    studentFinanceStatement: () =>
+      request<TuitionStatement>('/student/finance/statement', { token: getToken() }),
+    studentPayTuition: (payload: { amount: number; method: string; referenceCode?: string; description?: string }) =>
+      request<PaymentTransaction>('/student/finance/pay', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    financeTuitionStatement: (studentId: string) =>
+      request<TuitionStatement>(`/finance/tuition/${studentId}`, { token: getToken() }),
+    recordFinancePayment: (payload: { studentId: string; amount: number; method: string; referenceCode?: string; description?: string }) =>
+      request<PaymentTransaction>('/finance/pay', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    paymentTransactions: () =>
+      request<PaymentTransaction[]>('/finance/payments', { token: getToken() }),
+    exportMoodleRoster: (sectionId?: string) =>
+      requestText(`/academic/lms/moodle-export${sectionId ? `?sectionId=${encodeURIComponent(sectionId)}` : ''}`, { token: getToken() }),
+    exportCanvasRoster: (sectionId?: string) =>
+      requestText(`/academic/lms/canvas-export${sectionId ? `?sectionId=${encodeURIComponent(sectionId)}` : ''}`, { token: getToken() }),
   }
+}
+
+async function requestText(path: string, options: RequestInit & { token?: string | null } = {}): Promise<string> {
+  const headers = new Headers(options.headers)
+  if (options.token) {
+    headers.set('Authorization', `Bearer ${options.token}`)
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+    credentials: options.credentials ?? 'include',
+  })
+  updateCsrfToken(response)
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorMessage(response))
+  }
+  return response.text()
 }
 
 async function request<T>(path: string, options: RequestInit & { token?: string | null } = {}): Promise<T> {

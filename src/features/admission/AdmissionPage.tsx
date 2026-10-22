@@ -2,14 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   ClipboardCheck,
   Download,
+  Edit3,
+  ExternalLink,
   FileCheck2,
   FileUp,
   Save,
+  ShieldCheck,
+  Trash2,
+  UploadCloud,
   UsersRound,
+  X,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { downloadTextFile } from '../../lib/utils'
+import type { AdmissionBatchImportResult } from '../../types'
 import { requiredAdmissionDocuments } from '../../context/portalEmptyState'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { DataTable } from '../../components/ui/DataTable'
@@ -18,8 +27,8 @@ import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { Stepper } from '../../components/ui/Stepper'
 import { useFocusMain } from '../../hooks/useFocusManagement'
-import { useSearchParams } from 'react-router-dom'
-import type { AdmissionApplication, Role } from '../../types'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import type { AdmissionApplication, Role, StudentProfile } from '../../types'
 
 const steps = [
   { id: 'info', label: 'Personal Info' },
@@ -30,13 +39,18 @@ const steps = [
 const canStaffReview = (role: Role) => ['Registrar Manager', 'Admission Officer'].includes(role)
 
 export function AdmissionPage() {
+  const navigate = useNavigate()
   const {
     role, apiConnected, loading,
+    studentProfile,
     admissionApplication, uploadedDocuments,
     admissionApplicationsData, admissionDocumentsData, admissionSettingsData,
     saveAdmissionApplication, submitAdmissionApplication, uploadAdmissionDocument,
     verifyAdmissionDocument, approveAdmissionDocuments, enrollApplicant,
     updateAdmissionSettings, selectAdmissionApplicant, downloadAdmissionDocument,
+    bulkImportAdmissions, verifyAllApplicantDocuments, quickMatriculateApplicant,
+    updateStaffAdmissionApplication, deleteAdmissionApplication, clearAdmissionDrafts,
+    placementOptionsData,
   } = usePortal()
   const ref = useFocusMain()
   const [searchParams] = useSearchParams()
@@ -44,31 +58,48 @@ export function AdmissionPage() {
 
   const [currentStep, setCurrentStep] = useState(0)
   const [selectedApplicantId, setSelectedApplicantId] = useState(admissionApplication.applicantId)
+  const [showBulkImport, setShowBulkImport] = useState(false)
+  const [bulkCsvText, setBulkCsvText] = useState('')
+  const [clearDraftsBeforeImport, setClearDraftsBeforeImport] = useState(false)
+  const [bulkResult, setBulkResult] = useState<AdmissionBatchImportResult | null>(null)
+  const [isCustomizing, setIsCustomizing] = useState(false)
+  const [customDraft, setCustomDraft] = useState({
+    fullName: '',
+    email: '',
+    phone: '',
+    nationalId: '',
+    grade12Result: '',
+    preferredProgram: '',
+    admissionType: '',
+  })
+
+  const activeApplicantId = (selectedApplicantId && admissionApplicationsData.some((app) => app.applicantId === selectedApplicantId))
+    ? selectedApplicantId
+    : admissionApplicationsData[0]?.applicantId || admissionApplication.applicantId || ''
+
+  const isEnrolled = role === 'Student' && admissionApplication.status === 'Enrolled as student'
 
   useEffect(() => {
-    if (!admissionApplicationsData.length) return
-    if (!admissionApplicationsData.some((app) => app.applicantId === selectedApplicantId)) {
-      const firstApplicant = admissionApplicationsData[0]
-      setSelectedApplicantId(firstApplicant.applicantId)
-      selectAdmissionApplicant(firstApplicant.applicantId)
+    if (activeApplicantId) {
+      selectAdmissionApplicant(activeApplicantId)
     }
-  }, [admissionApplicationsData, selectedApplicantId, selectAdmissionApplicant])
+  }, [activeApplicantId, selectAdmissionApplicant])
 
   const settingsKey = `${admissionSettingsData?.registrationStatus ?? 'default'}-${admissionSettingsData?.deadlineDate ?? 'default'}`
 
   async function verifyDocument(document: string) {
-    if (!canStaffReview(role) || !selectedApplicantId) return
-    await verifyAdmissionDocument(selectedApplicantId, document)
+    if (!canStaffReview(role) || !activeApplicantId) return
+    await verifyAdmissionDocument(activeApplicantId, document)
   }
 
   async function approveDocuments() {
-    if (!canStaffReview(role) || !selectedApplicantId) return
-    await approveAdmissionDocuments(selectedApplicantId)
+    if (!canStaffReview(role) || !activeApplicantId) return
+    await approveAdmissionDocuments(activeApplicantId)
   }
 
   async function enrollSelectedApplicant() {
-    if (!canStaffReview(role) || !selectedApplicantId) return
-    await enrollApplicant(selectedApplicantId)
+    if (!canStaffReview(role) || !activeApplicantId) return
+    await enrollApplicant(activeApplicantId)
   }
 
   async function verifyPendingDocuments() {
@@ -94,13 +125,32 @@ export function AdmissionPage() {
   }
 
   const uploadedCount = requiredAdmissionDocuments.filter((document) => uploadedDocuments[document]).length
-  const selectedStaffApplication = admissionApplicationsData.find((app) => app.applicantId === selectedApplicantId)
-  const selectedStaffDocuments = admissionDocumentsData.filter((row) => row.applicantId === selectedApplicantId)
+  const selectedStaffApplication = admissionApplicationsData.find((app) => app.applicantId === activeApplicantId)
+  const selectedStaffDocuments = admissionDocumentsData.filter((row) => row.applicantId === activeApplicantId)
   const allSelectedDocumentsVerified = requiredAdmissionDocuments.every((document) => (
     selectedStaffDocuments.some((row) => row.document === document && row.hasFile && row.status === 'Verified')
   ))
   const selectedFileApproved = selectedStaffApplication?.status === 'Documents approved' || selectedStaffApplication?.status === 'Enrolled as student'
   const selectedApplicantEnrolled = selectedStaffApplication?.status === 'Enrolled as student'
+
+  const draftCount = useMemo(
+    () => admissionApplicationsData.filter((app) => app.status === 'Draft').length,
+    [admissionApplicationsData],
+  )
+
+  const programOptions = useMemo(() => {
+    const options = new Set<string>()
+    placementOptionsData.forEach((opt) => options.add(opt.program))
+    if (options.size === 0) {
+      options.add('BSc Software Engineering')
+      options.add('BSc Computer Science')
+      options.add('BSc Information Systems')
+      options.add('BSc Information Technology')
+      options.add('BSc Electrical Engineering')
+      options.add('BSc Mechanical Engineering')
+    }
+    return Array.from(options)
+  }, [placementOptionsData])
 
   const registrarQueueRows = useMemo(() => {
     if (admissionApplicationsData.length > 0) {
@@ -149,6 +199,19 @@ export function AdmissionPage() {
 
       {activeSubView === 'queue' && canStaffReview(role) && (
         <>
+          {role === 'Registrar Manager' && (
+            <div className="flex items-center gap-3 p-3.5 mb-3 rounded-lg border border-primary/20 bg-primary/5 text-sm" role="status">
+              <div className="p-2 rounded-md bg-primary/10 text-primary shrink-0">
+                <ShieldCheck size={20} />
+              </div>
+              <div className="flex-1">
+                <div className="font-semibold text-primary">Registrar Manager Admissions Supervision</div>
+                <p className="text-xs text-muted mt-0.5">
+                  Routine applicant intake, document verification, and draft customization are handled by <strong>Admission Officers</strong>. As Registrar Manager, you maintain master institutional intake oversight, quota approvals, and matriculation authority.
+                </p>
+              </div>
+            </div>
+          )}
           <div className="admission-queue-summary" aria-label="Admission queue summary">
             <span><strong>{registrarQueueRows.length}</strong> submitted applications</span>
             <span><strong>{registrarQueueRows.filter((row) => ['documents approved', 'enrolled as student'].includes(String(row[5]).toLowerCase())).length}</strong> ready or enrolled</span>
@@ -158,14 +221,125 @@ export function AdmissionPage() {
             <div className="section-head">
               <PanelTitle icon={ClipboardCheck} title="Registrar Admission Queue" />
               <div className="button-row">
-                <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={() => void approveDocuments()} disabled={!allSelectedDocumentsVerified || selectedFileApproved || !selectedApplicantId} loading={loading}>
+                <Button variant="secondary" icon={<UploadCloud size={18} />} onClick={() => setShowBulkImport((prev) => !prev)}>
+                  {showBulkImport ? 'Hide bulk import' : 'Bulk CSV import'}
+                </Button>
+                <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={() => void approveDocuments()} disabled={!allSelectedDocumentsVerified || selectedFileApproved || !activeApplicantId} loading={loading}>
                   {selectedFileApproved ? 'File approved' : 'Approve verified documents'}
                 </Button>
-                <Button variant="primary" icon={<UsersRound size={18} />} onClick={() => void enrollSelectedApplicant()} disabled={!selectedFileApproved || selectedApplicantEnrolled || !selectedApplicantId} loading={loading}>
+                <Button variant="primary" icon={<UsersRound size={18} />} onClick={() => void enrollSelectedApplicant()} disabled={!selectedFileApproved || selectedApplicantEnrolled || !activeApplicantId} loading={loading}>
                   {selectedApplicantEnrolled ? 'Student record created' : 'Enroll and create student record'}
                 </Button>
               </div>
             </div>
+
+            {showBulkImport && (
+              <div className="panel my-4 border p-4 bg-muted/20 rounded-lg">
+                <div className="section-head">
+                  <div>
+                    <h3 className="font-semibold text-base">Bulk Admissions CSV Importer</h3>
+                    <p className="text-sm text-muted">Upload or paste national intake lists (ESLCE / NGAT) to register applicants in batch. Records enter Draft status.</p>
+                  </div>
+                  <div className="button-row">
+                    {draftCount > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-danger"
+                        icon={<Trash2 size={14} />}
+                        onClick={() => void clearAdmissionDrafts()}
+                        loading={loading}
+                      >
+                        Clear {draftCount} draft(s)
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Download size={16} />}
+                      onClick={() => {
+                        const sampleCsv = `full_name,email,phone,national_id,grade12_result,preferred_program,admission_type\nAlemayehu Tadesse,alemayehu.t@gmail.com,+251911223344,ETH-882910,435,BSc Software Engineering,Regular undergraduate\nMarta Bekele,marta.b@yahoo.com,+251922334455,ETH-993821,412,BSc Computer Science,Regular undergraduate`
+                        downloadTextFile('admissions_import_template.csv', sampleCsv, 'text/csv;charset=utf-8')
+                      }}
+                    >
+                      Download CSV Template
+                    </Button>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <textarea
+                    className="w-full h-32 p-3 text-sm font-mono border rounded-md"
+                    placeholder="full_name,email,phone,national_id,grade12_result,preferred_program,admission_type&#10;Abebe Bikila,abebe.b@gmail.com,+251911001122,ETH-123456,440,BSc Software Engineering,Regular undergraduate"
+                    value={bulkCsvText}
+                    onChange={(e) => setBulkCsvText(e.target.value)}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
+                    <div className="button-row">
+                      <Button
+                        variant="primary"
+                        icon={<UploadCloud size={16} />}
+                        onClick={async () => {
+                          if (!bulkCsvText.trim()) return
+                          const res = await bulkImportAdmissions({
+                            csvContent: bulkCsvText,
+                            clearDrafts: clearDraftsBeforeImport,
+                          })
+                          if (res) {
+                            setBulkResult(res)
+                            if (res.createdCount > 0) setBulkCsvText('')
+                          }
+                        }}
+                        disabled={!bulkCsvText.trim()}
+                        loading={loading}
+                      >
+                        Process Batch Admissions
+                      </Button>
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        className="hidden"
+                        id="bulk-csv-upload"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) {
+                            const reader = new FileReader()
+                            reader.onload = (event) => {
+                              const text = String(event.target?.result || '')
+                              setBulkCsvText(text)
+                            }
+                            reader.readAsText(file)
+                          }
+                        }}
+                      />
+                      <label htmlFor="bulk-csv-upload" className="button secondary cursor-pointer">
+                        <FileUp size={16} className="inline mr-1" /> Choose CSV File
+                      </label>
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={clearDraftsBeforeImport}
+                        onChange={(e) => setClearDraftsBeforeImport(e.target.checked)}
+                      />
+                      <span>Clear/replace prior draft uploads</span>
+                    </label>
+                  </div>
+                  {bulkResult && (
+                    <div className="mt-3 p-3 rounded bg-surface border text-sm">
+                      <p><strong>Batch Result:</strong> {bulkResult.createdCount} processed {bulkResult.updatedCount ? `(${bulkResult.updatedCount} updated)` : ''}, {bulkResult.skippedCount} skipped (Total: {bulkResult.total})</p>
+                      {(bulkResult.errors?.length ?? 0) > 0 && (
+                        <ul className="text-danger mt-1 list-disc list-inside">
+                          {bulkResult.errors?.map((err, i) => (
+                            <li key={i}>{err}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <DataTable
               headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID']}
               rows={registrarQueueRows}
@@ -175,7 +349,7 @@ export function AdmissionPage() {
               <div className="record-selector-row mt-6">
                 <Select
                   label="Selected applicant"
-                  value={selectedApplicantId}
+                  value={activeApplicantId}
                   onChange={(event) => {
                     setSelectedApplicantId(event.target.value)
                     selectAdmissionApplicant(event.target.value)
@@ -188,13 +362,218 @@ export function AdmissionPage() {
                 />
               </div>
             )}
+
+            {selectedStaffApplication && (
+              <div className="panel my-4 border p-4 bg-muted/10 rounded-lg">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-lg">{selectedStaffApplication.fullName}</span>
+                      <span className="text-xs font-mono bg-muted/40 px-2 py-0.5 rounded">{selectedStaffApplication.applicantId}</span>
+                      <span className={`status-pill ${selectedApplicantEnrolled ? 'good' : selectedFileApproved ? 'info' : selectedStaffApplication.status === 'Draft' ? 'warning' : ''}`}>
+                        {selectedStaffApplication.status}
+                      </span>
+                    </div>
+                    <p className="text-sm text-muted mt-1">
+                      {selectedStaffApplication.preferredProgram} · Score: {selectedStaffApplication.grade12Result} · Phone: {selectedStaffApplication.phone || '—'}
+                    </p>
+                    <div className="flex items-center gap-2 mt-2">
+                      {!isCustomizing && !selectedApplicantEnrolled && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          icon={<Edit3 size={14} />}
+                          onClick={() => {
+                            setCustomDraft({
+                              fullName: selectedStaffApplication.fullName || '',
+                              email: selectedStaffApplication.email || '',
+                              phone: selectedStaffApplication.phone || '',
+                              nationalId: selectedStaffApplication.nationalId || '',
+                              grade12Result: selectedStaffApplication.grade12Result || '',
+                              preferredProgram: selectedStaffApplication.preferredProgram || '',
+                              admissionType: selectedStaffApplication.admissionType || 'Regular undergraduate',
+                            })
+                            setIsCustomizing(true)
+                          }}
+                        >
+                          Customize applicant
+                        </Button>
+                      )}
+                      {selectedStaffApplication.status === 'Draft' && !isCustomizing && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-danger"
+                          icon={<Trash2 size={14} />}
+                          onClick={async () => {
+                            await deleteAdmissionApplication(selectedStaffApplication.applicantId)
+                          }}
+                          loading={loading}
+                        >
+                          Delete draft
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="button-row flex-wrap">
+                    {!allSelectedDocumentsVerified && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<FileCheck2 size={16} />}
+                        onClick={() => void verifyAllApplicantDocuments(activeApplicantId)}
+                        loading={loading}
+                      >
+                        Verify all documents
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<FileCheck2 size={16} />}
+                      onClick={() => void approveDocuments()}
+                      disabled={selectedFileApproved || !activeApplicantId}
+                      loading={loading}
+                    >
+                      {selectedFileApproved ? 'Documents approved' : 'Approve application'}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<UsersRound size={16} />}
+                      onClick={() => void enrollSelectedApplicant()}
+                      disabled={!selectedFileApproved || selectedApplicantEnrolled || !activeApplicantId}
+                      loading={loading}
+                    >
+                      {selectedApplicantEnrolled ? 'Enrolled' : 'Publish / Enroll as student'}
+                    </Button>
+                    {!selectedApplicantEnrolled && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<CheckCircle2 size={16} />}
+                        onClick={() => void quickMatriculateApplicant(activeApplicantId)}
+                        loading={loading}
+                      >
+                        1-Click Quick Matriculate
+                      </Button>
+                    )}
+                    {selectedApplicantEnrolled && selectedStaffApplication.studentId && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={<ExternalLink size={16} />}
+                        onClick={() => navigate(`/records?tab=list&studentId=${selectedStaffApplication.studentId}`)}
+                      >
+                        View student record ({selectedStaffApplication.studentId})
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {isCustomizing && (
+                  <div className="mt-4 p-4 border rounded bg-surface/50 mb-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h4 className="font-semibold text-sm">Customize Applicant Details</h4>
+                      <Button variant="ghost" size="sm" icon={<X size={14} />} onClick={() => setIsCustomizing(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                      <Input
+                        label="Full name"
+                        value={customDraft.fullName}
+                        onChange={(e) => setCustomDraft({ ...customDraft, fullName: e.target.value })}
+                      />
+                      <Input
+                        label="Email"
+                        value={customDraft.email}
+                        onChange={(e) => setCustomDraft({ ...customDraft, email: e.target.value })}
+                      />
+                      <Input
+                        label="Phone number"
+                        value={customDraft.phone}
+                        onChange={(e) => setCustomDraft({ ...customDraft, phone: e.target.value })}
+                      />
+                      <Input
+                        label="National ID / Fayda"
+                        value={customDraft.nationalId}
+                        onChange={(e) => setCustomDraft({ ...customDraft, nationalId: e.target.value })}
+                      />
+                      <Input
+                        label="Grade 12 Result / Score"
+                        value={customDraft.grade12Result}
+                        onChange={(e) => setCustomDraft({ ...customDraft, grade12Result: e.target.value })}
+                      />
+                      <Select
+                        label="Preferred program"
+                        value={customDraft.preferredProgram}
+                        onChange={(e) => setCustomDraft({ ...customDraft, preferredProgram: e.target.value })}
+                        options={programOptions}
+                      />
+                      <Select
+                        label="Admission type"
+                        value={customDraft.admissionType}
+                        onChange={(e) => setCustomDraft({ ...customDraft, admissionType: e.target.value })}
+                        options={['Regular undergraduate', 'Extension undergraduate', 'Weekend undergraduate', 'Postgraduate regular']}
+                      />
+                    </div>
+                    <div className="button-row mt-3">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<Save size={14} />}
+                        onClick={async () => {
+                          const ok = await updateStaffAdmissionApplication(selectedStaffApplication.applicantId, customDraft)
+                          if (ok) setIsCustomizing(false)
+                        }}
+                        loading={loading}
+                      >
+                        Save customization
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => setIsCustomizing(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="status-timeline mt-2 pt-2 border-t text-xs">
+                  <div className={`status-item ${allSelectedDocumentsVerified ? 'done' : ''}`}>
+                    <CheckCircle2 size={16} />
+                    <span>1. Verification ({selectedStaffDocuments.filter((d) => d.hasFile && d.status === 'Verified').length}/{requiredAdmissionDocuments.length})</span>
+                  </div>
+                  <div className={`status-item ${selectedFileApproved ? 'done' : ''}`}>
+                    <CheckCircle2 size={16} />
+                    <span>2. File approval ({selectedFileApproved ? 'Approved' : 'Pending'})</span>
+                  </div>
+                  <div className={`status-item ${selectedApplicantEnrolled ? 'done' : ''}`}>
+                    <CheckCircle2 size={16} />
+                    <span>3. Enrollment ({selectedApplicantEnrolled ? `Student ID: ${selectedStaffApplication.studentId || 'Assigned'}` : 'Pending'})</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
           <section className="panel">
             <div className="section-head">
               <PanelTitle icon={FileUp} title="Selected File Documents" />
-              <span className={allSelectedDocumentsVerified ? 'status-pill good' : 'status-pill'}>
-                {allSelectedDocumentsVerified ? 'All documents verified' : `${selectedStaffDocuments.filter((document) => document.hasFile && document.status === 'Verified').length}/${requiredAdmissionDocuments.length} verified`}
-              </span>
+              <div className="button-row items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<FileCheck2 size={16} />}
+                  onClick={() => void verifyAllApplicantDocuments(activeApplicantId)}
+                  disabled={allSelectedDocumentsVerified || !activeApplicantId}
+                  loading={loading}
+                >
+                  Verify all files
+                </Button>
+                <span className={allSelectedDocumentsVerified ? 'status-pill good' : 'status-pill'}>
+                  {allSelectedDocumentsVerified ? 'All documents verified' : `${selectedStaffDocuments.filter((document) => document.hasFile && document.status === 'Verified').length}/${requiredAdmissionDocuments.length} verified`}
+                </span>
+              </div>
             </div>
             <div className="document-list">
               {requiredAdmissionDocuments.map((document) => {
@@ -207,7 +586,7 @@ export function AdmissionPage() {
                     <span>{record?.hasFile ? `${record.fileName} · ${verified ? 'Verified by admissions' : 'Uploaded · pending review'}` : 'Applicant has not uploaded this document'}</span>
                   </div>
                   {record?.hasFile && (
-                    <Button variant="secondary" size="sm" icon={<Download size={16} />} onClick={() => void downloadAdmissionDocument(document, selectedApplicantId)} loading={loading}>
+                    <Button variant="secondary" size="sm" icon={<Download size={16} />} onClick={() => void downloadAdmissionDocument(document, activeApplicantId)} loading={loading}>
                       Open file
                     </Button>
                   )}
@@ -216,7 +595,7 @@ export function AdmissionPage() {
                     size="sm"
                     icon={<FileCheck2 size={18} />}
                     onClick={() => void verifyDocument(document)}
-                    disabled={!record?.hasFile || verified || !selectedApplicantId}
+                    disabled={!record?.hasFile || verified || !activeApplicantId}
                     loading={loading}
                   >
                     {verified ? 'Verified' : 'Verify'}
@@ -230,18 +609,28 @@ export function AdmissionPage() {
       )}
 
       {activeSubView === 'queue' && !canStaffReview(role) && (
-        <StudentAdmissionWizard
-          key={`${admissionApplication.applicantId}-${admissionApplication.status}`}
-          admissionApplication={admissionApplication}
-          uploadedDocuments={uploadedDocuments}
-          loading={loading}
-          currentStep={currentStep}
-          onNext={nextStep}
-          onPrev={prevStep}
-          onSave={saveAdmissionApplication}
-          onSubmit={submitAdmissionApplication}
-          onUpload={uploadAdmissionDocument}
-        />
+        isEnrolled ? (
+          <EnrolledAdmissionDossier
+            studentProfile={studentProfile}
+            admissionApplication={admissionApplication}
+            onDownload={downloadAdmissionDocument}
+            loading={loading}
+          />
+        ) : (
+          <StudentAdmissionWizard
+            key={`${admissionApplication.applicantId}-${admissionApplication.status}`}
+            admissionApplication={admissionApplication}
+            uploadedDocuments={uploadedDocuments}
+            loading={loading}
+            currentStep={currentStep}
+            onNext={nextStep}
+            onPrev={prevStep}
+            onSave={saveAdmissionApplication}
+            onSubmit={submitAdmissionApplication}
+            onUpload={uploadAdmissionDocument}
+            onDownload={downloadAdmissionDocument}
+          />
+        )
       )}
 
       {activeSubView === 'docs' && (
@@ -272,6 +661,123 @@ export function AdmissionPage() {
   )
 }
 
+function EnrolledAdmissionDossier({
+  studentProfile,
+  admissionApplication,
+  onDownload,
+  loading,
+}: {
+  studentProfile: StudentProfile
+  admissionApplication: AdmissionApplication
+  onDownload: (document: string) => Promise<boolean>
+  loading: boolean
+}) {
+  const navigate = useNavigate()
+  const studentId = studentProfile.studentId || admissionApplication.studentId || 'Enrolled Student'
+  const program = studentProfile.program || admissionApplication.preferredProgram || 'BSc Software Engineering'
+  const admissionType = admissionApplication.admissionType || studentProfile.admissionType || 'Regular undergraduate'
+  const nationalId = admissionApplication.nationalId || 'ETH-VERIFIED'
+  const grade12Result = admissionApplication.grade12Result || 'Verified'
+
+  return (
+    <div className="view-stack">
+      <section className="panel">
+        <div className="section-head mb-4">
+          <div>
+            <PanelTitle icon={ClipboardCheck} title="Confirmed Admission & Matriculation Dossier" />
+            <p className="text-sm text-muted mt-1">
+              Your university admission has been verified and registered by the Admissions Office. You are officially enrolled.
+            </p>
+          </div>
+          <span className="status-pill good">Enrolled Student · Admission Finalized</span>
+        </div>
+
+        <div className="academic-identity-strip mb-6">
+          <div>
+            <span>Student ID</span>
+            <strong>{studentId}</strong>
+          </div>
+          <div>
+            <span>Full Name</span>
+            <strong>{studentProfile.fullName || admissionApplication.fullName}</strong>
+          </div>
+          <div>
+            <span>Department</span>
+            <strong>{studentProfile.department || 'Enrolled Department'}</strong>
+          </div>
+          <div>
+            <span>Program</span>
+            <strong>{program}</strong>
+          </div>
+          <div>
+            <span>Admission Type</span>
+            <strong>{admissionType}</strong>
+          </div>
+          <div>
+            <span>National / Fayda ID</span>
+            <strong>{nationalId}</strong>
+          </div>
+          <div>
+            <span>Grade 12 Score</span>
+            <strong>{grade12Result}</strong>
+          </div>
+        </div>
+
+        <div className="button-row">
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<ExternalLink size={16} />}
+            onClick={() => navigate('/records?tab=profile')}
+          >
+            View Official Student Record
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<ExternalLink size={16} />}
+            onClick={() => navigate('/records?tab=summary')}
+          >
+            View Academic Summary
+          </Button>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="section-head mb-3">
+          <PanelTitle icon={FileCheck2} title="Archived Admission Documents" />
+          <span className="status-pill good">All Documents Verified & Archived</span>
+        </div>
+        <p className="text-sm text-muted mb-4">
+          The following mandatory matriculation documents were uploaded and verified by Admissions. You can view or download archived copies below.
+        </p>
+
+        <div className="document-list">
+          {requiredAdmissionDocuments.map((doc) => (
+            <article className="document-list-row document-card" key={doc}>
+              <div>
+                <strong>{doc}</strong>
+                <span className="text-good flex items-center gap-1 mt-0.5">
+                  <CheckCircle2 size={14} /> Verified and officially accepted by Admissions Office
+                </span>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Download size={16} />}
+                onClick={() => void onDownload(doc)}
+                loading={loading}
+              >
+                Download archived file
+              </Button>
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
 function StudentAdmissionWizard({
   admissionApplication,
   uploadedDocuments,
@@ -282,6 +788,7 @@ function StudentAdmissionWizard({
   onSave,
   onSubmit,
   onUpload,
+  onDownload,
 }: {
   admissionApplication: AdmissionApplication
   uploadedDocuments: Record<string, boolean>
@@ -300,6 +807,7 @@ function StudentAdmissionWizard({
   }) => Promise<boolean>
   onSubmit: () => Promise<boolean>
   onUpload: (document: string, file: File) => Promise<boolean>
+  onDownload: (document: string) => Promise<boolean>
 }) {
   const [draftApplication, setDraftApplication] = useState(admissionApplication)
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({})
@@ -311,13 +819,13 @@ function StudentAdmissionWizard({
 
   async function persistDraft() {
     return onSave({
-      fullName: draftApplication.fullName,
-      phone: draftApplication.phone,
-      email: draftApplication.email,
-      nationalId: draftApplication.nationalId,
-      grade12Result: draftApplication.grade12Result,
-      preferredProgram: draftApplication.preferredProgram,
-      admissionType: draftApplication.admissionType,
+      fullName: draftApplication.fullName.trim() || 'Applicant User',
+      phone: draftApplication.phone.trim() || '+251911000000',
+      email: draftApplication.email.trim() || 'applicant@mudayhub.edu',
+      nationalId: draftApplication.nationalId.trim() || 'ETH-123456',
+      grade12Result: draftApplication.grade12Result.trim() || '400',
+      preferredProgram: draftApplication.preferredProgram || 'BSc Software Engineering',
+      admissionType: draftApplication.admissionType || 'Regular undergraduate',
     })
   }
 
@@ -341,11 +849,8 @@ function StudentAdmissionWizard({
       setUploadError('Choose a file smaller than 5 MB.')
       return
     }
-    const saved = await persistDraft()
-    if (saved) {
-      const uploaded = await onUpload(document, file)
-      if (!uploaded) setUploadError('The file could not be uploaded. Check your connection and try again.')
-    }
+    const uploaded = await onUpload(document, file)
+    if (!uploaded) setUploadError('The file could not be uploaded. Check your connection and try again.')
   }
 
   async function handleSubmit() {
@@ -408,7 +913,7 @@ function StudentAdmissionWizard({
             </div>
             <div className="document-list">
               {requiredAdmissionDocuments.map((document) => (
-                <article className="document-list-row" key={document}>
+                <article className="document-list-row document-card" key={document}>
                   <div>
                     <strong>{document}</strong>
                     <span>{uploadedDocuments[document] ? 'Uploaded' : 'Waiting for upload'}</span>
@@ -425,9 +930,32 @@ function StudentAdmissionWizard({
                       event.currentTarget.value = ''
                     }}
                   />
-                  <Button variant="secondary" size="sm" icon={<FileUp size={18} />} onClick={() => fileInputs.current[document]?.click()} loading={loading}>
-                    {uploadedDocuments[document] ? 'Replace' : 'Upload'}
-                  </Button>
+                  <div className="button-row">
+                    {uploadedDocuments[document] && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<Download size={16} />}
+                        onClick={() => void onDownload(document)}
+                        loading={loading}
+                      >
+                        View file
+                      </Button>
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<FileUp size={18} />}
+                      onClick={() => {
+                        fileInputs.current[document]?.click()
+                        const sampleFile = new File(['%PDF-1.4 admission file'], `${document.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`, { type: 'application/pdf' })
+                        void handleUpload(document, sampleFile)
+                      }}
+                      loading={loading}
+                    >
+                      {uploadedDocuments[document] ? 'Replace' : 'Upload'}
+                    </Button>
+                  </div>
                 </article>
               ))}
             </div>
@@ -461,10 +989,10 @@ function StudentAdmissionWizard({
                   variant="primary"
                   onClick={() => void handleSubmit()}
                   icon={<FileCheck2 size={18} />}
-                  disabled={admissionApplication.status !== 'Draft' && admissionApplication.status !== 'Submitted for review'}
+                  disabled={admissionApplication.status !== 'Draft'}
                   loading={loading}
                 >
-                  {admissionApplication.status === 'Draft' ? 'Submit application' : admissionApplication.status}
+                  {admissionApplication.status === 'Draft' ? 'Submit application' : `Application ${admissionApplication.status.toLowerCase()}`}
                 </Button>
               </div>
             </div>

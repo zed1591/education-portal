@@ -18,8 +18,8 @@ test('Admin can create, edit, reset, and disable a staff account from the UI', a
   const admin = credentialFor('Admin')
   const suffix = uniqueSuffix()
   const username = `e2e.admin.${suffix}`
-  const initialPassword = `TnuInit${suffix}A`
-  const resetPassword = `TnuReset${suffix}B`
+  const initialPassword = `TnuInit${suffix}A!`
+  const resetPassword = `TnuReset${suffix}B!`
   const originalName = `E2E Admin Managed ${suffix}`
   const updatedName = `E2E Finance Managed ${suffix}`
   const originalEmail = `${username}@trustnil.edu`

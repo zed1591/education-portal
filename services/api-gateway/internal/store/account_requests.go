@@ -54,7 +54,7 @@ func (s *PostgresStore) AccountRequests() []domain.AccountRequest {
 		  ar.created_at DESC
 	`)
 	if err != nil {
-		return nil
+		return []domain.AccountRequest{}
 	}
 	defer rows.Close()
 
@@ -200,7 +200,7 @@ func (s *PostgresStore) Notifications(userID string) []domain.Notification {
 		LIMIT 100
 	`, userID)
 	if err != nil {
-		return nil
+		return []domain.Notification{}
 	}
 	defer rows.Close()
 
@@ -229,6 +229,18 @@ func (s *PostgresStore) MarkNotificationRead(userID, notificationID string) (dom
 		return domain.Notification{}, errors.New("notification not found")
 	}
 	return notification, nil
+}
+
+func (s *PostgresStore) MarkAllNotificationsRead(userID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	_, err := s.db.Exec(ctx, `
+		UPDATE notifications
+		SET read_at = COALESCE(read_at, now())
+		WHERE user_id = $1 AND read_at IS NULL
+	`, userID)
+	return err
 }
 
 func (s *PostgresStore) AppendAudit(actor domain.User, action, entityType, entityID, status string) {

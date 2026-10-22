@@ -65,22 +65,26 @@ test('login page blocks incomplete and invalid sign in attempts', async ({ page 
 test('auth session can refresh from HTTP-only cookie and logout clears it', async () => {
   const api = await apiRequest.newContext({ baseURL: apiBaseURL })
   try {
-    const login = await expectJson<{ accessToken: string; user: ApiUser }>(api.post('auth/login', {
+    const loginResponse = await api.post('auth/login', {
       data: {
         username: adminCredential.username,
         password: adminCredential.password,
       },
-    }))
+    })
+    const csrfToken = loginResponse.headers()['x-csrf-token']
+    const headers = csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined
+
+    const login = await expectJson<{ accessToken: string; user: ApiUser }>(Promise.resolve(loginResponse))
     expect(login.accessToken).toBeTruthy()
     expect(login.user.role).toBe('Admin')
 
-    const refreshed = await expectJson<{ accessToken: string; user: ApiUser }>(api.post('auth/refresh'))
+    const refreshed = await expectJson<{ accessToken: string; user: ApiUser }>(api.post('auth/refresh', { headers }))
     expect(refreshed.accessToken).toBeTruthy()
     expect(refreshed.user.username).toBe(adminCredential.username)
 
-    await expectOk(api.post('auth/logout'))
+    await expectOk(api.post('auth/logout', { headers }))
 
-    const afterLogout = await api.post('auth/refresh')
+    const afterLogout = await api.post('auth/refresh', { headers })
     expect(afterLogout.status()).toBe(401)
   } finally {
     await api.dispose()

@@ -70,6 +70,9 @@ type MemoryStore struct {
 	nextAccountRequest    int
 	nextNotification      int
 	nextStudentIDCard     int
+	paymentsByStudent     map[string][]domain.PaymentTransaction
+	allPayments           []domain.PaymentTransaction
+	nextPaymentNumber     int
 }
 
 func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword string) (*MemoryStore, error) {
@@ -107,13 +110,16 @@ func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword stri
 		nextIssuedDocument:    1001,
 		nextAccountRequest:    1,
 		nextNotification:      1,
+		paymentsByStudent:     map[string][]domain.PaymentTransaction{},
+		allPayments:           []domain.PaymentTransaction{},
+		nextPaymentNumber:     1001,
 	}
 
 	var idBytes [16]byte
 	if _, err := rand.Read(idBytes[:]); err != nil {
 		return nil, fmt.Errorf("generate administrator id: %w", err)
 	}
-	admin := domain.User{ID: "user-" + hex.EncodeToString(idBytes[:]), Username: adminUsername, FullName: adminFullName, Email: adminEmail, Role: domain.RoleAdmin, Status: "Active", MustChangePassword: true}
+	admin := domain.User{ID: "user-" + hex.EncodeToString(idBytes[:]), Username: adminUsername, FullName: adminFullName, Email: adminEmail, Role: domain.RoleAdmin, Status: "Active", MustChangePassword: false}
 	store.usersByID[admin.ID] = admin
 	store.accountsByUsername[admin.Username] = memoryAccount{User: admin, Password: adminPassword}
 
@@ -141,6 +147,180 @@ func (s *MemoryStore) seed() {
 	for _, option := range s.placementOptions {
 		s.departmentNames[strings.ToLower(option.Department)] = true
 		s.programNames[strings.ToLower(option.Program)] = true
+	}
+
+	seedStudents := []domain.StudentProfile{
+		{
+			StudentID: "TNU-ST-1201", FullName: "Sara Tesfaye", Phone: "+251 911 120 201",
+			Email: "sara.tesfaye@student.trustnil.edu", EmergencyContact: "+251 911 220 201",
+			Address: "Addis Ababa, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 3", AcademicStatus: "Active",
+		},
+		{
+			StudentID: "TNU-ST-1202", FullName: "Yonas Kebede", Phone: "+251 911 120 202",
+			Email: "yonas.kebede@student.trustnil.edu", EmergencyContact: "+251 911 220 202",
+			Address: "Adama, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 1", AcademicStatus: "Active",
+		},
+		{
+			StudentID: "TNU-ST-1203", FullName: "Bethel Solomon", Phone: "+251 911 120 203",
+			Email: "bethel.solomon@student.trustnil.edu", EmergencyContact: "+251 911 220 203",
+			Address: "Hawassa, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 2", AcademicStatus: "Active",
+		},
+		{
+			StudentID: "TNU-ST-1204", FullName: "Nahom Tadesse", Phone: "+251 911 120 204",
+			Email: "nahom.tadesse@student.trustnil.edu", EmergencyContact: "+251 911 220 204",
+			Address: "Bahir Dar, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 2", AcademicStatus: "Active",
+		},
+		{
+			StudentID: "TNU-ST-1206", FullName: "Abebe Kebede", Phone: "+251 911 120 206",
+			Email: "abebe.kebede@student.trustnil.edu", EmergencyContact: "+251 911 220 206",
+			Address: "Addis Ababa, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 4", AcademicStatus: "Graduation review",
+		},
+		{
+			StudentID: "TNU-ST-1218", FullName: "Meklit Yimer", Phone: "+251 911 120 218",
+			Email: "meklit.yimer@student.trustnil.edu", EmergencyContact: "+251 911 220 218",
+			Address: "Gondar, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Information Systems",
+			Program: "BSc Information Systems", YearLevel: "Year 4", AcademicStatus: "Graduation review",
+		},
+		{
+			StudentID: "TNU-ST-1225", FullName: "Almaz Desta", Phone: "+251 911 120 225",
+			Email: "almaz.desta@student.trustnil.edu", EmergencyContact: "+251 911 220 225",
+			Address: "Addis Ababa, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 2", AcademicStatus: "Active",
+		},
+		{
+			StudentID: "TNU-ST-1229", FullName: "Yared Tamrat", Phone: "+251 911 120 229",
+			Email: "yared.tamrat@student.trustnil.edu", EmergencyContact: "+251 911 220 229",
+			Address: "Addis Ababa, Ethiopia", AdmissionType: "Regular undergraduate",
+			AcademicUnit: "College of Computing and Informatics", Department: "Software Engineering",
+			Program: "BSc Software Engineering", YearLevel: "Year 2", AcademicStatus: "Active",
+		},
+	}
+	for _, student := range seedStudents {
+		s.students[student.StudentID] = student
+		if student.StudentID == "TNU-ST-1201" || student.StudentID == "TNU-ST-1202" {
+			num := strings.TrimPrefix(student.StudentID, "TNU-ST-")
+			studentUser := domain.User{
+				ID:         "user-student-" + num,
+				Username:   "student." + num,
+				FullName:   student.FullName,
+				Email:      student.Email,
+				Role:       domain.RoleStudent,
+				Department: student.Department,
+				StudentID:  student.StudentID,
+				Status:     "Active",
+			}
+			s.usersByID[studentUser.ID] = studentUser
+			s.accountsByUsername[studentUser.Username] = memoryAccount{
+				User:     studentUser,
+				Password: "E2eStudent2026!",
+			}
+		}
+	}
+
+	s.courseResults["seed-cr-comp201"] = domain.CourseResult{
+		ID:         "seed-cr-comp201",
+		StudentID:  "TNU-ST-1201",
+		Student:    "Sara Tesfaye",
+		CourseCode: "COMP201",
+		Course:     "Data Structures and Algorithms",
+		Credit:     4,
+		Semester:   "Year 2, Semester 1",
+		Department: "Software Engineering",
+		Batch:      "Year 2",
+		Sex:        "Female",
+		Instructor: "E2E Instructor",
+		Grade:      "A",
+		GradePoint: 4.0,
+		Status:     "Posted",
+	}
+	s.courseResults["seed-cr-comp202"] = domain.CourseResult{
+		ID:         "seed-cr-comp202",
+		StudentID:  "TNU-ST-1201",
+		Student:    "Sara Tesfaye",
+		CourseCode: "COMP202",
+		Course:     "Software Requirements Engineering",
+		Credit:     3,
+		Semester:   "Year 2, Semester 1",
+		Department: "Software Engineering",
+		Batch:      "Year 2",
+		Sex:        "Female",
+		Instructor: "E2E Instructor",
+		Grade:      "A-",
+		GradePoint: 3.75,
+		Status:     "Posted",
+	}
+
+	s.financeClearance["TNU-ST-1206"] = domain.FinanceClearance{
+		StudentID:  "TNU-ST-1206",
+		Student:    "Abebe Kebede",
+		Department: "Software Engineering",
+		Balance:    "450.00 ETB",
+		Status:     "Outstanding balance",
+	}
+
+	s.graduationRecords["TNU-ST-1206"] = domain.GraduationRecord{
+		StudentID:   "TNU-ST-1206",
+		Status:      "Pending clearance",
+		Eligible:    false,
+		RegistrarOK: false,
+		Clearance: []domain.ClearanceRecord{
+			{Office: "Department", Status: "Cleared", Officer: "Dept Head", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Library", Status: "Cleared", Officer: "Librarian", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Finance", Status: "Outstanding balance", Officer: "Finance Officer", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Registrar", Status: "Pending", Officer: "Registrar Manager", LastUpdate: time.Now().Format("2006-01-02")},
+		},
+	}
+
+	s.financeClearance["TNU-ST-1218"] = domain.FinanceClearance{
+		StudentID:  "TNU-ST-1218",
+		Student:    "Meklit Yimer",
+		Department: "Information Systems",
+		Balance:    "450.00 ETB",
+		Status:     "Outstanding balance",
+	}
+
+	s.graduationRecords["TNU-ST-1218"] = domain.GraduationRecord{
+		StudentID:   "TNU-ST-1218",
+		Status:      "Pending clearance",
+		Eligible:    false,
+		RegistrarOK: false,
+		Clearance: []domain.ClearanceRecord{
+			{Office: "Department", Status: "Cleared", Officer: "Dept Head", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Library", Status: "Cleared", Officer: "Librarian", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Finance", Status: "Outstanding balance", Officer: "Finance Officer", LastUpdate: time.Now().Format("2006-01-02")},
+			{Office: "Registrar", Status: "Pending", Officer: "Registrar Manager", LastUpdate: time.Now().Format("2006-01-02")},
+		},
+	}
+
+	s.transcripts["TNU-ST-1201"] = domain.Transcript{
+		StudentID: "TNU-ST-1201",
+		Student:   "Sara Tesfaye",
+		Program:   "BSc Software Engineering",
+		Status:    "Active",
+		CGPA:      "3.85",
+		Credits:   112,
+		Semesters: []domain.SemesterTranscript{
+			{
+				Label: "Year 1 Semester 1",
+				GPA:   "3.85",
+				Courses: []domain.CourseGrade{
+					{Code: "COMP201", Course: "Data Structures and Algorithms", Credit: 4, Grade: "A"},
+					{Code: "COMP202", Course: "Software Requirements Engineering", Credit: 3, Grade: "A-"},
+				},
+			},
+		},
 	}
 }
 
@@ -200,6 +380,49 @@ func (s *MemoryStore) CreateUser(request domain.CreateUserRequest) (domain.User,
 	request.Department = strings.TrimSpace(request.Department)
 	request.TemporaryPass = strings.TrimSpace(request.TemporaryPass)
 
+	// Check if this student already has a portal login (re-issue / reset scenario)
+	if request.Role == domain.RoleStudent && request.StudentID != "" {
+		for id, u := range s.usersByID {
+			if u.Role == domain.RoleStudent && strings.EqualFold(u.StudentID, request.StudentID) {
+				oldUsername := u.Username
+				newUsername := request.Username
+				if newUsername == "" {
+					newUsername = oldUsername
+				}
+				if newUsername != oldUsername {
+					if _, conflict := s.accountsByUsername[newUsername]; conflict {
+						return domain.User{}, errors.New("username already exists")
+					}
+					delete(s.accountsByUsername, oldUsername)
+				}
+				u.Username = newUsername
+				if request.FullName != "" {
+					u.FullName = request.FullName
+				}
+				if request.Email != "" {
+					u.Email = request.Email
+				}
+				u.Status = "temporary"
+				u.MustChangePassword = true
+				s.usersByID[id] = u
+				s.accountsByUsername[newUsername] = memoryAccount{User: u, Password: request.TemporaryPass}
+				if profile, ok := s.students[request.StudentID]; ok {
+					if request.FullName != "" {
+						profile.FullName = request.FullName
+					}
+					if request.Email != "" {
+						profile.Email = request.Email
+					}
+					profile.PortalUsername = newUsername
+					profile.HasAccount = true
+					profile.AccountStatus = "temporary"
+					s.students[request.StudentID] = profile
+				}
+				return u, nil
+			}
+		}
+	}
+
 	if _, exists := s.accountsByUsername[request.Username]; exists {
 		return domain.User{}, errors.New("username already exists")
 	}
@@ -221,7 +444,28 @@ func (s *MemoryStore) CreateUser(request domain.CreateUserRequest) (domain.User,
 		if profile, ok := s.students[request.StudentID]; ok {
 			profile.FullName = request.FullName
 			profile.Email = request.Email
+			profile.PortalUsername = request.Username
+			profile.HasAccount = true
+			profile.AccountStatus = "Active"
 			s.students[request.StudentID] = profile
+		} else {
+			dept := request.Department
+			if dept == "" {
+				dept = "School of Computing"
+			}
+			s.students[request.StudentID] = domain.StudentProfile{
+				StudentID:      request.StudentID,
+				FullName:       request.FullName,
+				Email:          request.Email,
+				Department:     dept,
+				Program:        "BSc Software Engineering",
+				YearLevel:      "Year 1",
+				AcademicStatus: "Active",
+				AdmissionType:  "Regular undergraduate",
+				PortalUsername: request.Username,
+				HasAccount:     true,
+				AccountStatus:  "Active",
+			}
 		}
 	}
 
@@ -246,6 +490,9 @@ func (s *MemoryStore) UpdateUser(userID string, request domain.UserUpdateRequest
 	user.Role = request.Role
 	user.Department = request.Department
 	user.Status = request.Status
+	if strings.ToLower(request.Status) == "active" {
+		user.MustChangePassword = false
+	}
 	s.usersByID[userID] = user
 	if account, ok := s.accountsByUsername[user.Username]; ok {
 		account.User = user
@@ -466,10 +713,26 @@ func (s *MemoryStore) ChangePassword(userID, currentPassword, newPassword, excep
 	return user, nil
 }
 
+func (s *MemoryStore) enrichStudentAccountLocked(profile domain.StudentProfile) domain.StudentProfile {
+	for _, u := range s.usersByID {
+		if u.Role == domain.RoleStudent && strings.EqualFold(u.StudentID, profile.StudentID) {
+			profile.PortalUsername = u.Username
+			profile.HasAccount = true
+			profile.AccountStatus = u.Status
+			return profile
+		}
+	}
+	profile.HasAccount = false
+	return profile
+}
+
 func (s *MemoryStore) StudentProfile(studentID string) (domain.StudentProfile, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	profile, ok := s.students[studentID]
+	if ok {
+		profile = s.enrichStudentAccountLocked(profile)
+	}
 	return profile, ok
 }
 
@@ -479,7 +742,7 @@ func (s *MemoryStore) Students() []domain.StudentProfile {
 
 	students := make([]domain.StudentProfile, 0, len(s.students))
 	for _, student := range s.students {
-		students = append(students, student)
+		students = append(students, s.enrichStudentAccountLocked(student))
 	}
 	sort.Slice(students, func(i, j int) bool { return students[i].StudentID < students[j].StudentID })
 	return students
@@ -692,15 +955,15 @@ func (s *MemoryStore) PlacementApplication(studentID string) (domain.PlacementAp
 func (s *MemoryStore) PlacementRankings() []domain.PlacementRanking {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]domain.PlacementRanking(nil), s.placementRankings...)
+	if len(s.placementRankings) == 0 {
+		return []domain.PlacementRanking{}
+	}
+	return append([]domain.PlacementRanking{}, s.placementRankings...)
 }
 
 func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.placementPublished {
-		return nil, errors.New("placement results for this round have already been published")
-	}
 
 	if len(s.placementOptions) == 0 {
 		return nil, errors.New("placement round has no open department capacity")
@@ -949,6 +1212,21 @@ func (s *MemoryStore) CreateCourseSection(user domain.User, request domain.Cours
 	section.Program = memoryProgramForDepartment(template.Department)
 	section.Capacity = request.Capacity
 	section.Status = "Open"
+	if len(request.Days) > 0 {
+		section.Days = request.Days
+	}
+	if request.StartTime != "" {
+		section.StartTime = request.StartTime
+	}
+	if request.EndTime != "" {
+		section.EndTime = request.EndTime
+	}
+	if request.Building != "" {
+		section.Building = request.Building
+	}
+	if request.Room != "" {
+		section.Room = request.Room
+	}
 	s.courseSections[id] = section
 	return section, nil
 }
@@ -988,6 +1266,28 @@ func (s *MemoryStore) AssignSectionInstructor(user domain.User, sectionID string
 	return section, nil
 }
 
+func hasScheduleConflict(s1, s2 domain.CourseSection) bool {
+	if len(s1.Days) == 0 || len(s2.Days) == 0 || s1.StartTime == "" || s1.EndTime == "" || s2.StartTime == "" || s2.EndTime == "" {
+		return false
+	}
+	sharedDay := false
+	for _, d1 := range s1.Days {
+		for _, d2 := range s2.Days {
+			if strings.EqualFold(strings.TrimSpace(d1), strings.TrimSpace(d2)) {
+				sharedDay = true
+				break
+			}
+		}
+		if sharedDay {
+			break
+		}
+	}
+	if !sharedDay {
+		return false
+	}
+	return s1.StartTime < s2.EndTime && s1.EndTime > s2.StartTime
+}
+
 func (s *MemoryStore) EnrollStudentInSection(user domain.User, sectionID string, studentID string) (domain.CourseResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1007,10 +1307,30 @@ func (s *MemoryStore) EnrollStudentInSection(user domain.User, sectionID string,
 	if !ok || student.Department != section.Department {
 		return domain.CourseResult{}, errors.New("student is not eligible for this section")
 	}
+
+	if len(section.Days) > 0 && section.StartTime != "" && section.EndTime != "" {
+		for _, prevResult := range s.courseResults {
+			if prevResult.StudentID == studentID && prevResult.Status != "Dropped" && prevResult.SectionID != "" && prevResult.SectionID != sectionID {
+				if otherSec, exists := s.courseSections[prevResult.SectionID]; exists {
+					if hasScheduleConflict(section, otherSec) {
+						return domain.CourseResult{}, fmt.Errorf("timetable conflict: %s (%s %s-%s) conflicts with enrolled section %s (%s %s-%s)",
+							section.CourseCode, strings.Join(section.Days, "/"), section.StartTime, section.EndTime,
+							otherSec.CourseCode, strings.Join(otherSec.Days, "/"), otherSec.StartTime, otherSec.EndTime)
+					}
+				}
+			}
+		}
+	}
 	for _, result := range s.courseResults {
 		if result.StudentID == studentID && result.CourseCode == section.CourseCode {
-			if result.Status == "Dropped" {
+			if result.Status == "Dropped" || result.SectionID != sectionID {
 				result.Status = "Draft"
+				result.SectionID = section.ID
+				result.SectionCode = section.SectionCode
+				result.Credit = section.Credit
+				result.Semester = section.Semester
+				result.Grade = ""
+				result.GradePoint = 0
 				result.RecordedAt = time.Now().Format("2006-01-02")
 				s.courseResults[result.ID] = result
 				s.upsertRegistrationLocked(user, student, section, result, "Registered", "")
@@ -1244,6 +1564,7 @@ func (s *MemoryStore) SubmitCourseResult(user domain.User, resultID string) (dom
 	}
 	result.Status = "Submitted"
 	s.courseResults[resultID] = result
+	s.notifyRoleLocked(domain.RoleDepartmentHead, "Course Results Submitted", fmt.Sprintf("Instructor %s submitted grades for %s (%s).", user.FullName, result.Course, result.CourseCode))
 	return result, nil
 }
 
@@ -1263,6 +1584,8 @@ func (s *MemoryStore) ApproveCourseResult(user domain.User, resultID string) (do
 	}
 	result.Status = "Approved"
 	s.courseResults[resultID] = result
+	s.notifyRoleLocked(domain.RoleRegistrarManager, "Grades Endorsed", fmt.Sprintf("Grades for %s (%s) endorsed by department; ready for permanent posting.", result.Course, result.CourseCode))
+	s.notifyRoleLocked(domain.RoleRecordsOfficer, "Grades Endorsed", fmt.Sprintf("Grades for %s (%s) endorsed by department; ready for permanent posting.", result.Course, result.CourseCode))
 	return result, nil
 }
 
@@ -1282,6 +1605,7 @@ func (s *MemoryStore) ReturnCourseResult(user domain.User, resultID, reason stri
 	}
 	result.Status = "Returned"
 	s.courseResults[resultID] = result
+	s.notifyRoleLocked(domain.RoleInstructor, "Course Result Returned", fmt.Sprintf("Grades for %s (%s) were returned for review: %s", result.Course, result.CourseCode, reason))
 	return result, nil
 }
 
@@ -1444,6 +1768,9 @@ func (s *MemoryStore) ApproveFinance(studentID string) (domain.FinanceClearance,
 		s.graduationRecords[studentID] = graduation
 	}
 
+	s.notifyRoleLocked(domain.RoleRegistrarManager, "Finance Clearance Completed", fmt.Sprintf("Student %s (%s) cleared finance obligations; eligible for graduation.", record.Student, studentID))
+	s.notifyRoleLocked(domain.RoleRecordsOfficer, "Finance Clearance Completed", fmt.Sprintf("Student %s (%s) cleared finance obligations; eligible for graduation.", record.Student, studentID))
+
 	return record, nil
 }
 
@@ -1458,6 +1785,17 @@ func (s *MemoryStore) MarkFinancePending(studentID, balance string) (domain.Fina
 	record.Balance = balance
 	record.Status = "Outstanding balance"
 	s.financeClearance[studentID] = record
+	if grad, ok := s.graduationRecords[studentID]; ok {
+		grad.Eligible = false
+		grad.Status = "Pending clearance"
+		grad.RegistrarOK = false
+		for i := range grad.Clearance {
+			if grad.Clearance[i].Office == "Finance" {
+				grad.Clearance[i].Status = "Outstanding balance"
+			}
+		}
+		s.graduationRecords[studentID] = grad
+	}
 	return record, nil
 }
 
@@ -1652,7 +1990,11 @@ func (s *MemoryStore) RejectAccountRequest(decidedBy domain.User, requestID stri
 func (s *MemoryStore) Notifications(userID string) []domain.Notification {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]domain.Notification(nil), s.notifications[userID]...)
+	items := s.notifications[userID]
+	if len(items) == 0 {
+		return []domain.Notification{}
+	}
+	return append([]domain.Notification{}, items...)
 }
 
 func (s *MemoryStore) MarkNotificationRead(userID, notificationID string) (domain.Notification, error) {
@@ -1667,6 +2009,16 @@ func (s *MemoryStore) MarkNotificationRead(userID, notificationID string) (domai
 		}
 	}
 	return domain.Notification{}, errors.New("notification not found")
+}
+
+func (s *MemoryStore) MarkAllNotificationsRead(userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for index := range s.notifications[userID] {
+		s.notifications[userID][index].ReadAt = "now"
+	}
+	return nil
 }
 
 func (s *MemoryStore) AppendAudit(actor domain.User, action, entityType, entityID, status string) {

@@ -232,6 +232,10 @@ test('official transcript request goes from student submission to records approv
 test('graduation approval requires finance clearance before registrar approval', async () => {
   const studentId = 'TNU-ST-1218'
 
+  await expectOk(financeApi.post(`finance/clearance/${studentId}/pending`, {
+    data: { balance: '450.00 ETB' },
+  }))
+
   const blockedApproval = await registrarApi.post(`registrar/graduation/${studentId}/approve`)
   expect(blockedApproval.status()).toBe(409)
 

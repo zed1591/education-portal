@@ -25,7 +25,7 @@ test('Admin can assign roles and create role permissions from the UI', async ({ 
     fullName: `E2E Access Managed ${suffix}`,
     email: `${username}@trustnil.edu`,
     role: 'Admission Officer',
-    temporaryPassword: `TnuAccess${suffix.slice(0, 6)}A1`,
+    temporaryPassword: `TnuAccess${suffix.slice(0, 6)}A1!`,
   })
   const permissionCode = `admin:access_${suffix}`
   const permissionDescription = `E2E access permission ${suffix}`

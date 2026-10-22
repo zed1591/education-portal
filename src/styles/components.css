@@ -125,26 +125,112 @@
 }
 
 @media print {
-  body * { visibility: hidden !important; }
-  #student-id-print, #student-id-print * { visibility: visible !important; }
-  #student-id-print { position: fixed !important; inset: 0 auto auto 0 !important; width: 85.6mm !important; height: 54mm !important; margin: 0 !important; padding: 0 !important; display: block !important; }
-  .student-id-card { width: 85.6mm !important; height: 54mm !important; min-height: 54mm !important; padding: 3mm !important; border: .25mm solid #aebbd0 !important; border-radius: 2mm !important; box-shadow: none !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .student-id-card-header { gap: 2mm; padding-bottom: 2mm; }
-  .student-id-mark { width: 8mm; height: 8mm; border-radius: 2mm; font-size: 14pt; }
-  .student-id-card-header strong { font-size: 7pt; }
-  .student-id-card-header div span, .student-id-chip { font-size: 5pt; }
-  .student-id-card-body { min-height: 0; padding: 2mm 0 1mm; gap: 3mm; }
-  .student-id-avatar { width: 15mm; height: 18mm; font-size: 13pt; }
-  .student-id-details h3 { font-size: 10pt; }
-  .student-id-number { font-size: 7pt; }
-  .student-id-card-number { font-size: 5pt; }
-  .student-id-meta { gap: 1.5mm; margin-top: 2mm; }
-  .student-id-meta span { font-size: 5.5pt; }
-  .student-id-meta small { font-size: 4.5pt; }
-  .student-id-card-footer { padding: 1mm 0; font-size: 5pt; }
-  .student-id-barcode-wrap { min-height: 11mm; padding-top: 1mm; }
-  .student-id-barcode { height: 10mm; }
-  @page { size: 85.6mm 54mm; margin: 0; }
+  /* Student ID Card Printing - Scoped specifically to student ID container */
+  body:has(#student-id-print) * { visibility: hidden !important; }
+  body:has(#student-id-print) #student-id-print,
+  body:has(#student-id-print) #student-id-print * { visibility: visible !important; }
+  body:has(#student-id-print) #student-id-print {
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    width: 85.6mm !important;
+    height: 54mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  body:has(#student-id-print) .student-id-card {
+    width: 85.6mm !important;
+    height: 54mm !important;
+    min-height: 54mm !important;
+    padding: 3mm !important;
+    border: .25mm solid #aebbd0 !important;
+    border-radius: 2mm !important;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  body:has(#student-id-print) .student-id-card-header { gap: 2mm; padding-bottom: 2mm; }
+  body:has(#student-id-print) .student-id-mark { width: 8mm; height: 8mm; border-radius: 2mm; font-size: 14pt; }
+  body:has(#student-id-print) .student-id-card-header strong { font-size: 7pt; }
+  body:has(#student-id-print) .student-id-card-header div span, body:has(#student-id-print) .student-id-chip { font-size: 5pt; }
+  body:has(#student-id-print) .student-id-card-body { min-height: 0; padding: 2mm 0 1mm; gap: 3mm; }
+  body:has(#student-id-print) .student-id-avatar { width: 15mm; height: 18mm; font-size: 13pt; }
+  body:has(#student-id-print) .student-id-details h3 { font-size: 10pt; }
+  body:has(#student-id-print) .student-id-number { font-size: 7pt; }
+  body:has(#student-id-print) .student-id-card-number { font-size: 5pt; }
+  body:has(#student-id-print) .student-id-meta { gap: 1.5mm; margin-top: 2mm; }
+  body:has(#student-id-print) .student-id-meta span { font-size: 5.5pt; }
+  body:has(#student-id-print) .student-id-meta small { font-size: 4.5pt; }
+  body:has(#student-id-print) .student-id-card-footer { padding: 1mm 0; font-size: 5pt; }
+  body:has(#student-id-print) .student-id-barcode-wrap { min-height: 11mm; padding-top: 1mm; }
+  body:has(#student-id-print) .student-id-barcode { height: 10mm; }
+
+  /* General Official Document, Transcript, & Academic Summary Printing */
+  body:not(:has(#student-id-print)) {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  body:not(:has(#student-id-print)) .no-print,
+  body:not(:has(#student-id-print)) .sidebar,
+  body:not(:has(#student-id-print)) .topbar,
+  body:not(:has(#student-id-print)) .sidebar-toggle,
+  body:not(:has(#student-id-print)) .notice-bar,
+  body:not(:has(#student-id-print)) .toolbar,
+  body:not(:has(#student-id-print)) .button-row,
+  body:not(:has(#student-id-print)) .toast-container,
+  body:not(:has(#student-id-print)) .notification-center,
+  body:not(:has(#student-id-print)) .language-dropdown-button,
+  body:not(:has(#student-id-print)) button {
+    display: none !important;
+  }
+  body:not(:has(#student-id-print)) .portal-shell,
+  body:not(:has(#student-id-print)) .content-area {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+  body:not(:has(#student-id-print)) .panel,
+  body:not(:has(#student-id-print)) .view-stack {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body:not(:has(#student-id-print)) .transcript-panel {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  body:not(:has(#student-id-print)) .transcript-info,
+  body:not(:has(#student-id-print)) .transcript-summary,
+  body:not(:has(#student-id-print)) .signature-row {
+    border: 1px solid #cbd5e1 !important;
+    background: #f8fafc !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  body:not(:has(#student-id-print)) .semester-block {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    margin-top: 1rem !important;
+  }
+  body:not(:has(#student-id-print)) .semester-title,
+  body:not(:has(#student-id-print)) .semester-block .table-wrap {
+    border: 1px solid #cbd5e1 !important;
+  }
+  body:not(:has(#student-id-print)) table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  body:not(:has(#student-id-print)) tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  body:not(:has(#student-id-print)) th,
+  body:not(:has(#student-id-print)) td {
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+  }
 }
 
 .btn-outline:hover:not(:disabled) {

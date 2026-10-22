@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Download, FileCheck2, Printer, ShieldCheck } from 'lucide-react'
+import { CheckCircle2, Download, ExternalLink, FileCheck2, Printer, ShieldCheck } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
 import { DataTable } from '../../components/ui/DataTable'
 import { Button } from '../../components/ui/Button'
+import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { useFocusMain } from '../../hooks/useFocusManagement'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 
 export function TranscriptPage() {
@@ -25,9 +26,22 @@ export function TranscriptPage() {
     loading,
   } = usePortal()
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
   const activeSubView = searchParams.get('tab') || 'request'
   const [selectedDocumentId, setSelectedDocumentId] = useState('')
+  const [targetProcessRequestId, setTargetProcessRequestId] = useState('')
   const ref = useFocusMain()
+
+  const pendingRequests = useMemo(
+    () => transcriptRequestsData.filter((r) => String(r.status).toLowerCase().includes('pending')),
+    [transcriptRequestsData],
+  )
+  const approvedRequests = useMemo(
+    () => transcriptRequestsData.filter((r) => String(r.status).toLowerCase().includes('approved')),
+    [transcriptRequestsData],
+  )
+  const activeProcessRequestId = targetProcessRequestId || pendingRequests[0]?.id || approvedRequests[0]?.id || ''
+  const activeProcessRequest = transcriptRequestsData.find((r) => r.id === activeProcessRequestId)
 
   const studentRequests = useMemo(() => {
     if (transcriptRequestsData.length > 0) {
@@ -44,10 +58,10 @@ export function TranscriptPage() {
 
   const hasPendingStudentRequest = transcriptRequestsData.some(
     (request) => request.studentId === studentProfile.studentId
-      && !String(request.status).toLowerCase().includes('approved'),
+      && String(request.status).toLowerCase().includes('pending'),
   )
   const pendingTranscriptRequest = transcriptRequestsData.find(
-    (request) => !String(request.status).toLowerCase().includes('approved'),
+    (request) => String(request.status).toLowerCase().includes('pending'),
   )
   const approvedTranscriptRequest = transcriptRequestsData.find(
     (request) => String(request.status).toLowerCase().includes('approved'),
@@ -55,6 +69,7 @@ export function TranscriptPage() {
   const activeDocumentId = selectedDocumentId && issuedDocumentsData.some((document) => document.id === selectedDocumentId)
     ? selectedDocumentId
     : issuedDocumentsData[0]?.id ?? ''
+  const activeDocument = issuedDocumentsData.find((doc) => doc.id === activeDocumentId) ?? issuedDocumentsData[0]
   const issuedDocumentRows = issuedDocumentsData.map((document) => [
     document.id,
     document.studentId,
@@ -104,10 +119,10 @@ export function TranscriptPage() {
               <Button
                 variant="primary"
                 onClick={handleStudentRequest}
-                disabled={transcriptApproved || hasPendingStudentRequest}
+                disabled={hasPendingStudentRequest}
                 loading={loading}
               >
-                {transcriptApproved ? 'Transcript approved' : hasPendingStudentRequest ? 'Request pending review' : 'Request official transcript'}
+                {hasPendingStudentRequest ? 'Request pending review' : 'Request official transcript'}
               </Button>
             )}
           </div>
@@ -125,6 +140,66 @@ export function TranscriptPage() {
                 : [['—', '—', 'No pending requests', '—', '—']]}
             emptyMessage="No transcript requests in the queue."
           />
+          {['Registrar Manager', 'Records Officer'].includes(role) && transcriptRequestsData.length > 0 && (
+            <div className="panel my-4 border p-4 bg-muted/10 rounded-lg">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="font-semibold text-sm">Process Request:</span>
+                  <select
+                    className="px-2 py-1 text-sm border rounded bg-surface"
+                    value={activeProcessRequestId}
+                    onChange={(e) => setTargetProcessRequestId(e.target.value)}
+                  >
+                    {transcriptRequestsData.map((req) => (
+                      <option key={req.id} value={req.id}>
+                        {req.studentId} — {req.student} ({req.status})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="button-row flex-wrap">
+                  {activeProcessRequest && String(activeProcessRequest.status).toLowerCase().includes('pending') && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<CheckCircle2 size={16} />}
+                      onClick={() => void approveTranscriptRequest(activeProcessRequest.id)}
+                      loading={loading}
+                    >
+                      Approve this request
+                    </Button>
+                  )}
+                  {activeProcessRequest && String(activeProcessRequest.status).toLowerCase().includes('approved') && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<ShieldCheck size={16} />}
+                      onClick={() => void issueTranscriptDocument(activeProcessRequest.id)}
+                      loading={loading}
+                    >
+                      Issue document
+                    </Button>
+                  )}
+                  {pendingRequests.length > 1 && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<FileCheck2 size={16} />}
+                      onClick={async () => {
+                        for (const req of pendingRequests) {
+                          await approveTranscriptRequest(req.id)
+                        }
+                      }}
+                      loading={loading}
+                    >
+                      Batch Approve All Pending ({pendingRequests.length})
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {['Registrar Manager', 'Records Officer'].includes(role) && (
             <div className="button-row mt-6">
               <Button
@@ -182,6 +257,51 @@ export function TranscriptPage() {
             emptyTitle="No issued documents"
             emptyMessage={role === 'Student' ? 'Approved documents will appear here after registrar issuance.' : 'Issue an approved request to create an official document.'}
           />
+
+          {activeDocument && (
+            <div className="mt-4 p-4 rounded-lg bg-emerald-50/50 border border-emerald-200/70 flex flex-wrap items-center justify-between gap-4" data-testid="issued-document-verification-box">
+              <div className="flex items-center gap-4">
+                <QRCodeDisplay
+                  value={`${window.location.origin}/verify/${encodeURIComponent(activeDocument.verificationCode)}`}
+                  size={80}
+                  alt="Official transcript QR verification code"
+                />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900">{activeDocument.type} ({activeDocument.id})</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                      Digitally Sealed
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted mt-1 font-mono">
+                    Verification Code: <strong className="text-slate-800">{activeDocument.verificationCode}</strong>
+                  </p>
+                  <p className="text-xs text-muted">
+                    Issued to {activeDocument.student} ({activeDocument.studentId}) on {activeDocument.issuedAt}
+                  </p>
+                </div>
+              </div>
+              <div className="button-row">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<ExternalLink size={15} />}
+                  onClick={() => window.open(`/verify/${encodeURIComponent(activeDocument.verificationCode)}`, '_blank')}
+                >
+                  Verify Publicly
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<Download size={15} />}
+                  onClick={downloadOfficialDocument}
+                  loading={loading}
+                >
+                  Download Verified PDF
+                </Button>
+              </div>
+            </div>
+          )}
         </section>
         </>
       )}
@@ -193,7 +313,21 @@ export function TranscriptPage() {
             <span className="eyebrow">Official academic record</span>
             <h2>MudayHub Portal Transcript</h2>
           </div>
-          <div className="button-row">
+          <div className="button-row flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/records?tab=summary&studentId=' + encodeURIComponent(searchParams.get('studentId') || transcriptSummary.studentId))}
+            >
+              Academic summary
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/records?tab=profile&studentId=' + encodeURIComponent(searchParams.get('studentId') || transcriptSummary.studentId))}
+            >
+              Profile view
+            </Button>
             {['Registrar Manager', 'Records Officer'].includes(role) && (
               <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={approveTranscript} disabled={transcriptApproved}>
                 {transcriptApproved ? 'Approved' : 'Approve'}
@@ -229,10 +363,29 @@ export function TranscriptPage() {
           <strong>{transcriptSummary.credits}</strong>
         </div>
 
-        <div className="signature-row">
-          <span>Registrar signature</span>
-          <span>University seal</span>
-          <span>Date printed</span>
+        <div className="signature-row items-center">
+          <div>
+            <span>Registrar signature</span>
+            <div className="font-serif italic text-xs text-muted mt-1">Office of the Registrar</div>
+          </div>
+          <div>
+            <span>University seal</span>
+            <div className="text-xs text-muted mt-1">Official Cryptographic Stamp</div>
+          </div>
+          <div>
+            <span>Date printed</span>
+            <div className="text-xs font-mono text-muted mt-1">{new Date().toLocaleDateString()}</div>
+          </div>
+          {activeDocument && (
+            <div className="flex flex-col items-center">
+              <QRCodeDisplay
+                value={`${window.location.origin}/verify/${encodeURIComponent(activeDocument.verificationCode)}`}
+                size={68}
+                alt="Transcript QR Verification Code"
+              />
+              <span className="text-[10px] text-muted font-mono mt-0.5">Scan to Verify</span>
+            </div>
+          )}
         </div>
         </section>
       )}

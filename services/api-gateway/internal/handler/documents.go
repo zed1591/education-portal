@@ -47,6 +47,26 @@ func (h *Handler) VerifyIssuedDocument(c *gin.Context) {
 	c.JSON(http.StatusOK, document)
 }
 
+func (h *Handler) DownloadVerifiedDocumentPDF(c *gin.Context) {
+	document, ok := h.store.VerifyIssuedDocument(c.Param("code"))
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "document verification code was not found"})
+		return
+	}
+
+	transcript, exists := h.store.Transcript(document.StudentID)
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "transcript record not found"})
+		return
+	}
+
+	pdf := renderTranscriptPDF(document, transcript)
+	filename := fmt.Sprintf("verified-transcript-%s.pdf", strings.ToLower(strings.ReplaceAll(document.StudentID, "-", "")))
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Data(http.StatusOK, "application/pdf", pdf)
+}
+
 func (h *Handler) DownloadIssuedDocument(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {

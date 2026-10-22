@@ -5,7 +5,6 @@ import { PortalLayout } from './components/layout/PortalLayout'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { AccountPage } from './features/account/AccountPage'
 import { LoginPage } from './features/auth/LoginPage'
-import { ChangePasswordPage } from './features/auth/ChangePasswordPage'
 import { DashboardPage } from './features/dashboard/DashboardPage'
 import { AdmissionPage } from './features/admission/AdmissionPage'
 import { AcademicStructurePage } from './features/structure/AcademicStructurePage'
@@ -15,20 +14,16 @@ import { CourseResultsPage } from './features/results/CourseResultsPage'
 import { TranscriptPage } from './features/transcript/TranscriptPage'
 import { GraduationPage } from './features/graduation/GraduationPage'
 import { AdminPage } from './features/admin/AdminPage'
+import { DocumentVerificationPage } from './features/verification/DocumentVerificationPage'
 import { canAccess } from './app/navigation'
 import { usePortal } from './context/usePortal'
 import type { View } from './types'
 
 function ProtectedRoute({ view, children }: { view: View; children: ReactNode }) {
-  const { role, isSignedIn, requiresPasswordChange } = usePortal()
+  const { role, isSignedIn } = usePortal()
 
   if (!isSignedIn) {
     return <Navigate to="/" replace />
-  }
-
-  // If user must change password, redirect to change password page
-  if (requiresPasswordChange && view !== 'account') {
-    return <Navigate to="/change-password" replace />
   }
 
   if (!canAccess(role, view)) {
@@ -39,15 +34,10 @@ function ProtectedRoute({ view, children }: { view: View; children: ReactNode })
 }
 
 function AuthenticatedApp() {
-  const { isSignedIn, requiresPasswordChange } = usePortal()
+  const { isSignedIn } = usePortal()
 
   if (!isSignedIn) {
     return <LoginPage />
-  }
-
-  // Force user to change password before accessing any other pages
-  if (requiresPasswordChange) {
-    return <ChangePasswordPage />
   }
 
   return (
@@ -74,7 +64,11 @@ export default function App() {
     <ErrorBoundary>
       <BrowserRouter>
         <PortalProvider>
-          <AuthenticatedApp />
+          <Routes>
+            <Route path="verify" element={<DocumentVerificationPage />} />
+            <Route path="verify/:code" element={<DocumentVerificationPage />} />
+            <Route path="/*" element={<AuthenticatedApp />} />
+          </Routes>
         </PortalProvider>
       </BrowserRouter>
     </ErrorBoundary>

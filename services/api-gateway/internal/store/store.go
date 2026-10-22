@@ -98,12 +98,24 @@ type Store interface {
 	VerifyAdmissionDocument(actorUserID, applicantID, document string) error
 	ApproveAdmissionDocuments(applicantID string) (domain.AdmissionApplication, error)
 	EnrollApplicant(applicantID string) (domain.AdmissionApplication, error)
+	UpdateAdmissionApplication(actor domain.User, applicantID string, request domain.AdmissionApplicationRequest) (domain.AdmissionApplication, error)
+	DeleteAdmissionApplication(actor domain.User, applicantID string) error
+	ClearAdmissionDrafts(actor domain.User) (int, error)
 	AccountRequests() []domain.AccountRequest
 	CreateInstructorAccountRequest(requestedBy domain.User, request domain.InstructorAccountRequest) (domain.AccountRequest, error)
 	ApproveAccountRequest(decidedBy domain.User, requestID string, approval domain.AccountRequestApproval) (domain.User, error)
 	RejectAccountRequest(decidedBy domain.User, requestID string, rejection domain.AccountRequestRejection) (domain.AccountRequest, error)
 	Notifications(userID string) []domain.Notification
 	MarkNotificationRead(userID, notificationID string) (domain.Notification, error)
+	MarkAllNotificationsRead(userID string) error
 	Translations(language string) map[string]string
 	AppendAudit(actor domain.User, action, entityType, entityID, status string)
+	ImportAdmissionApplications(actor domain.User, request domain.AdmissionBatchImportRequest) (domain.AdmissionBatchImportResult, error)
+	ExportSectionGrades(user domain.User, sectionID string) (string, error)
+	ImportSectionGrades(user domain.User, sectionID string, request domain.GradeBatchImportRequest) (domain.GradeBatchImportResult, error)
+	TuitionStatement(studentID string) (domain.TuitionStatement, error)
+	RecordPayment(actor domain.User, request domain.RecordPaymentRequest) (domain.PaymentTransaction, error)
+	PaymentTransactions() []domain.PaymentTransaction
+	ExportMoodleRoster(user domain.User, sectionID string) (string, error)
+	ExportCanvasRoster(user domain.User, sectionID string) (string, error)
 }

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { BookOpenCheck, CheckCircle2, ClipboardList, FileCheck2, RotateCcw, Save, Search, Send, Upload, UserMinus, UserPlus, UsersRound } from 'lucide-react'
+import { BookOpenCheck, CheckCircle2, ClipboardList, Download, FileCheck2, RotateCcw, Save, Search, Send, ShieldCheck, Upload, UploadCloud, UserMinus, UserPlus, UsersRound } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { DataTable } from '../../components/ui/DataTable'
@@ -32,6 +32,11 @@ export function CourseResultsPage() {
     approveCourseResult,
     returnCourseResult,
     postCourseResult,
+    batchApproveCourseResults,
+    batchPostCourseResults,
+    exportSectionGrades,
+    importSectionGrades,
+    exportLmsRoster,
   } = usePortal()
   const ref = useFocusMain()
   const [searchParams] = useSearchParams()
@@ -46,10 +51,18 @@ export function CourseResultsPage() {
   const [draftGrades, setDraftGrades] = useState<Record<string, string>>({})
   const [busyResultIds, setBusyResultIds] = useState<Set<string>>(new Set())
   const busyResultIdsRef = useRef(new Set<string>())
+  const [showBatchGradeImport, setShowBatchGradeImport] = useState(false)
+  const [batchGradeCsv, setBatchGradeCsv] = useState('')
+  const [selectedGradingSection, setSelectedGradingSection] = useState('')
   const [sectionDraft, setSectionDraft] = useState({
     course: '',
     sectionCode: 'A',
     capacity: '60',
+    days: 'Mon, Wed, Fri',
+    startTime: '08:30',
+    endTime: '10:00',
+    building: 'Main Campus',
+    room: 'Hall 1',
   })
   const [enrollmentDraft, setEnrollmentDraft] = useState({ section: '', student: '' })
   const [dropReasons, setDropReasons] = useState<Record<string, string>>({})
@@ -161,14 +174,29 @@ export function CourseResultsPage() {
 
   async function saveSection() {
     if (!sectionDraft.course || !sectionDraft.sectionCode || !sectionDraft.capacity) return
+    const days = sectionDraft.days ? sectionDraft.days.split(',').map((d) => d.trim()).filter(Boolean) : undefined
     const saved = await createCourseSection({
       courseCode: sectionDraft.course.split('|')[0],
       department: sectionDraft.course.split('|')[2],
       sectionCode: sectionDraft.sectionCode.trim(),
       capacity: Number(sectionDraft.capacity),
+      days,
+      startTime: sectionDraft.startTime?.trim() || undefined,
+      endTime: sectionDraft.endTime?.trim() || undefined,
+      building: sectionDraft.building?.trim() || undefined,
+      room: sectionDraft.room?.trim() || undefined,
     })
     if (saved) {
-      setSectionDraft({ course: '', sectionCode: 'A', capacity: '60' })
+      setSectionDraft({
+        course: '',
+        sectionCode: 'A',
+        capacity: '60',
+        days: 'Mon, Wed, Fri',
+        startTime: '08:30',
+        endTime: '10:00',
+        building: 'Main Campus',
+        room: 'Hall 1',
+      })
     }
   }
 
@@ -298,7 +326,101 @@ export function CourseResultsPage() {
 
       {activeSubView === 'entry' && (
         <section className="panel">
-          <PanelTitle icon={BookOpenCheck} title="Instructor Grade Entry" />
+          <div className="section-head mb-4">
+            <PanelTitle icon={BookOpenCheck} title="Instructor Grade Entry" />
+            <div className="button-row">
+              <Button
+                variant="secondary"
+                icon={<Download size={16} />}
+                onClick={async () => {
+                  const targetSec = selectedGradingSection || courseSectionsData[0]?.id
+                  if (targetSec) {
+                    await exportSectionGrades(targetSec)
+                  } else {
+                    show('No active course section found to export.', 'warning')
+                  }
+                }}
+              >
+                Export Grading Sheet (CSV)
+              </Button>
+              <Button
+                variant="secondary"
+                icon={<UploadCloud size={16} />}
+                onClick={() => setShowBatchGradeImport((prev) => !prev)}
+              >
+                {showBatchGradeImport ? 'Hide Batch Import' : 'Batch Import Grades (CSV)'}
+              </Button>
+            </div>
+          </div>
+
+          {showBatchGradeImport && (
+            <div className="panel my-4 border p-4 bg-muted/20 rounded-lg">
+              <div className="section-head mb-2">
+                <div>
+                  <h4 className="font-semibold text-sm">Batch Grade Importer</h4>
+                  <p className="text-xs text-muted">Upload CSV grading sheet with columns: student_id, grade</p>
+                </div>
+                {courseSectionsData.length > 0 && (
+                  <Select
+                    label="Target section"
+                    value={selectedGradingSection || courseSectionsData[0]?.id || ''}
+                    options={courseSectionsData.map((s) => s.id)}
+                    getOptionLabel={(id) => {
+                      const s = courseSectionsData.find((sec) => sec.id === id)
+                      return s ? `${s.courseCode} ${s.sectionCode} - ${s.course}` : id
+                    }}
+                    onChange={(e) => setSelectedGradingSection(e.target.value)}
+                  />
+                )}
+              </div>
+              <textarea
+                className="w-full h-28 p-2 text-xs font-mono border rounded-md"
+                placeholder="student_id,grade&#10;TNU-ST-1201,A&#10;TNU-ST-1202,B+"
+                value={batchGradeCsv}
+                onChange={(e) => setBatchGradeCsv(e.target.value)}
+              />
+              <div className="button-row mt-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<UploadCloud size={14} />}
+                  onClick={async () => {
+                    const sec = selectedGradingSection || courseSectionsData[0]?.id
+                    if (!sec) {
+                      show('Select a course section first.', 'warning')
+                      return
+                    }
+                    if (!batchGradeCsv.trim()) return
+                    await importSectionGrades(sec, { csvContent: batchGradeCsv })
+                    setBatchGradeCsv('')
+                    setShowBatchGradeImport(false)
+                  }}
+                  disabled={!batchGradeCsv.trim()}
+                  loading={loading}
+                >
+                  Import & Submit Grades
+                </Button>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  id="grade-csv-upload"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) {
+                      const reader = new FileReader()
+                      reader.onload = (event) => setBatchGradeCsv(String(event.target?.result || ''))
+                      reader.readAsText(file)
+                    }
+                  }}
+                />
+                <label htmlFor="grade-csv-upload" className="button secondary cursor-pointer text-xs">
+                  <Upload size={14} className="inline mr-1" /> Choose CSV
+                </label>
+              </div>
+            </div>
+          )}
+
           <ResultActionTable
             results={entryResults}
             emptyMessage="No assigned course results are waiting for grade entry."
@@ -339,7 +461,25 @@ export function CourseResultsPage() {
 
       {activeSubView === 'assignments' && (
         <section className="panel">
-          <PanelTitle icon={UserPlus} title="Course Sections & Enrollment" />
+          <div className="section-head mb-4">
+            <PanelTitle icon={UserPlus} title="Course Sections & Enrollment" />
+            <div className="button-row">
+              <Button
+                variant="secondary"
+                icon={<Download size={16} />}
+                onClick={() => void exportLmsRoster('moodle')}
+              >
+                Export Moodle Roster (CSV)
+              </Button>
+              <Button
+                variant="secondary"
+                icon={<Download size={16} />}
+                onClick={() => void exportLmsRoster('canvas')}
+              >
+                Export Canvas SIS Roster (CSV)
+              </Button>
+            </div>
+          </div>
           <div className="assignment-form-grid">
             <Select
               label="Course"
@@ -364,6 +504,30 @@ export function CourseResultsPage() {
               min={1}
               value={sectionDraft.capacity}
               onChange={(event) => setSectionDraft((prev) => ({ ...prev, capacity: event.target.value }))}
+            />
+            <Input
+              label="Days"
+              value={sectionDraft.days}
+              placeholder="Mon, Wed, Fri"
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, days: event.target.value }))}
+            />
+            <Input
+              label="Start"
+              value={sectionDraft.startTime}
+              placeholder="08:30"
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, startTime: event.target.value }))}
+            />
+            <Input
+              label="End"
+              value={sectionDraft.endTime}
+              placeholder="10:00"
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, endTime: event.target.value }))}
+            />
+            <Input
+              label="Room"
+              value={sectionDraft.room}
+              placeholder="Hall 1 / Room 101"
+              onChange={(event) => setSectionDraft((prev) => ({ ...prev, room: event.target.value }))}
             />
             <Button
               icon={<UserPlus size={16} />}
@@ -408,6 +572,13 @@ export function CourseResultsPage() {
             sections={courseSectionsData}
             instructorOptions={assignmentInstructors}
             onAssign={(section, instructor) => assignSectionInstructor(section.id, instructor.split('|')[0])}
+            onSelectSectionForEnrollment={(section) => {
+              const opt = sectionOptions.find((o) => o.startsWith(section.id + '|'))
+              if (opt) {
+                setEnrollmentDraft((prev) => ({ ...prev, section: opt }))
+                show(`Selected section ${section.courseCode}-${section.sectionCode} for student enrollment.`, 'info')
+              }
+            }}
             loading={loading}
           />
           <EnrollmentActionTable
@@ -433,7 +604,22 @@ export function CourseResultsPage() {
 
       {activeSubView === 'approval' && (
         <section className="panel">
-          <PanelTitle icon={CheckCircle2} title="Department Approval Queue" />
+          <div className="section-head mb-4">
+            <div>
+              <PanelTitle icon={CheckCircle2} title="Department Approval Queue" />
+              <p className="text-muted text-sm mt-1">Review grades submitted by course instructors before sending to registrar posting.</p>
+            </div>
+            {approvalResults.filter((r) => r.status === 'Submitted').length > 0 && (
+              <Button
+                variant="primary"
+                icon={<CheckCircle2 size={16} />}
+                onClick={() => void batchApproveCourseResults(approvalResults.filter((r) => r.status === 'Submitted').map((r) => r.id))}
+                disabled={loading}
+              >
+                Approve All Submitted ({approvalResults.filter((r) => r.status === 'Submitted').length})
+              </Button>
+            )}
+          </div>
           <ResultActionTable
             results={approvalResults}
             emptyMessage="No submitted results are waiting for department review."
@@ -462,23 +648,53 @@ export function CourseResultsPage() {
       )}
 
       {activeSubView === 'posting' && (
-        <section className="panel">
-          <PanelTitle icon={Upload} title="Registrar Posting" />
-          <ResultActionTable
-            results={postingResults}
-            emptyMessage="No approved course results are ready for registrar posting."
-            renderActions={(result) => (
-              <Button
-                size="sm"
-                icon={<FileCheck2 size={16} />}
-                onClick={() => postCourseResult(result.id)}
-                disabled={loading || result.status !== 'Approved'}
-              >
-                Post
-              </Button>
-            )}
-          />
-        </section>
+        <>
+          {role === 'Registrar Manager' && (
+            <div className="flex items-center gap-3 p-3.5 mb-3 rounded-lg border border-primary/20 bg-primary/5 text-sm" role="status">
+              <div className="p-2 rounded-md bg-primary/10 text-primary shrink-0">
+                <ShieldCheck size={20} />
+              </div>
+              <div className="flex-1">
+                <div className="font-semibold text-primary">Official Grade Posting & Transcript Authorization</div>
+                <p className="text-xs text-muted mt-0.5">
+                  Faculty submit course assessments and Department Heads endorse grade distributions. As Registrar Manager, your posting locks semester results into permanent academic history and updates cumulative GPA.
+                </p>
+              </div>
+            </div>
+          )}
+          <section className="panel">
+            <div className="section-head mb-4">
+              <div>
+                <PanelTitle icon={Upload} title="Registrar Posting" />
+                <p className="text-muted text-sm mt-1">Approved grades ready to become permanent, official entries on student academic transcripts.</p>
+              </div>
+              {postingResults.filter((r) => r.status === 'Approved').length > 0 && (
+                <Button
+                  variant="primary"
+                  icon={<Upload size={16} />}
+                  onClick={() => void batchPostCourseResults(postingResults.filter((r) => r.status === 'Approved').map((r) => r.id))}
+                  disabled={loading}
+                >
+                  Post All Approved ({postingResults.filter((r) => r.status === 'Approved').length})
+                </Button>
+              )}
+            </div>
+            <ResultActionTable
+              results={postingResults}
+              emptyMessage="No approved course results are ready for registrar posting."
+              renderActions={(result) => (
+                <Button
+                  size="sm"
+                  icon={<FileCheck2 size={16} />}
+                  onClick={() => postCourseResult(result.id)}
+                  disabled={loading || result.status !== 'Approved'}
+                >
+                  Post
+                </Button>
+              )}
+            />
+          </section>
+        </>
       )}
 
       {activeSubView === 'mine' && (
@@ -601,11 +817,13 @@ function SectionSetupTable({
   sections,
   instructorOptions,
   onAssign,
+  onSelectSectionForEnrollment,
   loading,
 }: {
   sections: CourseSection[]
   instructorOptions: string[]
   onAssign: (section: CourseSection, instructor: string) => void
+  onSelectSectionForEnrollment?: (section: CourseSection) => void
   loading: boolean
 }) {
   const [selected, setSelected] = useState<Record<string, string>>({})
@@ -622,6 +840,7 @@ function SectionSetupTable({
             <th>Section</th>
             <th>Department</th>
             <th>Batch</th>
+            <th>Schedule</th>
             <th>Instructor</th>
             <th>Enrollment</th>
             <th>Status</th>
@@ -637,6 +856,12 @@ function SectionSetupTable({
               </td>
               <td>{section.department}</td>
               <td>{section.yearLevel}</td>
+              <td>
+                <span className="text-xs">
+                  {section.days?.length ? `${section.days.join('/')} ${section.startTime || ''}-${section.endTime || ''}` : 'TBA'}
+                  {section.room ? ` (${section.room})` : ''}
+                </span>
+              </td>
               <td>{section.instructor || 'Not assigned'}</td>
               <td>{section.enrolled}/{section.capacity}</td>
               <td><span className={`status-pill status-${String(section.status).toLowerCase()}`}>{section.status}</span></td>
@@ -657,6 +882,16 @@ function SectionSetupTable({
                   >
                     Assign
                   </Button>
+                  {onSelectSectionForEnrollment && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      icon={<UserPlus size={14} />}
+                      onClick={() => onSelectSectionForEnrollment(section)}
+                    >
+                      Enroll
+                    </Button>
+                  )}
                 </div>
               </td>
             </tr>

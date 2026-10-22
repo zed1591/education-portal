@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Award, FileCheck2, LayoutPanelLeft, RotateCcw, Search, SlidersHorizontal, UsersRound } from 'lucide-react'
+import { Award, CheckCircle2, FileCheck2, LayoutPanelLeft, RotateCcw, Search, SlidersHorizontal, UsersRound } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
 import { downloadCsv, filterRows } from '../../lib/utils'
 import { DataTable } from '../../components/ui/DataTable'
@@ -38,12 +38,19 @@ export function PlacementPage() {
     ? processedApplicants.find((item) => item.id === studentProfile.studentId)
     : null
 
+  const isPlaced = role === 'Student' && (
+    studentRanking?.status === 'Placed' ||
+    (Boolean(studentProfile.department) && studentProfile.department !== 'Placement pending' && studentProfile.department !== 'Freshman')
+  )
+  const placedDepartment = studentRanking?.firstChoice || studentProfile.department || ''
+
   const applicantRows = filterRows(
     processedApplicants.map((item) => [item.rank, item.id, item.name, item.cgpa.toFixed(2), item.score.toFixed(1), item.firstChoice, item.status]),
     query,
   )
 
   function handleSubmit() {
+    if (isPlaced) return
     void submitPlacementApplication(selectedDepartment)
   }
 
@@ -60,53 +67,131 @@ export function PlacementPage() {
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
       {activeSubView === 'ranking' && (
-        <section className="split-grid">
-          <div className="panel">
-            <PanelTitle icon={SlidersHorizontal} title="Released Departments" />
-            <DataTable
-              headers={['Department', 'Program', 'Capacity', 'Applied', 'Min score']}
-              rows={placementOptionsData.map((item) => [
-                item.department,
-                item.program,
-                item.capacity,
-                item.applied,
-                item.minimum,
-              ])}
-            />
-            {role === 'Student' && (
-              <div className="placement-form">
-                <label>
-                  First choice
-                  <select value={selectedDepartment} onChange={(e) => setSelectedDepartment(e.target.value)}>
-                    {placementOptionsData.map((item) => (
-                      <option key={item.program} value={item.program}>{item.department} — {item.program}</option>
-                    ))}
-                  </select>
-                </label>
-                <Button variant="primary" onClick={handleSubmit}>
-                  {applicationSubmitted ? 'Update application' : 'Submit application'}
-                </Button>
-              </div>
-            )}
-          </div>
+        role === 'Student' ? (
+          <>
+            <section className="panel placement-student-summary-card">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="flex flex-col items-center justify-center bg-primary/10 text-primary border border-primary/20 rounded-xl px-4 py-2 min-w-[76px]">
+                    <span className="text-xs uppercase font-medium tracking-wider text-muted">My Rank</span>
+                    <strong className="text-2xl font-bold">{studentRanking ? `#${studentRanking.rank}` : '-'}</strong>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold text-lg">
+                        {isPlaced ? `Confirmed Placement: ${placedDepartment}` : (studentRanking?.firstChoice || selectedDepartment || 'Department Choice')}
+                      </h3>
+                      <span className={`status-pill ${isPlaced ? 'good' : applicationSubmitted ? 'info' : ''}`}>
+                        {isPlaced ? 'Already Placed' : (studentRanking?.status || (applicationSubmitted ? 'Applied' : 'Pending Choice'))}
+                      </span>
+                    </div>
+                    <p className="text-sm text-muted mt-1">
+                      {isPlaced
+                        ? `Your placement in ${placedDepartment} has been confirmed. You are officially enrolled in this department.`
+                        : applicationSubmitted
+                          ? `Application submitted with ${selectedDepartment || studentRanking?.firstChoice} as first choice. Awaiting placement release.`
+                          : 'Choose your desired department program below to enter the academic screening pool.'}
+                    </p>
+                    {studentRanking && (
+                      <div className="flex items-center gap-4 text-xs text-muted mt-1.5">
+                        <span>CGPA: <strong>{studentRanking.cgpa.toFixed(2)}</strong></span>
+                        <span>Normalized Score: <strong>{studentRanking.score.toFixed(1)} / 100</strong></span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-          <div className="panel highlight-panel">
-            <PanelTitle icon={Award} title={role === 'Student' ? 'My Rank' : 'Ranking Snapshot'} />
-            <div className="rank-box">
-              <strong>{role === 'Student' ? studentRanking ? `#${studentRanking.rank}` : '-' : processedApplicants.length}</strong>
-              <span>{role === 'Student' ? studentRanking?.firstChoice ?? selectedDepartment : 'Applicants in screening'}</span>
-              <p>
-                {role === 'Student'
-                  ? studentRanking
-                    ? `${studentRanking.status} in the published placement result.`
-                    : applicationSubmitted
-                      ? 'Application submitted; final placement result is not published yet.'
-                      : 'Submit department preferences to enter placement review.'
-                  : 'Screening order is generated from submitted applications when results are published.'}
-              </p>
+                <div className="placement-action-box min-w-[280px]">
+                  {isPlaced ? (
+                    <div className="flex flex-col items-end gap-1.5">
+                      <Button variant="primary" disabled title="Placement already finalized by Academic Commission">
+                        Already placed in {placedDepartment}
+                      </Button>
+                      <span className="text-xs text-muted flex items-center gap-1">
+                        <CheckCircle2 size={13} className="text-good" /> Confirmed Department Placement
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                      <label className="flex-1 text-xs">
+                        <span className="block mb-1 font-medium">First choice program</span>
+                        <select
+                          className="w-full text-sm p-2 border rounded-md bg-surface"
+                          value={selectedDepartment}
+                          onChange={(e) => setSelectedDepartment(e.target.value)}
+                        >
+                          {placementOptionsData.map((item) => (
+                            <option key={item.program} value={item.program}>
+                              {item.department} — {item.program}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <Button variant="primary" onClick={handleSubmit}>
+                        {applicationSubmitted ? 'Update application' : 'Submit application'}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            <section className="panel wide-panel">
+              <div className="section-head mb-3">
+                <PanelTitle icon={SlidersHorizontal} title="Released Departments & Program Capacities" />
+                {isPlaced && (
+                  <span className="text-xs text-muted">
+                    Intake capacity information is published for institutional transparency.
+                  </span>
+                )}
+              </div>
+              <DataTable
+                headers={['Department', 'Program', 'Capacity', 'Applied', 'Min score', ...(isPlaced ? ['Your Status'] : [])]}
+                rows={placementOptionsData.map((item) => {
+                  const matchesPlacement = isPlaced && (
+                    item.program === placedDepartment ||
+                    item.department === placedDepartment ||
+                    placedDepartment.includes(item.department) ||
+                    placedDepartment.includes(item.program)
+                  )
+                  return [
+                    item.department,
+                    item.program,
+                    item.capacity,
+                    item.applied,
+                    item.minimum,
+                    ...(isPlaced ? [matchesPlacement ? 'Confirmed Placement' : '—'] : []),
+                  ]
+                })}
+              />
+            </section>
+          </>
+        ) : (
+          <section className="split-grid">
+            <div className="panel">
+              <PanelTitle icon={SlidersHorizontal} title="Released Departments" />
+              <DataTable
+                headers={['Department', 'Program', 'Capacity', 'Applied', 'Min score']}
+                rows={placementOptionsData.map((item) => [
+                  item.department,
+                  item.program,
+                  item.capacity,
+                  item.applied,
+                  item.minimum,
+                ])}
+              />
             </div>
-          </div>
-        </section>
+
+            <div className="panel highlight-panel">
+              <PanelTitle icon={Award} title="Ranking Snapshot" />
+              <div className="rank-box">
+                <strong>{processedApplicants.length}</strong>
+                <span>Applicants in screening</span>
+                <p>Screening order is generated from submitted applications when results are published.</p>
+              </div>
+            </div>
+          </section>
+        )
       )}
 
       {activeSubView === 'criteria' && isStaff && (

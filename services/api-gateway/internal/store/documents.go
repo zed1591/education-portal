@@ -28,6 +28,8 @@ func (s *MemoryStore) IssueTranscriptDocument(requestID string, issuedBy domain.
 	}
 	for _, document := range s.issuedDocuments {
 		if document.RequestID == requestID {
+			request.Status = "Issued"
+			s.transcriptRequests[requestID] = request
 			return document, nil
 		}
 	}
@@ -53,6 +55,12 @@ func (s *MemoryStore) IssueTranscriptDocument(requestID string, issuedBy domain.
 		VerificationCode: verificationCode,
 		IssuedBy:         issuedBy.FullName,
 		IssuedAt:         time.Now().Format("2006-01-02 15:04"),
+	}
+	request.Status = "Issued"
+	s.transcriptRequests[requestID] = request
+	if transcript, ok := s.transcripts[request.StudentID]; ok {
+		transcript.Status = "Issued"
+		s.transcripts[request.StudentID] = transcript
 	}
 	s.issuedDocuments[documentID] = document
 	s.appendAuditLocked(issuedBy.Role, fmt.Sprintf("Issued official transcript for %s", request.StudentID), "Issued")
@@ -85,9 +93,12 @@ func (s *MemoryStore) VerifyIssuedDocument(verificationCode string) (domain.Issu
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	verificationCode = normalizeVerificationCode(verificationCode)
+	clean := normalizeVerificationCode(verificationCode)
 	for _, document := range s.issuedDocuments {
-		if document.VerificationCode == verificationCode {
+		docClean := normalizeVerificationCode(document.VerificationCode)
+		if docClean == clean ||
+			strings.TrimPrefix(docClean, "TNU-") == strings.TrimPrefix(clean, "TNU-") ||
+			strings.EqualFold(document.ID, clean) {
 			return document, true
 		}
 	}
@@ -163,6 +174,7 @@ func (s *PostgresStore) IssueTranscriptDocument(requestID string, issuedBy domai
 		&document.IssuedAt,
 	)
 	if err == nil {
+		_, _ = s.db.Exec(ctx, "UPDATE transcript_requests SET status = 'Issued' WHERE id = $1", requestID)
 		return document, nil
 	}
 	if document, ok := s.issuedDocumentByRequest(ctx, requestID); ok {
@@ -209,7 +221,13 @@ func (s *PostgresStore) VerifyIssuedDocument(verificationCode string) (domain.Is
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	document, err := scanIssuedDocument(s.db.QueryRow(ctx, issuedDocumentSelect()+` WHERE d.verification_code = $1`, normalizeVerificationCode(verificationCode)))
+	clean := normalizeVerificationCode(verificationCode)
+	noPrefix := strings.TrimPrefix(clean, "TNU-")
+	document, err := scanIssuedDocument(s.db.QueryRow(ctx, issuedDocumentSelect()+`
+		WHERE UPPER(d.verification_code) = $1
+		   OR UPPER(REPLACE(d.verification_code, 'TNU-', '')) = $2
+		   OR UPPER(d.id::text) = $1
+	`, clean, noPrefix))
 	return document, err == nil
 }
 

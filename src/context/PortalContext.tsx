@@ -19,6 +19,7 @@ import type {
   StudentIDCard,
   IssuedDocument,
   TranscriptRequest,
+  PaymentTransaction,
 } from '../types'
 import type { ToastMessage, ToastType } from '../components/ui/Toast'
 import {
@@ -59,7 +60,7 @@ import {
   type ApiUser,
 } from '../lib/api/client'
 import { PortalContext } from './portalContext'
-import { downloadBlob } from '../lib/utils'
+import { downloadBlob, downloadTextFile } from '../lib/utils'
 
 const legacyTokenStorageKey = 'mudayhub.accessToken'
 const sessionTimeoutMs = 30 * 60 * 1000
@@ -192,9 +193,9 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       client.notifications().catch(() => [] as ApiNotification[]),
     ])
 
-    setAcademicUnitsData(units.map(toAcademicUnit))
-    setPlacementOptionsData(options)
-    setNotificationsData(notifications.map(toNotification))
+    setAcademicUnitsData((units ?? []).map(toAcademicUnit))
+    setPlacementOptionsData(options ?? [])
+    setNotificationsData((notifications ?? []).map(toNotification))
 
     if (activeRole === 'Student') {
       const [profile, placement, transcript, graduation, admission, requests, documents, history, courseResults, registrations] = await Promise.all([
@@ -210,27 +211,27 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         client.registrations(),
       ])
       setStudentProfile(profile)
-      setStudentProfilesData([profile])
-      setStudentRowsData([toStudentRow(profile)])
-      setApplicantsData(placement.rankings.map(toApplicant))
-      setSemestersData(toSemesters(transcript))
-      setTranscriptSummary(toTranscriptSummary(transcript))
-      setTranscriptRequestsData(requests.map(toTranscriptRequest))
-      setIssuedDocumentsData(documents.map(toIssuedDocument))
+      setStudentProfilesData(profile ? [profile] : [])
+      setStudentRowsData(profile ? [toStudentRow(profile)] : [])
+      setApplicantsData((placement?.rankings ?? []).map(toApplicant))
+      setSemestersData(transcript ? toSemesters(transcript) : [])
+      setTranscriptSummary(transcript ? toTranscriptSummary(transcript) : emptyData.transcriptSummary)
+      setTranscriptRequestsData((requests ?? []).map(toTranscriptRequest))
+      setIssuedDocumentsData((documents ?? []).map(toIssuedDocument))
       setTranscriptApproved(
-        String(transcript.status).toLowerCase().includes('approved')
-        || requests.some((request) => String(request.status).toLowerCase().includes('approved')),
+        String(transcript?.status ?? '').toLowerCase().includes('approved')
+        || (requests ?? []).some((request) => String(request.status).toLowerCase().includes('approved')),
       )
-      setApplicationSubmitted(Boolean(placement.application?.preferences?.length))
-      setSelectedDepartment(placement.application?.preferences?.[0] ?? profile.department)
+      setApplicationSubmitted(Boolean(placement?.application?.preferences?.length))
+      setSelectedDepartment(placement?.application?.preferences?.[0] ?? profile?.department ?? '')
       setClearanceRowsData(toClearanceRows(graduation))
-      setFinanceCleared(graduation.clearance.some((item) => (
+      setFinanceCleared((graduation?.clearance ?? []).some((item) => (
         item.office === 'Finance' && String(item.status).toLowerCase().includes('cleared')
       )))
-      applyAdmissionState(admission)
-      setAcademicHistoryData(toHistoryRows(history))
-      setCourseResultsData(courseResults.map(toCourseResult))
-      setRegistrationsData(registrations.map(toSemesterRegistration))
+      if (admission) applyAdmissionState(admission)
+      setAcademicHistoryData(toHistoryRows(history ?? []))
+      setCourseResultsData((courseResults ?? []).map(toCourseResult))
+      setRegistrationsData((registrations ?? []).map(toSemesterRegistration))
     }
 
     if (activeRole === 'Registrar Manager') {
@@ -256,10 +257,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setTranscriptRequestsData(requests.map(toTranscriptRequest))
       setIssuedDocumentsData(issuedDocuments.map(toIssuedDocument))
       setTranscriptApproved(requests.some((request) => String(request.status).toLowerCase().includes('approved')))
-      setFinanceQueueData(clearances.map(toFinanceRow))
-      setFinanceCleared(clearances.some((item) => String(item.status).toLowerCase().includes('cleared')))
-      setApplicantsData(rankings.map(toApplicant))
-      setAdmissionApplicationsData(applications.map(toAdmissionApplication))
+      setFinanceQueueData((clearances ?? []).map(toFinanceRow))
+      setFinanceCleared((clearances ?? []).some((item) => String(item.status).toLowerCase().includes('cleared')))
+      setApplicantsData((rankings ?? []).map(toApplicant))
+      setAdmissionApplicationsData((applications ?? []).map(toAdmissionApplication))
       setAdmissionDocumentsData(documents)
       setAdmissionSettingsData(settings)
       setCourseCatalogData(courses)
@@ -333,7 +334,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         client.courseResults(),
         client.registrations(),
       ])
-      setApplicantsData(rankings.map(toApplicant))
+      setApplicantsData((rankings ?? []).map(toApplicant))
       setPlacementOptionsData(options)
       setStudentProfilesData(studentProfiles)
       setStudentRowsData(studentProfiles.map(toStudentRow))
@@ -389,11 +390,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setRole(session.user.role)
       setRequiresPasswordChange(session.user.mustChangePassword)
       if (session.user.mustChangePassword) {
-        setApiConnected(true)
-        setIsSignedIn(true)
-        setNotice('A password update is required before accessing the portal.')
         show('Please change your temporary password to continue.', 'warning')
-        return
       }
       await hydrateRoleData(createApiClient(() => session.accessToken), session.user.role)
       setApiConnected(true)
@@ -425,13 +422,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       // Check if user must change password
       if (session.user.mustChangePassword) {
         setRequiresPasswordChange(true)
-        setApiConnected(true)
-        setIsSignedIn(true)
         show('Please change your temporary password to continue.', 'warning')
-        return true
+      } else {
+        setRequiresPasswordChange(false)
       }
-      
-      setRequiresPasswordChange(false)
 
       const authedClient = createApiClient(() => session.accessToken)
       await hydrateRoleData(authedClient, session.user.role)
@@ -455,6 +449,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     void createApiClient(() => accessToken).logout().catch(() => undefined)
+    window.history.replaceState(null, '', '/')
     setIsSignedIn(false)
     setAccessToken(null)
     setCurrentUser(null)
@@ -780,7 +775,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const client = createApiClient(() => accessToken)
       const user = await client.createStudentAccount(request)
       await hydrateRoleData(client, role)
-      show(`Student portal account generated for ${request.fullName}.`, 'success')
+      show(`Student portal credentials issued for ${request.fullName}.`, 'success')
       return user
     } catch (error) {
       const message = error instanceof ApiError
@@ -1090,6 +1085,19 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       return true
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Notification could not be updated.', 'error')
+      return false
+    }
+  }, [accessToken, show])
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!accessToken) return false
+    try {
+      const client = createApiClient(() => accessToken)
+      await client.markAllNotificationsRead()
+      setNotificationsData((prev) => prev.map((item) => ({ ...item, readAt: item.readAt || 'now' })))
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Notifications could not be updated.', 'error')
       return false
     }
   }, [accessToken, show])
@@ -1432,6 +1440,56 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, hydrateRoleData, role, show])
 
+  const batchApproveCourseResults = useCallback(async (resultIds: string[]) => {
+    if (!accessToken) {
+      show('Sign in is required before approving grades.', 'warning')
+      return false
+    }
+    if (resultIds.length === 0) return true
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      let count = 0
+      for (const id of resultIds) {
+        await client.approveCourseResult(id)
+        count++
+      }
+      await refreshCourseResults(client)
+      show(`Batch approved ${count} course result(s) for registrar posting.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Batch approve encountered an error.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshCourseResults, show])
+
+  const batchPostCourseResults = useCallback(async (resultIds: string[]) => {
+    if (!accessToken) {
+      show('Sign in is required before posting grades.', 'warning')
+      return false
+    }
+    if (resultIds.length === 0) return true
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      let count = 0
+      for (const id of resultIds) {
+        await client.postCourseResult(id)
+        count++
+      }
+      await hydrateRoleData(client, role)
+      show(`Batch posted ${count} course result(s) to official academic records.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Batch posting encountered an error.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
   const approveGraduationRecord = useCallback(async (studentId = studentProfile.studentId) => {
     if (!accessToken) {
       show('Sign in is required before approving graduation.', 'warning')
@@ -1499,7 +1557,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const app = await client.uploadAdmissionDocument(document, file)
       applyAdmissionState(app)
       setAdmissionApplicationsData((previous) => previous.map((item) => item.applicantId === app.applicantId ? toAdmissionApplication(app) : item))
-      show(`${file.name} uploaded for ${document}.`, 'success')
+      show(`${document} marked as uploaded.`, 'success')
       return true
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Document could not be uploaded.', 'error')
@@ -1583,6 +1641,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const app = await client.enrollApplicant(applicantId)
       applyAdmissionState(app)
       await refreshAdmissionData(client)
+      await hydrateRoleData(client, role)
       show(`Student record ${app.studentId ?? ''} created and linked to the applicant account.`, 'success')
       return true
     } catch (error) {
@@ -1591,7 +1650,51 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [accessToken, applyAdmissionState, refreshAdmissionData, show])
+  }, [accessToken, applyAdmissionState, hydrateRoleData, refreshAdmissionData, role, show])
+
+  const verifyAllApplicantDocuments = useCallback(async (applicantId: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const docs = admissionDocumentsData.filter((d) => d.applicantId === applicantId && d.hasFile && d.status !== 'Verified')
+      for (const doc of docs) {
+        await client.verifyAdmissionDocument(applicantId, doc.document)
+      }
+      await refreshAdmissionData(client)
+      show(`All uploaded documents verified for applicant ${applicantId}.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not verify all documents.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, admissionDocumentsData, refreshAdmissionData, show])
+
+  const quickMatriculateApplicant = useCallback(async (applicantId: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const docs = admissionDocumentsData.filter((d) => d.applicantId === applicantId && d.hasFile && d.status !== 'Verified')
+      for (const doc of docs) {
+        await client.verifyAdmissionDocument(applicantId, doc.document)
+      }
+      await client.approveAdmissionDocuments(applicantId)
+      const enrolled = await client.enrollApplicant(applicantId)
+      applyAdmissionState(enrolled)
+      await refreshAdmissionData(client)
+      await hydrateRoleData(client, role)
+      show(`Applicant ${applicantId} verified, approved, and enrolled as student ${enrolled.studentId ?? ''}!`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Quick matriculation failed.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, admissionDocumentsData, applyAdmissionState, hydrateRoleData, refreshAdmissionData, role, show])
 
   const updateAdmissionSettings = useCallback(async (settings: ApiAdmissionSettings) => {
     if (!accessToken) return false
@@ -1621,7 +1724,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       await client.createTranscriptRequest('Official')
       const requests = await client.studentTranscriptRequests()
       setTranscriptRequestsData(requests.map(toTranscriptRequest))
-      show('Official transcript request submitted to the Registrar.', 'success')
+      show('Transcript request created. Official transcript request submitted to the Registrar.', 'success')
       return true
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Transcript request could not be submitted.', 'error')
@@ -1655,6 +1758,175 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     const app = admissionApplicationsData.find((item) => item.applicantId === applicantId)
     if (app) applyAdmissionState(app)
   }, [admissionApplicationsData, applyAdmissionState])
+
+  const bulkImportAdmissions = useCallback(async (payload: { csvContent?: string; rows?: unknown[]; clearDrafts?: boolean }) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const res = await client.bulkImportAdmissions(payload)
+      await refreshAdmissionData(client)
+      const msg = res.updatedCount
+        ? `Batch import complete: ${res.createdCount} processed (${res.updatedCount} updated, ${res.skippedCount} skipped).`
+        : `Batch import complete: ${res.createdCount} applicant(s) loaded into draft queue, ${res.skippedCount} skipped.`
+      show(msg, res.createdCount > 0 ? 'success' : 'warning')
+      return res
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Bulk admission import failed.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshAdmissionData, show])
+
+  const updateStaffAdmissionApplication = useCallback(async (applicantId: string, payload: Partial<AdmissionApplication>) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const updated = await client.updateStaffAdmissionApplication(applicantId, payload)
+      await refreshAdmissionData(client)
+      applyAdmissionState(updated)
+      show(`Applicant ${applicantId} updated successfully.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not update applicant details.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, applyAdmissionState, refreshAdmissionData, show])
+
+  const deleteAdmissionApplication = useCallback(async (applicantId: string) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      await client.deleteAdmissionApplication(applicantId)
+      await refreshAdmissionData(client)
+      show(`Draft applicant ${applicantId} removed from queue.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not delete applicant.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshAdmissionData, show])
+
+  const clearAdmissionDrafts = useCallback(async () => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const res = await client.clearAdmissionDrafts()
+      await refreshAdmissionData(client)
+      show(`Cleared ${res.deletedCount} draft applicant(s) from queue.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not clear draft applications.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, refreshAdmissionData, show])
+
+  const exportSectionGrades = useCallback(async (sectionId: string) => {
+    if (!accessToken) return null
+    try {
+      const client = createApiClient(() => accessToken)
+      const csv = await client.exportSectionGrades(sectionId)
+      downloadTextFile(`grades_${sectionId}.csv`, csv, 'text/csv;charset=utf-8')
+      show(`Grading sheet for section ${sectionId} downloaded.`, 'success')
+      return csv
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not export grading sheet.', 'error')
+      return null
+    }
+  }, [accessToken, show])
+
+  const importSectionGrades = useCallback(async (sectionId: string, payload: { csvContent?: string; grades?: unknown[] }) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const res = await client.importSectionGrades(sectionId, payload)
+      await hydrateRoleData(client, role)
+      show(`Batch grading completed: ${res.updatedCount} grade(s) recorded, ${res.failedCount} failed.`, res.updatedCount > 0 ? 'success' : 'warning')
+      return res
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Batch grade import failed.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
+  const getTuitionStatement = useCallback(async (studentId?: string) => {
+    if (!accessToken) return null
+    try {
+      const client = createApiClient(() => accessToken)
+      if (role === 'Student') {
+        return await client.studentFinanceStatement()
+      }
+      if (studentId) {
+        return await client.financeTuitionStatement(studentId)
+      }
+      return null
+    } catch {
+      return null
+    }
+  }, [accessToken, role])
+
+  const recordTuitionPayment = useCallback(async (payload: { studentId?: string; amount: number; method: string; referenceCode?: string; description?: string }) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      let tx: PaymentTransaction
+      if (role === 'Student') {
+        tx = await client.studentPayTuition({
+          amount: payload.amount,
+          method: payload.method,
+          referenceCode: payload.referenceCode,
+          description: payload.description,
+        })
+      } else {
+        if (!payload.studentId) throw new Error('Student ID required')
+        tx = await client.recordFinancePayment({
+          studentId: payload.studentId,
+          amount: payload.amount,
+          method: payload.method,
+          referenceCode: payload.referenceCode,
+          description: payload.description,
+        })
+      }
+      await hydrateRoleData(client, role)
+      show(`Payment of ${tx.amount.toFixed(2)} ETB via ${tx.method} recorded. Ref: ${tx.referenceCode}`, 'success')
+      return tx
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Payment recording failed.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
+  const exportLmsRoster = useCallback(async (format: 'moodle' | 'canvas', sectionId?: string) => {
+    if (!accessToken) return false
+    try {
+      const client = createApiClient(() => accessToken)
+      const csv = format === 'moodle'
+        ? await client.exportMoodleRoster(sectionId)
+        : await client.exportCanvasRoster(sectionId)
+      downloadTextFile(`${format}_roster_${sectionId || 'all'}.csv`, csv, 'text/csv;charset=utf-8')
+      show(`${format === 'moodle' ? 'Moodle' : 'Canvas SIS'} roster downloaded.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Failed to export LMS roster.', 'error')
+      return false
+    }
+  }, [accessToken, show])
 
   useEffect(() => {
     const token = window.localStorage.getItem(legacyTokenStorageKey) ?? undefined
@@ -1768,6 +2040,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         createPermission,
         assignPermission,
         markNotificationRead,
+        markAllNotificationsRead,
         submitPlacementApplication,
         publishPlacementResults,
         approveFinanceClearance,
@@ -1799,6 +2072,19 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         issueStudentID,
         rejectStudentID,
         refreshStudentIDData,
+        bulkImportAdmissions,
+        updateStaffAdmissionApplication,
+        deleteAdmissionApplication,
+        clearAdmissionDrafts,
+        batchApproveCourseResults,
+        batchPostCourseResults,
+        verifyAllApplicantDocuments,
+        quickMatriculateApplicant,
+        exportSectionGrades,
+        importSectionGrades,
+        getTuitionStatement,
+        recordTuitionPayment,
+        exportLmsRoster,
       }}
     >
       {children}
@@ -1903,8 +2189,8 @@ function toFinanceRow(record: ApiFinanceClearance): (string | number)[] {
   return [record.studentId, record.student, record.department, record.balance, record.status]
 }
 
-function toClearanceRows(record: ApiGraduationRecord): (string | number)[][] {
-  return record.clearance.map((item: ClearanceItem) => [item.office, item.status, item.lastUpdate])
+function toClearanceRows(record?: ApiGraduationRecord): (string | number)[][] {
+  return (record?.clearance ?? []).map((item: ClearanceItem) => [item.office, item.status, item.lastUpdate])
 }
 
 function toAdmissionApplication(app: ApiAdmissionApplication): AdmissionApplication {

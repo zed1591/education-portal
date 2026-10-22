@@ -1,17 +1,21 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import JsBarcode from 'jsbarcode'
 import {
+  AlertCircle,
   BookOpenCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
   FileCheck2,
   FileText,
+  GraduationCap,
   History,
   Printer,
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   SquarePen,
   UserCog,
   UserPlus,
@@ -24,6 +28,7 @@ import { downloadCsv, filterRows } from '../../lib/utils'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Input } from '../../components/ui/Input'
+import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { Select } from '../../components/ui/Select'
 import { Button } from '../../components/ui/Button'
 import { useFocusMain } from '../../hooks/useFocusManagement'
@@ -41,6 +46,7 @@ export function StudentRecordsPage() {
   } = usePortal()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const ref = useFocusMain()
   const activeSubView = searchParams.get('tab') || 'list'
   
   const [query, setQuery] = useState('')
@@ -53,12 +59,16 @@ export function StudentRecordsPage() {
   const [staffRoleFilter, setStaffRoleFilter] = useState('All roles')
   const [staffStatusFilter, setStaffStatusFilter] = useState('All statuses')
   const [isEditing, setIsEditing] = useState(false)
-  const [showStudentAccountForm, setShowStudentAccountForm] = useState(false)
   const [showRegistrarStaffForm, setShowRegistrarStaffForm] = useState(false)
   const [showInstructorRequestForm, setShowInstructorRequestForm] = useState(false)
   const [expandedSummaryPeriods, setExpandedSummaryPeriods] = useState<Set<string> | null>(null)
-  const [selectedStudentId, setSelectedStudentId] = useState(String(studentRowsData[0]?.[0] ?? studentProfile.studentId))
-  const effectiveSelectedStudentId = selectedStudentId || String((studentProfilesData[0]?.studentId ?? studentRowsData[0]?.[0] ?? studentProfile.studentId) || '')
+  const studentDirectoryRows = useMemo(
+    () => studentProfilesData.length > 0 ? studentProfilesData.map(toStudentDirectoryRow) : studentRowsData,
+    [studentProfilesData, studentRowsData],
+  )
+  const urlStudentId = searchParams.get('studentId')
+  const [selectedStudentId, setSelectedStudentId] = useState('')
+  const effectiveSelectedStudentId = selectedStudentId || urlStudentId || String((studentProfilesData[0]?.studentId ?? studentDirectoryRows[0]?.[0] ?? studentProfile.studentId) || '')
   const [registrarAccount, setRegistrarAccount] = useState({
     username: '',
     fullName: '',
@@ -70,6 +80,13 @@ export function StudentRecordsPage() {
   const [studentAccountStudentId, setStudentAccountStudentId] = useState(effectiveSelectedStudentId)
   const [studentAccountUsername, setStudentAccountUsername] = useState(studentUsernameFromId(effectiveSelectedStudentId))
   const [studentTemporaryPassword, setStudentTemporaryPassword] = useState(generateTemporaryPassword())
+  const [lastGeneratedCredentials, setLastGeneratedCredentials] = useState<{
+    username: string
+    temporaryPass: string
+    studentId: string
+    fullName: string
+  } | null>(null)
+  const [selectedStudentDetailTab, setSelectedStudentDetailTab] = useState<'overview' | 'summary' | 'history' | 'account'>('overview')
   const [instructorRequest, setInstructorRequest] = useState({
     fullName: '',
     email: '',
@@ -77,22 +94,23 @@ export function StudentRecordsPage() {
     notes: '',
   })
   const selectedProfile = useMemo(
-    () => profileFromData(studentProfilesData, studentRowsData.find((row) => row[0] === effectiveSelectedStudentId), effectiveSelectedStudentId, studentProfile),
-    [effectiveSelectedStudentId, studentProfile, studentProfilesData, studentRowsData],
+    () => profileFromData(
+      studentProfilesData,
+      studentDirectoryRows.find((row) => String(row[0]).toUpperCase() === effectiveSelectedStudentId.toUpperCase()),
+      effectiveSelectedStudentId,
+      studentProfile,
+    ),
+    [effectiveSelectedStudentId, studentProfile, studentProfilesData, studentDirectoryRows],
   )
   const [draftProfile, setDraftProfile] = useState<StudentProfile>(selectedProfile)
-  const ref = useFocusMain()
 
   useEffect(() => {
-    if (activeSubView !== 'history') return
-    const studentId = role === 'Student' ? studentProfile.studentId : effectiveSelectedStudentId
-    if (studentId) void loadAcademicHistory(studentId)
-  }, [activeSubView, effectiveSelectedStudentId, loadAcademicHistory, role, studentProfile.studentId])
-
-  const studentDirectoryRows = useMemo(
-    () => studentProfilesData.length > 0 ? studentProfilesData.map(toStudentDirectoryRow) : studentRowsData,
-    [studentProfilesData, studentRowsData],
-  )
+    if (effectiveSelectedStudentId) {
+      void loadAcademicHistory(effectiveSelectedStudentId)
+      setStudentAccountStudentId(effectiveSelectedStudentId)
+      setStudentAccountUsername(studentUsernameFromId(effectiveSelectedStudentId))
+    }
+  }, [effectiveSelectedStudentId, loadAcademicHistory])
   const filteredStudents = filterRows(studentDirectoryRows, query).filter((row) => {
     const departmentMatches = studentDepartmentFilter === 'All departments' || row[2] === studentDepartmentFilter
     const yearMatches = studentYearFilter === 'All years' || row[3] === studentYearFilter
@@ -269,9 +287,11 @@ export function StudentRecordsPage() {
 
   async function submitStudentAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const username = studentAccountUsername || studentUsernameFromId(effectiveStudentAccountId)
+    const fallbackUsername = studentUsernameFromId(effectiveStudentAccountId)
+    const activeUsername = selectedProfile.portalUsername || studentAccountUsername || fallbackUsername
+    const usernameToUse = studentAccountUsername || activeUsername
     const user = await createStudentAccount({
-      username,
+      username: usernameToUse,
       fullName: selectedStudentAccountProfile.fullName,
       email: selectedStudentAccountProfile.email,
       role: 'Student',
@@ -280,8 +300,13 @@ export function StudentRecordsPage() {
       department: selectedStudentAccountProfile.department,
     })
     if (!user) return
+    setLastGeneratedCredentials({
+      username: user.username || usernameToUse,
+      temporaryPass: studentTemporaryPassword,
+      studentId: selectedStudentAccountProfile.studentId,
+      fullName: selectedStudentAccountProfile.fullName,
+    })
     setStudentTemporaryPassword(generateTemporaryPassword())
-    setShowStudentAccountForm(false)
   }
 
   async function submitInstructorRequest(event: FormEvent<HTMLFormElement>) {
@@ -304,6 +329,24 @@ export function StudentRecordsPage() {
       )}
       {activeSubView === 'list' && (
         <>
+          {role === 'Registrar Manager' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 mb-3 rounded-lg border border-primary/20 bg-primary/5 text-sm" role="status">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-md bg-primary/10 text-primary shrink-0">
+                  <ShieldCheck size={20} />
+                </div>
+                <div>
+                  <div className="font-semibold text-primary">Registrar Manager Records Oversight</div>
+                  <p className="text-xs text-muted mt-0.5">
+                    Day-to-day student profile maintenance, photo ID printing, and transcript processing are operated by <strong>Records & Registration Officers</strong>. As Registrar Manager, you oversee registrar staff accounts, batch record operations, and institutional compliance.
+                  </p>
+                </div>
+              </div>
+              <Button variant="secondary" size="sm" onClick={() => navigate('/records?tab=staff')}>
+                Manage Staff Directory
+              </Button>
+            </div>
+          )}
           <div className="toolbar">
             <div className="global-search">
               <Search size={18} />
@@ -328,53 +371,6 @@ export function StudentRecordsPage() {
               Reset
             </Button>
           </div>
-          {canGenerateStudentAccount && (
-            <section className="panel">
-              <div className="section-head">
-                <PanelTitle icon={UserPlus} title="Student Portal Account" />
-                <Button
-                  type="button"
-                  variant={showStudentAccountForm ? 'secondary' : 'primary'}
-                  icon={showStudentAccountForm ? <XCircle size={18} /> : <UserPlus size={18} />}
-                  onClick={() => setShowStudentAccountForm((open) => !open)}
-                >
-                  {showStudentAccountForm ? 'Close form' : 'Generate login'}
-                </Button>
-              </div>
-              {showStudentAccountForm ? (
-                <form className="account-action-form action-reveal-form" onSubmit={submitStudentAccount}>
-                  <Select
-                    label="Enrolled student"
-                    value={effectiveStudentAccountId}
-                    onChange={(event) => {
-                      const studentId = event.target.value
-                      setStudentAccountStudentId(studentId)
-                      setStudentAccountUsername(studentUsernameFromId(studentId))
-                    }}
-                    options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
-                    getOptionValue={(option) => option.split('|')[0]}
-                    getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
-                  />
-                  <Input
-                    label="Username"
-                    value={studentAccountUsername || studentUsernameFromId(effectiveStudentAccountId)}
-                    onChange={(event) => setStudentAccountUsername(event.target.value)}
-                    placeholder="student.1201"
-                  />
-                  <Input
-                    label="Temporary password"
-                    value={studentTemporaryPassword}
-                    onChange={(event) => setStudentTemporaryPassword(event.target.value)}
-                  />
-                  <Button variant="primary" type="submit" icon={<UserPlus size={18} />}>
-                    Generate student login
-                  </Button>
-                </form>
-              ) : (
-                <p className="text-muted">Create a student portal login only after an enrolled student record exists.</p>
-              )}
-            </section>
-          )}
           <section className="panel">
             <div className="section-head">
               <PanelTitle icon={UsersRound} title="Student Directory" />
@@ -395,8 +391,9 @@ export function StudentRecordsPage() {
                 </Button>
               </div>
             </div>
+
             {selectedStudentIds.size > 0 && (
-              <div className="bulk-action-bar">
+              <div className="bulk-action-bar my-3">
                 <strong>{selectedStudentIds.size} selected</strong>
                 <Select label="Bulk status" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']} />
                 <Button variant="primary" size="sm" icon={<FileCheck2 size={16} />} onClick={applyBulkStatus}>
@@ -407,6 +404,7 @@ export function StudentRecordsPage() {
                 </Button>
               </div>
             )}
+
             <DataTable
               headers={['Student ID', 'Name', 'Department', 'Year', 'Status']}
               rows={filteredStudents}
@@ -414,6 +412,275 @@ export function StudentRecordsPage() {
               onToggleRow={toggleStudentRow}
               onToggleAllRows={toggleAllStudentRows}
             />
+          </section>
+
+          <section className="panel mt-4">
+            <div className="section-head mb-3">
+              <div>
+                <PanelTitle icon={UsersRound} title="Selected Student Record Hub" />
+                <p className="text-muted text-xs mt-0.5">Directly inspect academic summary, history timeline, and account management for the selected student.</p>
+              </div>
+              <div className="button-row flex-wrap">
+                <Button
+                  variant={selectedStudentDetailTab === 'overview' ? 'primary' : 'secondary'}
+                  size="sm"
+                  icon={<SquarePen size={14} />}
+                  onClick={() => setSelectedStudentDetailTab('overview')}
+                >
+                  Overview & Actions
+                </Button>
+                <Button
+                  variant={selectedStudentDetailTab === 'summary' ? 'primary' : 'secondary'}
+                  size="sm"
+                  icon={<BookOpenCheck size={14} />}
+                  onClick={() => setSelectedStudentDetailTab('summary')}
+                >
+                  Academic Summary
+                </Button>
+                <Button
+                  variant={selectedStudentDetailTab === 'history' ? 'primary' : 'secondary'}
+                  size="sm"
+                  icon={<History size={14} />}
+                  onClick={() => setSelectedStudentDetailTab('history')}
+                >
+                  Academic History
+                </Button>
+                {canGenerateStudentAccount && (
+                  <Button
+                    variant={selectedStudentDetailTab === 'account' ? 'primary' : 'secondary'}
+                    size="sm"
+                    icon={<UserPlus size={14} />}
+                    onClick={() => {
+                      setStudentAccountStudentId(effectiveSelectedStudentId)
+                      setStudentAccountUsername(studentUsernameFromId(effectiveSelectedStudentId))
+                      setSelectedStudentDetailTab('account')
+                    }}
+                  >
+                    Student Portal Account
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="record-selector-row my-3">
+              <Select
+                label="Selected student for detailed review"
+                value={effectiveSelectedStudentId}
+                onChange={(event) => setSelectedStudentId(event.target.value)}
+                options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
+                getOptionValue={(option) => option.split('|')[0]}
+                getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+              />
+            </div>
+
+            {effectiveSelectedStudentId && selectedProfile.studentId ? (
+              <div className="panel my-3 border p-4 bg-muted/10 rounded-lg">
+                {selectedStudentDetailTab === 'overview' && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-lg">{selectedProfile.fullName}</span>
+                          <span className="text-xs font-mono bg-muted/40 px-2 py-0.5 rounded">{selectedProfile.studentId}</span>
+                          <span className="status-pill info">{selectedProfile.department}</span>
+                          <span className={`status-pill ${selectedProfile.academicStatus === 'Active' ? 'good' : 'warning'}`}>{selectedProfile.academicStatus}</span>
+                          <span className="text-xs text-muted">{selectedProfile.yearLevel}</span>
+                        </div>
+                        <p className="text-sm text-muted mt-1">
+                          CGPA: {academicSummary.cgpa || '—'} · Credits: {academicSummary.creditsEarned} · Email: {selectedProfile.email || '—'} · Phone: {selectedProfile.phone || '—'}
+                        </p>
+                      </div>
+
+                      <div className="button-row flex-wrap">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<SquarePen size={15} />}
+                          onClick={() => navigate(`/records?tab=profile&studentId=${effectiveSelectedStudentId}`)}
+                        >
+                          Edit Profile
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<FileText size={15} />}
+                          onClick={() => navigate(`/transcript?tab=preview&studentId=${effectiveSelectedStudentId}`)}
+                        >
+                          Transcript
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<ShieldCheck size={15} />}
+                          onClick={() => navigate(`/records?tab=id-card&studentId=${effectiveSelectedStudentId}`)}
+                        >
+                          Issue ID
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-3 border-t text-sm">
+                      <span className="text-muted font-medium">Quick Status Action:</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label="Update standing status"
+                          className="px-2 py-1 text-xs border rounded bg-surface"
+                          value={selectedProfile.academicStatus}
+                          onChange={async (e) => {
+                            const newStatus = e.target.value
+                            await updateStudentRecord({ ...selectedProfile, academicStatus: newStatus })
+                          }}
+                        >
+                          {['Active', 'Placement pending', 'Academic probation', 'Suspended', 'Graduated', 'Withdrawn', 'Dismissed'].map((st) => (
+                            <option key={st} value={st}>{st}</option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-muted">Updates standing immediately</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {selectedStudentDetailTab === 'summary' && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+                      <div>
+                        <h4 className="font-semibold text-base">{selectedProfile.fullName} — Academic Summary</h4>
+                        <p className="text-xs text-muted">Curriculum: {academicSummary.curriculum || selectedProfile.program || 'Curriculum'}</p>
+                      </div>
+                      <div className="flex items-center gap-4 text-sm">
+                        <span>CGPA: <strong>{academicSummary.cgpa || '0.00'}</strong></span>
+                        <span>Credits: <strong>{academicSummary.creditsEarned}</strong></span>
+                        <Button variant="ghost" size="sm" onClick={() => navigate(`/records?tab=summary&studentId=${effectiveSelectedStudentId}`)}>
+                          Full Page View →
+                        </Button>
+                      </div>
+                    </div>
+                    <AcademicSummaryTable
+                      periods={academicSummary.periods}
+                      expandedPeriodIds={visibleExpandedSummaryPeriods}
+                      onTogglePeriod={toggleSummaryPeriod}
+                    />
+                  </div>
+                )}
+
+                {selectedStudentDetailTab === 'history' && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+                      <div>
+                        <h4 className="font-semibold text-base">{selectedProfile.fullName} — Academic History & Status Progression</h4>
+                        <p className="text-xs text-muted">Chronological academic audit events and registration milestones.</p>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => navigate(`/records?tab=history&studentId=${effectiveSelectedStudentId}`)}>
+                        Full Page View →
+                      </Button>
+                    </div>
+                    <DataTable
+                      headers={['Event', 'Date', 'Changed By', 'New Status']}
+                      rows={academicHistoryData}
+                      emptyMessage="No academic history records found for this student."
+                    />
+                  </div>
+                )}
+
+                {selectedStudentDetailTab === 'account' && canGenerateStudentAccount && (() => {
+                  const hasExistingAccount = Boolean(selectedProfile.hasAccount || selectedProfile.portalUsername)
+                  const activeUsername = selectedProfile.portalUsername || studentAccountUsername || studentUsernameFromId(effectiveSelectedStudentId)
+
+                  return (
+                    <div className="space-y-4">
+                      <div className="border-b pb-2">
+                        <h4 className="font-semibold text-base">
+                          {hasExistingAccount ? 'Student Portal Account & Password Reset' : 'Issue Initial Student Portal Credentials'}
+                        </h4>
+                        <p className="text-xs text-muted">
+                          {hasExistingAccount
+                            ? `Manage online login access and password resets for ${selectedProfile.fullName} (${selectedProfile.studentId}).`
+                            : `Provision initial student portal credentials for ${selectedProfile.fullName} (${selectedProfile.studentId}).`}
+                        </p>
+                      </div>
+
+                      {hasExistingAccount ? (
+                        <div className="p-3 bg-primary/5 border border-primary/20 rounded-lg flex items-center justify-between text-xs mb-3">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 size={16} className="text-good shrink-0" />
+                            <div>
+                              <span className="font-semibold">Portal Account Active:</span>{' '}
+                              <span className="font-mono bg-muted/20 px-1.5 py-0.5 rounded font-medium">{activeUsername}</span>
+                              <p className="text-muted text-[11px] mt-0.5">
+                                This student already has an online portal account. If they forgot their password or are locked out, you can set a temporary password below.
+                              </p>
+                            </div>
+                          </div>
+                          <span className="status-pill good shrink-0">Account Provisioned</span>
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-muted/10 border border-muted/30 rounded-lg flex items-center justify-between text-xs mb-3">
+                          <div className="flex items-center gap-2">
+                            <AlertCircle size={16} className="text-warning shrink-0" />
+                            <div>
+                              <span className="font-semibold">No Online Account Yet:</span>{' '}
+                              <span>This student record was matriculated/imported without an online login.</span>
+                              <p className="text-muted text-[11px] mt-0.5">
+                                Issue initial credentials so the student can log in for the first time.
+                              </p>
+                            </div>
+                          </div>
+                          <span className="status-pill shrink-0">Unprovisioned</span>
+                        </div>
+                      )}
+
+                      <form className="account-action-form" onSubmit={submitStudentAccount}>
+                        <Input
+                          label="Username"
+                          value={studentAccountUsername || activeUsername}
+                          onChange={(event) => setStudentAccountUsername(event.target.value)}
+                          placeholder="student.1201"
+                          hint={hasExistingAccount ? 'Existing login username on file' : 'Proposed portal username'}
+                        />
+                        <Input
+                          label={hasExistingAccount ? 'New temporary password' : 'Initial temporary password'}
+                          value={studentTemporaryPassword}
+                          onChange={(event) => setStudentTemporaryPassword(event.target.value)}
+                          hint="Student will be prompted to change this password on next login"
+                        />
+                        <Button
+                          variant="primary"
+                          type="submit"
+                          icon={hasExistingAccount ? <KeyRound size={18} /> : <UserPlus size={18} />}
+                        >
+                          {hasExistingAccount ? 'Reset student password / Re-issue key' : 'Generate initial student login'}
+                        </Button>
+                      </form>
+
+                      {lastGeneratedCredentials && lastGeneratedCredentials.studentId === effectiveSelectedStudentId && (
+                        <div className="credential-box mt-4 p-4 bg-surface border border-good/40 rounded-lg" data-testid="generated-credentials-banner">
+                          <div className="flex items-center gap-2 mb-2 text-good font-semibold text-sm">
+                            <CheckCircle2 size={16} />
+                            <span>Student Login Credentials Active</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono bg-muted/20 p-3 rounded">
+                            <div>
+                              <span className="text-muted block text-[11px] font-sans">Username</span>
+                              <strong className="text-sm select-all text-primary">{lastGeneratedCredentials.username}</strong>
+                            </div>
+                            <div>
+                              <span className="text-muted block text-[11px] font-sans">Temporary Password</span>
+                              <strong className="text-sm select-all text-foreground">{lastGeneratedCredentials.temporaryPass}</strong>
+                            </div>
+                          </div>
+                          <p className="text-muted text-[11px] mt-2">
+                            The student can now use these credentials to sign in to their personal student portal.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+              </div>
+            ) : (
+              <p className="text-muted text-sm my-4">Select a student record from the directory to view details, summary, and history.</p>
+            )}
           </section>
         </>
       )}
@@ -605,6 +872,26 @@ export function StudentRecordsPage() {
 
       {activeSubView === 'profile' && (
         <section className="panel">
+          <div className="button-row mb-4 pb-2 border-b flex-wrap">
+            <Button variant="ghost" size="sm" icon={<UsersRound size={15} />} onClick={() => navigate('/records?tab=list')}>
+              ← Student Directory
+            </Button>
+            <Button variant="secondary" size="sm" icon={<BookOpenCheck size={15} />} onClick={() => navigate(`/records?tab=summary&studentId=${effectiveSelectedStudentId}`)}>
+              Academic Summary
+            </Button>
+            <Button variant="secondary" size="sm" icon={<History size={15} />} onClick={() => navigate(`/records?tab=history&studentId=${effectiveSelectedStudentId}`)}>
+              Academic History
+            </Button>
+            <Button variant="secondary" size="sm" icon={<FileText size={15} />} onClick={() => navigate(`/transcript?tab=preview&studentId=${effectiveSelectedStudentId}`)}>
+              Official Transcript
+            </Button>
+            <Button variant="secondary" size="sm" icon={<ShieldCheck size={15} />} onClick={() => navigate(`/records?tab=id-card&studentId=${effectiveSelectedStudentId}`)}>
+              ID Card
+            </Button>
+            <Button variant="secondary" size="sm" icon={<GraduationCap size={15} />} onClick={() => navigate(`/graduation?tab=eligibility&studentId=${effectiveSelectedStudentId}`)}>
+              Graduation Eligibility
+            </Button>
+          </div>
           <div className="section-head">
             <PanelTitle icon={UsersRound} title="Student Profile Management" />
             {!isEditing && (
@@ -628,31 +915,115 @@ export function StudentRecordsPage() {
           </div>
           {isEditing ? (
             <form className="profile-form" onSubmit={submitProfile}>
-              <Input label="Student ID" value={draftProfile.studentId} onChange={(e) => updateDraft('studentId', e.target.value)} />
-              <Input label="Full name" value={draftProfile.fullName} onChange={(e) => updateDraft('fullName', e.target.value)} />
-              <Input label="Phone" value={draftProfile.phone} onChange={(e) => updateDraft('phone', e.target.value)} />
-              <Input label="Email" type="email" value={draftProfile.email} onChange={(e) => updateDraft('email', e.target.value)} />
-              <Input label="Emergency contact" value={draftProfile.emergencyContact} onChange={(e) => updateDraft('emergencyContact', e.target.value)} />
-              <Input label="Address" value={draftProfile.address} onChange={(e) => updateDraft('address', e.target.value)} />
-              <Select
-                label="Year level"
-                value={draftProfile.yearLevel}
-                onChange={(e) => updateDraft('yearLevel', e.target.value)}
-                options={['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5']}
+              {role === 'Student' && (
+                <div className="panel col-span-full mb-3 p-3 bg-muted/20 border rounded-lg text-xs text-muted flex items-center gap-2">
+                  <CheckCircle2 size={16} className="text-good shrink-0" />
+                  <span>
+                    Official student record: Academic standing, year level, department, and degree program are maintained automatically by university rules and Registrar records. You may update your contact information below.
+                  </span>
+                </div>
+              )}
+              <Input
+                label="Student ID"
+                value={draftProfile.studentId}
+                disabled
+                readOnly
+                hint="Permanent university identifier"
               />
-              <Select
-                label="Academic status"
-                value={draftProfile.academicStatus}
-                onChange={(e) => updateDraft('academicStatus', e.target.value)}
-                options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']}
+              <Input
+                label="Full name"
+                value={draftProfile.fullName}
+                onChange={(e) => updateDraft('fullName', e.target.value)}
+                disabled={role === 'Student'}
+                readOnly={role === 'Student'}
+                hint={role === 'Student' ? 'Legal name on registrar record' : undefined}
+                required
               />
-              <Select
-                label="Department"
-                value={draftProfile.department}
-                onChange={(e) => updateDraft('department', e.target.value)}
-                options={profileDepartmentOptions}
+              <Input
+                label="Phone"
+                value={draftProfile.phone}
+                onChange={(e) => updateDraft('phone', e.target.value)}
+                hint="Your active contact telephone number"
+                required
               />
-              <Input label="Program" value={draftProfile.program} onChange={(e) => updateDraft('program', e.target.value)} />
+              <Input
+                label="Email"
+                type="email"
+                value={draftProfile.email}
+                onChange={(e) => updateDraft('email', e.target.value)}
+                hint="Primary contact email address"
+                required
+              />
+              <Input
+                label="Emergency contact"
+                value={draftProfile.emergencyContact}
+                onChange={(e) => updateDraft('emergencyContact', e.target.value)}
+                hint="Emergency contact person and phone"
+              />
+              <Input
+                label="Address"
+                value={draftProfile.address}
+                onChange={(e) => updateDraft('address', e.target.value)}
+                hint="Current residential address"
+              />
+              {role === 'Student' ? (
+                <>
+                  <Input
+                    label="Year level"
+                    value={draftProfile.yearLevel}
+                    disabled
+                    readOnly
+                    hint="Advanced automatically by curriculum progression"
+                  />
+                  <Input
+                    label="Academic status"
+                    value={draftProfile.academicStatus}
+                    disabled
+                    readOnly
+                    hint="Determined by semester GPA and registrar standing"
+                  />
+                  <Input
+                    label="Department"
+                    value={draftProfile.department}
+                    disabled
+                    readOnly
+                    hint="Managed by academic placement and registrar"
+                  />
+                  <Input
+                    label="Program"
+                    value={draftProfile.program}
+                    disabled
+                    readOnly
+                    hint="Official enrolled degree program"
+                  />
+                </>
+              ) : (
+                <>
+                  <Select
+                    label="Year level"
+                    value={draftProfile.yearLevel}
+                    onChange={(e) => updateDraft('yearLevel', e.target.value)}
+                    options={['Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5']}
+                  />
+                  <Select
+                    label="Academic status"
+                    value={draftProfile.academicStatus}
+                    onChange={(e) => updateDraft('academicStatus', e.target.value)}
+                    options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']}
+                  />
+                  <Select
+                    label="Department"
+                    value={draftProfile.department}
+                    onChange={(e) => updateDraft('department', e.target.value)}
+                    options={profileDepartmentOptions}
+                  />
+                  <Input
+                    label="Program"
+                    value={draftProfile.program}
+                    onChange={(e) => updateDraft('program', e.target.value)}
+                  />
+                </>
+              )}
               <div className="profile-form-actions">
                 <Button variant="outline" onClick={cancelEditing}>
                   Cancel
@@ -696,8 +1067,11 @@ export function StudentRecordsPage() {
               <Button variant="secondary" icon={<Download size={18} />} onClick={exportAcademicSummary}>
                 Export
               </Button>
-              <Button variant="secondary" icon={<FileText size={18} />} onClick={() => navigate('/transcript?tab=preview')}>
+              <Button variant="secondary" icon={<FileText size={18} />} onClick={() => navigate(`/transcript?tab=preview&studentId=${effectiveSelectedStudentId}`)}>
                 Transcript view
+              </Button>
+              <Button variant="secondary" icon={<SquarePen size={18} />} onClick={() => navigate(`/records?tab=profile&studentId=${effectiveSelectedStudentId}`)}>
+                Profile view
               </Button>
               <Button variant="primary" icon={<Printer size={18} />} onClick={() => window.print()}>
                 Print
@@ -781,6 +1155,20 @@ export function StudentRecordsPage() {
 
       {activeSubView === 'history' && (
         <section className="panel">
+          <div className="button-row mb-4 pb-2 border-b flex-wrap">
+            <Button variant="ghost" size="sm" icon={<UsersRound size={15} />} onClick={() => navigate('/records?tab=list')}>
+              ← Student Directory
+            </Button>
+            <Button variant="secondary" size="sm" icon={<SquarePen size={15} />} onClick={() => navigate(`/records?tab=profile&studentId=${effectiveSelectedStudentId}`)}>
+              View Profile
+            </Button>
+            <Button variant="secondary" size="sm" icon={<BookOpenCheck size={15} />} onClick={() => navigate(`/records?tab=summary&studentId=${effectiveSelectedStudentId}`)}>
+              Academic Summary
+            </Button>
+            <Button variant="secondary" size="sm" icon={<FileText size={15} />} onClick={() => navigate(`/transcript?tab=preview&studentId=${effectiveSelectedStudentId}`)}>
+              Official Transcript
+            </Button>
+          </div>
           <PanelTitle icon={History} title="Academic History & Audit" />
           <p className="mb-6">Chronological record of academic status changes, enrollments, and tracked audit events.</p>
           {role !== 'Student' && (
@@ -815,7 +1203,7 @@ function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectSt
 }) {
   const { studentIDCardsData, studentIDRequestsData, refreshStudentIDData, requestStudentID, issueStudentID, rejectStudentID, loading } = usePortal()
   const selectedStudentId = selectedProfile.studentId || students[0]?.id || ''
-  const [reason, setReason] = useState('Initial')
+  const [selectedReason, setSelectedReason] = useState<string | null>(null)
   const [details, setDetails] = useState('')
   const [decisionNote, setDecisionNote] = useState('')
   const [expiryDate, setExpiryDate] = useState(() => {
@@ -837,18 +1225,24 @@ function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectSt
   const hasIssued = studentIDCardsData.some((card) => Boolean(card.issuedAt))
   const pending = studentIDCardsData.some((card) => card.status === 'Pending')
 
-  async function submitRequest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (await requestStudentID(reason, details)) {
-      setDetails('')
-      setReason('Initial')
-    }
-  }
-
-  function reasonOptions() {
+  const availableReasons = useMemo(() => {
     if (!hasIssued) return ['Initial']
     if (activeCard) return ['Lost', 'Stolen', 'Damaged']
     return ['Expired']
+  }, [hasIssued, activeCard])
+
+  const currentReason = (selectedReason && availableReasons.includes(selectedReason))
+    ? selectedReason
+    : availableReasons[0] || 'Initial'
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const effectiveReason = currentReason
+    const effectiveDetails = details.trim() || (effectiveReason === 'Initial' ? 'Initial student ID issuance request' : `Replacement request due to ${effectiveReason.toLowerCase()} ID card`)
+    if (await requestStudentID(effectiveReason, effectiveDetails)) {
+      setDetails('')
+      setSelectedReason(null)
+    }
   }
 
   const printableCard = isStaff && activeCard && profile.studentId === activeCard.studentId
@@ -905,8 +1299,21 @@ function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectSt
             <p className="text-muted">The registrar reviews your request and prints approved cards. Your barcode is not available to print from this account.</p>
             {pending ? <p className="status-pill">A request is already pending registrar review.</p> : (
               <form className="student-id-request-form" onSubmit={submitRequest}>
-                <Select label="Request type" value={reason} onChange={(event) => setReason(event.target.value)} options={reasonOptions()} />
-                <Input label="Reason or supporting details" value={details} onChange={(event) => setDetails(event.target.value)} maxLength={500} required hint="For lost, stolen, or damaged IDs, include when it happened. Do not include sensitive medical details." />
+                <Select
+                  label="Request type"
+                  value={currentReason}
+                  onChange={(event) => setSelectedReason(event.target.value)}
+                  options={availableReasons}
+                />
+                <Input
+                  label="Reason or supporting details"
+                  value={details}
+                  onChange={(event) => setDetails(event.target.value)}
+                  maxLength={500}
+                  required={currentReason !== 'Initial'}
+                  placeholder={currentReason === 'Initial' ? 'Initial student ID card (optional)' : 'Describe incident (date, location, condition)'}
+                  hint={currentReason === 'Initial' ? 'Supporting details are optional for your initial student ID card.' : 'For lost, stolen, or damaged IDs, include when and where it occurred.'}
+                />
                 <Button type="submit" variant="primary" icon={<KeyRound size={16} />} loading={loading}>Submit ID request</Button>
               </form>
             )}
@@ -982,7 +1389,18 @@ function DigitalStudentIDCard({ profile, card }: { profile: StudentProfile; card
         <span>Issued {card.issuedAt ? new Date(card.issuedAt).toLocaleDateString() : '—'}</span>
       </footer>
       <div className="student-id-barcode-wrap">
-        {card.cardNumber ? <svg ref={barcodeRef} className="student-id-barcode" role="img" aria-label={`Code 128 barcode for ID card ${card.cardNumber}`} /> : <span>Barcode unavailable: ID card has not been issued.</span>}
+        {card.cardNumber ? (
+          <div className="flex items-center justify-between gap-3 w-full">
+            <svg ref={barcodeRef} className="student-id-barcode flex-1" role="img" aria-label={`Code 128 barcode for ID card ${card.cardNumber}`} />
+            <div className="shrink-0 flex flex-col items-center">
+              <QRCodeDisplay
+                value={`${window.location.origin}/verify/${encodeURIComponent(card.cardNumber || profile.studentId)}`}
+                size={54}
+                alt="ID Card Verification QR"
+              />
+            </div>
+          </div>
+        ) : <span>Barcode unavailable: ID card has not been issued.</span>}
       </div>
     </article>
   )
@@ -993,25 +1411,33 @@ function toStudentDirectoryRow(profile: StudentProfile): (string | number)[] {
 }
 
 function profileFromData(profiles: StudentProfile[], row: (string | number)[] | undefined, selectedStudentId: string, fallback: StudentProfile): StudentProfile {
-  const profile = profiles.find((item) => item.studentId === selectedStudentId)
+  const profile = profiles.find((item) => item.studentId.toUpperCase() === selectedStudentId.toUpperCase())
   if (profile) return profile
-  if (!row) return fallback
-  const [studentId, fullName, department, yearLevel, academicStatus] = row.map(String)
-  if (studentId === fallback.studentId) return fallback
-  return {
-    studentId,
-    fullName,
-    phone: '',
-    email: '',
-    emergencyContact: '',
-    address: '',
-    admissionType: '',
-    academicUnit: '',
-    department,
-    program: '',
-    yearLevel,
-    academicStatus,
+  if (row) {
+    const [studentId, fullName, department, yearLevel, academicStatus] = row.map(String)
+    return {
+      studentId,
+      fullName,
+      phone: '',
+      email: '',
+      emergencyContact: '',
+      address: '',
+      admissionType: '',
+      academicUnit: '',
+      department,
+      program: '',
+      yearLevel,
+      academicStatus,
+    }
   }
+  if (selectedStudentId) {
+    return {
+      ...fallback,
+      studentId: selectedStudentId,
+      fullName: fallback.fullName || `Student ${selectedStudentId}`,
+    }
+  }
+  return fallback
 }
 
 function studentUsernameFromId(studentId: string) {

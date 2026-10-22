@@ -50,6 +50,7 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	api.POST("/auth/logout", middleware.CSRFProtection(), h.Logout)
 	api.GET("/i18n/:language", h.Translations)
 	api.GET("/documents/verify/:code", h.VerifyIssuedDocument)
+	api.GET("/documents/verify/:code/pdf", h.DownloadVerifiedDocumentPDF)
 
 	protected := api.Group("")
 	protected.Use(middleware.Authenticate(tokens, appStore))
@@ -59,6 +60,7 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	protected.POST("/users/me/password", h.ChangePassword)
 	protected.GET("/notifications", middleware.RequirePermission(appStore, "notifications:view"), h.Notifications)
 	protected.POST("/notifications/:notificationId/read", middleware.RequirePermission(appStore, "notifications:view"), h.MarkNotificationRead)
+	protected.POST("/notifications/read-all", middleware.RequirePermission(appStore, "notifications:view"), h.MarkAllNotificationsRead)
 
 	protected.GET("/academic/units", h.AcademicUnits)
 	protected.GET("/academic/students", h.AcademicStudents)
@@ -68,6 +70,8 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	protected.GET("/course-sections", h.CourseSections)
 	protected.GET("/course-results", h.CourseResults)
 	protected.GET("/registrations", middleware.RequirePermission(appStore, "registration:view_registrations"), h.Registrations)
+	protected.GET("/academic/lms/moodle-export", h.ExportMoodleRoster)
+	protected.GET("/academic/lms/canvas-export", h.ExportCanvasRoster)
 
 	student := protected.Group("/student")
 	student.Use(middleware.AllowRoles(domain.RoleStudent))
@@ -84,6 +88,8 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	student.GET("/graduation", h.StudentGraduation)
 	student.GET("/academic-history", h.StudentAcademicHistory)
 	student.GET("/registrations", middleware.RequirePermission(appStore, "registration:view_registrations"), h.Registrations)
+	student.GET("/finance/statement", h.StudentFinanceStatement)
+	student.POST("/finance/pay", h.StudentPayTuition)
 	student.GET("/admission/me", h.StudentAdmissionApplication)
 	student.PUT("/admission/me", h.SaveAdmissionApplication)
 	student.POST("/admission/me/submit", h.SubmitAdmissionApplication)
@@ -143,6 +149,10 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	admission.POST("/admission/applications/:applicantId/documents/:document/verify", middleware.RequirePermission(appStore, "admission:decide_applications"), h.VerifyAdmissionDocument)
 	admission.POST("/admission/applications/:applicantId/approve-documents", middleware.RequirePermission(appStore, "admission:decide_applications"), h.ApproveAdmissionDocuments)
 	admission.POST("/admission/applications/:applicantId/enroll", middleware.RequirePermission(appStore, "admission:create_student_profiles"), h.EnrollApplicant)
+	admission.POST("/admission/import", middleware.RequirePermission(appStore, "admission:create_student_profiles"), h.BulkImportAdmissions)
+	admission.PUT("/admission/applications/:applicantId", middleware.RequirePermission(appStore, "admission:decide_applications"), h.UpdateAdmissionApplication)
+	admission.DELETE("/admission/applications/:applicantId", middleware.RequirePermission(appStore, "admission:decide_applications"), h.DeleteAdmissionApplication)
+	admission.DELETE("/admission/drafts", middleware.RequirePermission(appStore, "admission:decide_applications"), h.ClearAdmissionDrafts)
 	admission.POST("/student-accounts", middleware.RequirePermission(appStore, "admission:create_student_profiles"), h.CreateStudentAccount)
 
 	department := protected.Group("/department")
@@ -160,6 +170,9 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	department.PUT("/course-sections/:sectionId/instructor", middleware.RequirePermission(appStore, "registration:assign_sections"), h.AssignSectionInstructor)
 	department.POST("/course-sections/:sectionId/enrollments", middleware.RequirePermission(appStore, "registration:manage_enrollment"), h.EnrollStudentInSection)
 	department.POST("/course-sections/:sectionId/enrollments/:studentId/drop", middleware.RequirePermission(appStore, "registration:drop_courses"), h.DropStudentFromSection)
+	department.GET("/course-sections/:sectionId/grades/export", h.ExportSectionGrades)
+	department.GET("/course-sections/:sectionId/lms/moodle", h.ExportMoodleRoster)
+	department.GET("/course-sections/:sectionId/lms/canvas", h.ExportCanvasRoster)
 	department.POST("/course-results/:resultId/approve", middleware.RequirePermission(appStore, "department:approve_grades"), h.ApproveCourseResult)
 	department.POST("/course-results/:resultId/return", middleware.RequirePermission(appStore, "department:approve_grades"), h.ReturnCourseResult)
 
@@ -169,12 +182,17 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 
 	instructor := protected.Group("/instructor")
 	instructor.Use(middleware.AllowRoles(domain.RoleInstructor))
+	instructor.GET("/course-sections/:sectionId/grades/export", middleware.RequirePermission(appStore, "instructor:enter_grades"), h.ExportSectionGrades)
+	instructor.POST("/course-sections/:sectionId/grades/import", middleware.RequirePermission(appStore, "instructor:enter_grades"), h.ImportSectionGrades)
 	instructor.PUT("/course-results/:resultId/grade", middleware.RequirePermission(appStore, "instructor:enter_grades"), h.UpdateCourseResultGrade)
 	instructor.POST("/course-results/:resultId/submit", middleware.RequirePermission(appStore, "instructor:enter_grades"), h.SubmitCourseResult)
 
 	finance := protected.Group("/finance")
 	finance.Use(middleware.AllowRoles(domain.RoleFinanceOfficer, domain.RoleRegistrarManager, domain.RoleRecordsOfficer))
 	finance.GET("/clearance", h.FinanceClearance)
+	finance.GET("/tuition/:studentId", h.FinanceTuitionStatement)
+	finance.POST("/pay", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.RecordFinancePayment)
+	finance.GET("/payments", h.PaymentTransactions)
 	finance.POST("/clearance/:studentId/approve", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.ApproveFinance)
 	finance.POST("/clearance/:studentId/pending", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.MarkFinancePending)
 

@@ -16,6 +16,9 @@ export interface StudentProfile {
   program: string
   yearLevel: string
   academicStatus: string
+  portalUsername?: string
+  hasAccount?: boolean
+  accountStatus?: string
 }
 
 export interface StudentIDCard {
@@ -232,6 +235,61 @@ export interface CourseSection {
   instructorUserId: string
   instructor: string
   status: string
+  days?: string[]
+  startTime?: string
+  endTime?: string
+  building?: string
+  room?: string
+}
+
+export interface PaymentTransaction {
+  id: string
+  studentId: string
+  amount: number
+  currency: string
+  method: string
+  referenceCode: string
+  status: string
+  recordedAt: string
+  description?: string
+  recordedBy?: string
+}
+
+export interface TuitionStatement {
+  studentId: string
+  studentName: string
+  department: string
+  totalCredits: number
+  ratePerCredit: number
+  tuitionFee: number
+  registrationFee: number
+  techFee: number
+  totalBilled: number
+  totalPaid: number
+  currentBalance: number
+  status: string
+  transactions: PaymentTransaction[]
+}
+
+export interface AdmissionBatchImportRequest {
+  csvContent?: string
+  rows?: unknown[]
+  clearDrafts?: boolean
+}
+
+export interface AdmissionBatchImportResult {
+  total: number
+  createdCount: number
+  updatedCount?: number
+  skippedCount: number
+  errors: string[]
+}
+
+export interface GradeBatchImportResult {
+  total: number
+  updatedCount: number
+  failedCount: number
+  errors: string[]
 }
 
 export interface CourseCatalogItem {

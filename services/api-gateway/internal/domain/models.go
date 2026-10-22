@@ -106,6 +106,9 @@ type StudentProfile struct {
 	Program          string `json:"program"`
 	YearLevel        string `json:"yearLevel"`
 	AcademicStatus   string `json:"academicStatus"`
+	PortalUsername   string `json:"portalUsername,omitempty"`
+	HasAccount       bool   `json:"hasAccount"`
+	AccountStatus    string `json:"accountStatus,omitempty"`
 }
 
 type StudentProfileUpdateRequest = StudentProfile
@@ -262,20 +265,25 @@ type SemesterRegistration struct {
 }
 
 type CourseSection struct {
-	ID               string `json:"id"`
-	SectionCode      string `json:"sectionCode"`
-	CourseCode       string `json:"courseCode"`
-	Course           string `json:"course"`
-	Credit           int    `json:"credit"`
-	Semester         string `json:"semester"`
-	YearLevel        string `json:"yearLevel"`
-	Department       string `json:"department"`
-	Program          string `json:"program"`
-	Capacity         int    `json:"capacity"`
-	Enrolled         int    `json:"enrolled"`
-	InstructorUserID string `json:"instructorUserId"`
-	Instructor       string `json:"instructor"`
-	Status           string `json:"status"`
+	ID               string   `json:"id"`
+	SectionCode      string   `json:"sectionCode"`
+	CourseCode       string   `json:"courseCode"`
+	Course           string   `json:"course"`
+	Credit           int      `json:"credit"`
+	Semester         string   `json:"semester"`
+	YearLevel        string   `json:"yearLevel"`
+	Department       string   `json:"department"`
+	Program          string   `json:"program"`
+	Capacity         int      `json:"capacity"`
+	Enrolled         int      `json:"enrolled"`
+	InstructorUserID string   `json:"instructorUserId"`
+	Instructor       string   `json:"instructor"`
+	Status           string   `json:"status"`
+	Days             []string `json:"days,omitempty"`
+	StartTime        string   `json:"startTime,omitempty"`
+	EndTime          string   `json:"endTime,omitempty"`
+	Building         string   `json:"building,omitempty"`
+	Room             string   `json:"room,omitempty"`
 }
 
 type CourseCatalogItem struct {
@@ -289,10 +297,15 @@ type CourseCatalogItem struct {
 }
 
 type CourseSectionCreateRequest struct {
-	CourseCode  string `json:"courseCode" binding:"required"`
-	Department  string `json:"department" binding:"required"`
-	SectionCode string `json:"sectionCode" binding:"required"`
-	Capacity    int    `json:"capacity" binding:"required"`
+	CourseCode  string   `json:"courseCode" binding:"required"`
+	Department  string   `json:"department" binding:"required"`
+	SectionCode string   `json:"sectionCode" binding:"required"`
+	Capacity    int      `json:"capacity" binding:"required"`
+	Days        []string `json:"days"`
+	StartTime   string   `json:"startTime"`
+	EndTime     string   `json:"endTime"`
+	Building    string   `json:"building"`
+	Room        string   `json:"room"`
 }
 
 type CourseSectionInstructorRequest struct {
@@ -517,4 +530,83 @@ type AcademicStatusRequest struct {
 
 type PendingBalanceRequest struct {
 	Balance string `json:"balance" binding:"required"`
+}
+
+type PaymentTransaction struct {
+	ID            string  `json:"id"`
+	StudentID     string  `json:"studentId"`
+	Amount        float64 `json:"amount"`
+	Currency      string  `json:"currency"`
+	Method        string  `json:"method"`
+	ReferenceCode string  `json:"referenceCode"`
+	Status        string  `json:"status"`
+	RecordedAt    string  `json:"recordedAt"`
+	Description   string  `json:"description"`
+	RecordedBy    string  `json:"recordedBy"`
+}
+
+type TuitionStatement struct {
+	StudentID       string               `json:"studentId"`
+	StudentName     string               `json:"studentName"`
+	Department      string               `json:"department"`
+	TotalCredits    int                  `json:"totalCredits"`
+	RatePerCredit   float64              `json:"ratePerCredit"`
+	TuitionFee      float64              `json:"tuitionFee"`
+	RegistrationFee float64              `json:"registrationFee"`
+	TechFee         float64              `json:"techFee"`
+	TotalBilled     float64              `json:"totalBilled"`
+	TotalPaid       float64              `json:"totalPaid"`
+	CurrentBalance  float64              `json:"currentBalance"`
+	Status          string               `json:"status"`
+	Transactions    []PaymentTransaction `json:"transactions"`
+}
+
+type RecordPaymentRequest struct {
+	StudentID     string  `json:"studentId" binding:"required"`
+	Amount        float64 `json:"amount" binding:"required,gt=0"`
+	Method        string  `json:"method" binding:"required"`
+	ReferenceCode string  `json:"referenceCode"`
+	Description   string  `json:"description"`
+}
+
+type AdmissionBatchImportRow struct {
+	FullName         string `json:"fullName"`
+	Phone            string `json:"phone"`
+	Email            string `json:"email"`
+	NationalID       string `json:"nationalId"`
+	Grade12Result    string `json:"grade12Result"`
+	PreferredProgram string `json:"preferredProgram"`
+	AdmissionType    string `json:"admissionType"`
+}
+
+type AdmissionBatchImportRequest struct {
+	CSVContent  string                    `json:"csvContent,omitempty"`
+	Rows        []AdmissionBatchImportRow `json:"rows,omitempty"`
+	ClearDrafts bool                      `json:"clearDrafts,omitempty"`
+}
+
+type AdmissionBatchImportResult struct {
+	Total        int      `json:"total"`
+	CreatedCount int      `json:"createdCount"`
+	UpdatedCount int      `json:"updatedCount,omitempty"`
+	SkippedCount int      `json:"skippedCount"`
+	Errors       []string `json:"errors"`
+}
+
+type GradeBatchImportRow struct {
+	StudentID  string  `json:"studentId"`
+	Grade      string  `json:"grade"`
+	GradePoint float64 `json:"gradePoint,omitempty"`
+}
+
+type GradeBatchImportRequest struct {
+	CSVContent string                `json:"csvContent,omitempty"`
+	Grades     []GradeBatchImportRow `json:"grades,omitempty"`
+}
+
+type GradeBatchImportResult struct {
+	Total        int      `json:"total"`
+	UpdatedCount int      `json:"updatedCount"`
+	FailedCount  int      `json:"failedCount"`
+	Errors       []string `json:"errors"`
 }

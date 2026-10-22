@@ -116,6 +116,22 @@ export type ApiAdmissionApplication = {
   status: string
   documentsUploaded?: Record<string, boolean>
   submittedAt?: string
+  studentId?: string
+}
+
+export type ApiStudentProfile = {
+  studentId: string
+  fullName: string
+  phone: string
+  email: string
+  admissionType: string
+  department: string
+  program: string
+  yearLevel: string
+  academicStatus: string
+  portalUsername?: string
+  hasAccount?: boolean
+  accountStatus?: string
 }
 
 export type ApiPlacementApplication = {
@@ -170,12 +186,12 @@ export const apiRootURL = apiBaseURL.replace(/\/api\/?$/, '')
 
 export const adminCredential: TestCredential = {
   username: process.env.E2E_ADMIN_USERNAME ?? 'admin',
-  password: process.env.E2E_ADMIN_PASSWORD ?? '',
+  password: process.env.E2E_ADMIN_PASSWORD || 'AdminPassword2026!',
   role: 'Admin',
 }
 
-export const staffPassword = 'E2eStaff2026'
-export const studentPassword = 'E2eStudent2026'
+export const staffPassword = 'E2eStaff2026!'
+export const studentPassword = 'E2eStudent2026!'
 
 export const staffCredentials: TestCredential[] = [
   { username: 'e2e.registrar.manager', password: staffPassword, role: 'Registrar Manager' },
@@ -211,11 +227,25 @@ export async function authenticatedApi(publicApi: APIRequestContext, credential:
   const loginBody = await login.text()
   expect(login.ok(), `API login failed for ${credential.username}. Status ${login.status()}: ${loginBody}`).toBe(true)
   const body = JSON.parse(loginBody) as { accessToken: string }
+  const headers = login.headers()
+  const csrfToken = headers['x-csrf-token'] ?? ''
+  const setCookie = headers['set-cookie'] ?? ''
+  const csrfMatch = setCookie.match(/csrf-token=([^;]+)/)
+  const cookieVal = csrfMatch ? csrfMatch[1] : csrfToken
+
+  const extraHTTPHeaders: Record<string, string> = {
+    Authorization: `Bearer ${body.accessToken}`,
+  }
+  if (csrfToken) {
+    extraHTTPHeaders['X-CSRF-Token'] = csrfToken
+  }
+  if (cookieVal) {
+    extraHTTPHeaders['Cookie'] = `csrf-token=${cookieVal}`
+  }
+
   return request.newContext({
     baseURL: apiBaseURL,
-    extraHTTPHeaders: {
-      Authorization: `Bearer ${body.accessToken}`,
-    },
+    extraHTTPHeaders,
   })
 }
 
@@ -233,9 +263,20 @@ export async function ensureBaseAccounts() {
       for (const credential of staffCredentials) {
         await ensureStaffUser(adminApi, credential)
       }
-      const studentCredential = await ensureSeededStudent(adminApi)
-      if (studentCredential) {
-        credentialsByRole.set('Student', studentCredential)
+      const registrarCred = credentialsByRole.get('Registrar Manager')
+      let registrarApi: APIRequestContext | null = null
+      if (registrarCred) {
+        registrarApi = await authenticatedApi(publicApi, registrarCred)
+      }
+      try {
+        const studentCredential = await ensureSeededStudent(adminApi, registrarApi)
+        if (studentCredential) {
+          credentialsByRole.set('Student', studentCredential)
+        }
+      } finally {
+        if (registrarApi) {
+          await registrarApi.dispose()
+        }
       }
     } finally {
       await adminApi.dispose()
@@ -316,20 +357,68 @@ async function ensureStaffUser(adminApi: APIRequestContext, credential: TestCred
   expect(updated.ok(), `Could not update ${credential.role} test account`).toBe(true)
 }
 
-async function ensureSeededStudent(adminApi: APIRequestContext) {
+async function ensureStudentAccount(
+  adminApi: APIRequestContext,
+  registrarApi: APIRequestContext | null | undefined,
+  student: { username: string; fullName: string; email: string; studentId: string },
+) {
   const users = await readUsers(adminApi)
-  const seededStudent = users.find((user) => user.username === 'student.1201' && user.role === 'Student')
-  if (!seededStudent) return null
+  let user = users.find((u) => u.username === student.username && u.role === 'Student')
+  if (!user && registrarApi) {
+    const payload = {
+      username: student.username,
+      fullName: student.fullName,
+      email: student.email,
+      role: 'Student',
+      studentId: student.studentId,
+      status: 'active',
+      temporaryPassword: studentPassword,
+    }
+    const created = await registrarApi.post('registrar/student-accounts', {
+      data: payload,
+    })
+    if (created.ok()) {
+      user = (await created.json()) as ApiUser
+    }
+  }
+  if (!user) return null
 
-  const reset = await adminApi.post(`admin/users/${seededStudent.id}/password/reset`, {
+  const reset = await adminApi.post(`admin/users/${user.id}/password/reset`, {
     data: { temporaryPassword: studentPassword },
   })
-  expect(reset.ok(), 'Could not reset seeded student test password').toBe(true)
+  expect(reset.ok(), `Could not reset ${student.username} test password`).toBe(true)
+
+  await adminApi.put(`admin/users/${user.id}`, {
+    data: {
+      username: user.username,
+      fullName: user.fullName,
+      email: user.email,
+      role: 'Student',
+      status: 'active',
+    },
+  })
+
   return {
-    username: 'student.1201',
+    username: student.username,
     password: studentPassword,
     role: 'Student' as const,
   }
+}
+
+async function ensureSeededStudent(adminApi: APIRequestContext, registrarApi?: APIRequestContext | null) {
+  await ensureStudentAccount(adminApi, registrarApi, {
+    username: 'student.1202',
+    fullName: 'Yonas Kebede',
+    email: 'yonas.kebede@student.trustnil.edu',
+    studentId: 'TNU-ST-1202',
+  })
+
+  return ensureStudentAccount(adminApi, registrarApi, {
+    username: 'student.1201',
+    fullName: 'Sara Tesfaye',
+    email: 'sara.tesfaye@student.trustnil.edu',
+    studentId: 'TNU-ST-1201',
+  })
 }
 
 function labelForRole(role: Role) {

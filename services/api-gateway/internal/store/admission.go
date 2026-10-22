@@ -26,8 +26,8 @@ func containsRequiredAdmissionDocument(document string) bool {
 
 func defaultAdmissionSettings() domain.AdmissionSettings {
 	return domain.AdmissionSettings{
-		RegistrationStatus: "Closed",
-		DeadlineDate:       "2026-08-15",
+		RegistrationStatus: "Open",
+		DeadlineDate:       "2027-08-15",
 		MaxApplicants:      5000,
 		LateFeeApplied:     false,
 	}

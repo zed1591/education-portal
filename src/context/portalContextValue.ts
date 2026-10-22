@@ -18,6 +18,10 @@ import type {
   StudentIDCard,
   IssuedDocument,
   TranscriptRequest,
+  TuitionStatement,
+  PaymentTransaction,
+  AdmissionBatchImportResult,
+  GradeBatchImportResult,
 } from '../types'
 import type { ToastMessage, ToastType } from '../components/ui/Toast'
 import type {
@@ -139,6 +143,7 @@ export interface PortalContextValue extends PortalState {
   createPermission: (request: ApiCreatePermissionRequest) => Promise<boolean>
   assignPermission: (role: Role, code: string) => Promise<boolean>
   markNotificationRead: (notificationId: string) => Promise<boolean>
+  markAllNotificationsRead: () => Promise<boolean>
   submitPlacementApplication: (firstChoice?: string) => Promise<void>
   publishPlacementResults: () => Promise<boolean>
   approveFinanceClearance: (studentId?: string) => Promise<void>
@@ -170,4 +175,17 @@ export interface PortalContextValue extends PortalState {
   issueStudentID: (requestId: string, expiresAt: string, note: string) => Promise<boolean>
   rejectStudentID: (requestId: string, note: string) => Promise<boolean>
   refreshStudentIDData: (studentId?: string) => Promise<void>
+  batchApproveCourseResults: (resultIds: string[]) => Promise<boolean>
+  batchPostCourseResults: (resultIds: string[]) => Promise<boolean>
+  verifyAllApplicantDocuments: (applicantId: string) => Promise<boolean>
+  quickMatriculateApplicant: (applicantId: string) => Promise<boolean>
+  bulkImportAdmissions: (payload: { csvContent?: string; rows?: unknown[]; clearDrafts?: boolean }) => Promise<AdmissionBatchImportResult | null>
+  updateStaffAdmissionApplication: (applicantId: string, payload: Partial<AdmissionApplication>) => Promise<boolean>
+  deleteAdmissionApplication: (applicantId: string) => Promise<boolean>
+  clearAdmissionDrafts: () => Promise<boolean>
+  exportSectionGrades: (sectionId: string) => Promise<string | null>
+  importSectionGrades: (sectionId: string, payload: { csvContent?: string; grades?: unknown[] }) => Promise<GradeBatchImportResult | null>
+  getTuitionStatement: (studentId?: string) => Promise<TuitionStatement | null>
+  recordTuitionPayment: (payload: { studentId?: string; amount: number; method: string; referenceCode?: string; description?: string }) => Promise<PaymentTransaction | null>
+  exportLmsRoster: (format: 'moodle' | 'canvas', sectionId?: string) => Promise<boolean>
 }

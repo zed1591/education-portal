@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
   Eye,
@@ -15,6 +16,7 @@ import { useTranslation } from '../../lib/i18n'
 import './login-page.css'
 
 export function LoginPage() {
+  const navigate = useNavigate()
   const { loading, signIn } = usePortal()
   const { t } = useTranslation()
   const [username, setUsername] = useState('')
@@ -61,6 +63,7 @@ export function LoginPage() {
       return
     }
 
+    navigate('/', { replace: true })
     const signedIn = await signIn(username, password)
     if (!signedIn) {
       setError(t('auth.invalidCredentials', 'Invalid username or password. Please try again.'))
@@ -171,6 +174,17 @@ export function LoginPage() {
         </div>
 
         <div className="login-card-footer">
+          <div className="login-verify-link-row mb-3 pb-3 border-b border-slate-100 flex items-center justify-between text-xs">
+            <span className="text-muted">Third-party verifier?</span>
+            <button
+              type="button"
+              onClick={() => navigate('/verify')}
+              className="text-primary font-semibold hover:underline flex items-center gap-1"
+            >
+              <ShieldCheck size={14} />
+              <span>Verify Official Document</span>
+            </button>
+          </div>
           <p><strong>{t('auth.firstTime', 'First time?')}</strong> {t('auth.contactRegistrar', 'Contact the registrar office for account setup.')}</p>
           <p className="login-footer-meta">{t('auth.authorizedAccess', 'Authorized access only')} &middot; <a href="#help">{t('common.help', 'Need help?')}</a></p>
         </div>

@@ -136,6 +136,43 @@ func (h *Handler) UploadAdmissionDocument(c *gin.Context) {
 		return
 	}
 
+	if strings.Contains(c.GetHeader("Content-Type"), "application/json") {
+		var req struct {
+			Document string `json:"document"`
+			FileName string `json:"fileName"`
+			Contents string `json:"contents"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		document := strings.TrimSpace(req.Document)
+		if document == "" {
+			document = strings.TrimSpace(c.Param("document"))
+		}
+		if document == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Document type is required."})
+			return
+		}
+		fileName := strings.TrimSpace(req.FileName)
+		if fileName == "" {
+			fileName = strings.ToLower(strings.ReplaceAll(document, " ", "_")) + ".pdf"
+		}
+		contents := []byte("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF")
+		if len(req.Contents) > 0 {
+			contents = []byte(req.Contents)
+		}
+		contentType := "application/pdf"
+		app, err := h.store.UploadAdmissionDocument(user.ID, document, fileName, contentType, contents)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		h.audit(c, "Uploaded admission document "+document+" ("+fileName+")", "admission_application", app.ApplicantID, "Uploaded")
+		c.JSON(http.StatusOK, app)
+		return
+	}
+
 	const maxFileSize = 5 * 1024 * 1024
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxFileSize+512*1024)
 	if err := c.Request.ParseMultipartForm(1024 * 1024); err != nil {
@@ -305,6 +342,81 @@ func (h *Handler) UpdateAdmissionSettings(c *gin.Context) {
 	}
 	h.audit(c, "Updated admission registration settings", "admission_settings", "active", "Updated")
 	c.JSON(http.StatusOK, settings)
+}
+
+type UpdateAdmissionApplicationRequest struct {
+	FullName         string `json:"fullName"`
+	Phone            string `json:"phone"`
+	Email            string `json:"email"`
+	NationalID       string `json:"nationalId"`
+	Grade12Result    string `json:"grade12Result"`
+	PreferredProgram string `json:"preferredProgram"`
+	AdmissionType    string `json:"admissionType"`
+}
+
+func (h *Handler) UpdateAdmissionApplication(c *gin.Context) {
+	applicantID := c.Param("applicantId")
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+
+	var request UpdateAdmissionApplicationRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	req := domain.AdmissionApplicationRequest{
+		FullName:         request.FullName,
+		Phone:            request.Phone,
+		Email:            request.Email,
+		NationalID:       request.NationalID,
+		Grade12Result:    request.Grade12Result,
+		PreferredProgram: request.PreferredProgram,
+		AdmissionType:    request.AdmissionType,
+	}
+
+	app, err := h.store.UpdateAdmissionApplication(user, applicantID, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Updated admission applicant "+applicantID, "admission_application", applicantID, "Updated")
+	c.JSON(http.StatusOK, app)
+}
+
+func (h *Handler) DeleteAdmissionApplication(c *gin.Context) {
+	applicantID := c.Param("applicantId")
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+
+	if err := h.store.DeleteAdmissionApplication(user, applicantID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Deleted admission applicant "+applicantID, "admission_application", applicantID, "Deleted")
+	c.JSON(http.StatusOK, gin.H{"status": "deleted", "applicantId": applicantID})
+}
+
+func (h *Handler) ClearAdmissionDrafts(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+
+	count, err := h.store.ClearAdmissionDrafts(user)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Cleared draft admission applicants", "admission_application", "drafts", "Deleted")
+	c.JSON(http.StatusOK, gin.H{"status": "cleared", "deletedCount": count})
 }
 
 func (h *Handler) RequiredAdmissionDocuments(c *gin.Context) {

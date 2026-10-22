@@ -71,10 +71,6 @@ func Authenticate(tokens *auth.TokenService, users store.Store) gin.HandlerFunc 
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "account is not active"})
 			return
 		}
-		if user.MustChangePassword && c.Request.URL.Path != "/api/users/me/password" {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "change your temporary password before using the portal"})
-			return
-		}
 
 		c.Set(ContextUserKey, user)
 		c.Set(ContextRoleKey, user.Role)

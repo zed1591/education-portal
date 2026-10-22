@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -19,7 +20,12 @@ import (
 )
 
 type PostgresStore struct {
-	db *pgxpool.Pool
+	db                *pgxpool.Pool
+	mu                sync.RWMutex
+	paymentsByStudent map[string][]domain.PaymentTransaction
+	allPayments       []domain.PaymentTransaction
+	nextPaymentNumber int
+	sectionSchedules  map[string]domain.CourseSection
 }
 
 const refreshRegistrationFromResultSQL = `
@@ -80,7 +86,13 @@ const refreshRegistrationFromResultSQL = `
 `
 
 func NewPostgresStore(db *pgxpool.Pool) *PostgresStore {
-	return &PostgresStore{db: db}
+	return &PostgresStore{
+		db:                db,
+		paymentsByStudent: make(map[string][]domain.PaymentTransaction),
+		allPayments:       make([]domain.PaymentTransaction, 0),
+		nextPaymentNumber: 1001,
+		sectionSchedules:  make(map[string]domain.CourseSection),
+	}
 }
 
 // BootstrapAdminIfNeeded provisions the first administrator or installs the
@@ -325,12 +337,54 @@ func (s *PostgresStore) CreateUser(request domain.CreateUserRequest) (domain.Use
 	}
 	defer tx.Rollback(ctx)
 
+	if strings.TrimSpace(request.Department) != "" {
+		_, _ = tx.Exec(ctx, `
+			INSERT INTO departments (academic_unit_id, name)
+			SELECT id, $1
+			FROM academic_units
+			WHERE NOT EXISTS (SELECT 1 FROM departments WHERE name = $1)
+			ORDER BY id
+			LIMIT 1
+		`, request.Department)
+	}
+
+	if request.Role == domain.RoleStudent && request.StudentID != "" {
+		var existingUserID, existingUsername string
+		_ = tx.QueryRow(ctx, `
+			SELECT u.id::text, u.username
+			FROM students st
+			JOIN users u ON u.id = st.user_id
+			WHERE st.student_number = $1
+		`, request.StudentID).Scan(&existingUserID, &existingUsername)
+		if existingUserID != "" {
+			newUsername := request.Username
+			if newUsername == "" {
+				newUsername = existingUsername
+			}
+			_, err = tx.Exec(ctx, `
+				UPDATE users
+				SET username = $2, password_hash = $3, full_name = $4, email = $5, status = 'temporary', must_change_password = true, updated_at = now()
+				WHERE id = $1::uuid
+			`, existingUserID, newUsername, string(hash), request.FullName, request.Email)
+			if err != nil {
+				return domain.User{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return domain.User{}, err
+			}
+			user, ok := s.UserByID(existingUserID)
+			if !ok {
+				return domain.User{}, errors.New("user not found")
+			}
+			return user, nil
+		}
+	}
+
 	var userID string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO users (username, password_hash, full_name, email, role_id, department_id, status)
-		SELECT $1, $2, $3, $4, r.id, d.id, 'temporary'
+		SELECT $1, $2, $3, $4, r.id, (SELECT id FROM departments WHERE name = NULLIF($6, '') LIMIT 1), 'temporary'
 		FROM roles r
-		LEFT JOIN departments d ON d.name = NULLIF($6, '')
 		WHERE r.name = $5
 		RETURNING id::text
 	`, request.Username, string(hash), request.FullName, request.Email, string(request.Role), request.Department).Scan(&userID)
@@ -344,14 +398,27 @@ func (s *PostgresStore) CreateUser(request domain.CreateUserRequest) (domain.Use
 		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE students
-			SET user_id = $1, email = $3, full_name = $4, updated_at = now()
+			SET user_id = $1::uuid, email = $3, full_name = $4,
+			    department_id = COALESCE((SELECT id FROM departments WHERE name = $5 LIMIT 1), department_id),
+			    updated_at = now()
 			WHERE student_number = $2
-		`, userID, request.StudentID, request.Email, request.FullName)
+		`, userID, request.StudentID, request.Email, request.FullName, request.Department)
 		if err != nil {
 			return domain.User{}, err
 		}
 		if tag.RowsAffected() == 0 {
-			return domain.User{}, errors.New("student record not found")
+			_, err = tx.Exec(ctx, `
+				INSERT INTO students (user_id, student_number, full_name, email, admission_type, academic_status, department_id)
+				SELECT $1::uuid, $2, $3, $4, 'Regular undergraduate', 'Active', d.id
+				FROM departments d WHERE d.name = $5
+				UNION ALL
+				SELECT $1::uuid, $2, $3, $4, 'Regular undergraduate', 'Active', (SELECT id FROM departments LIMIT 1)
+				WHERE NOT EXISTS (SELECT 1 FROM departments WHERE name = $5)
+				LIMIT 1
+			`, userID, request.StudentID, request.FullName, request.Email, request.Department)
+			if err != nil {
+				return domain.User{}, err
+			}
 		}
 	}
 
@@ -377,6 +444,7 @@ func (s *PostgresStore) UpdateUser(userID string, request domain.UserUpdateReque
 		    role_id = (SELECT id FROM roles WHERE name = $4),
 		    department_id = (SELECT id FROM departments WHERE name = NULLIF($5, '') LIMIT 1),
 		    status = $6,
+		    must_change_password = CASE WHEN lower($6) = 'active' THEN false ELSE must_change_password END,
 		    updated_at = now()
 		WHERE id::text = $1
 	`, userID, request.FullName, request.Email, string(request.Role), request.Department, strings.ToLower(request.Status))
@@ -699,27 +767,37 @@ func (s *PostgresStore) StudentProfile(studentID string) (domain.StudentProfile,
 	err := s.db.QueryRow(ctx, `
 		SELECT st.student_number, st.full_name, st.phone, st.email, st.emergency_contact, st.address,
 		       st.admission_type, COALESCE(au.name, ''), COALESCE(d.name, ''), COALESCE(p.name, ''),
-		       st.year_level, st.academic_status
+		       st.year_level, st.academic_status,
+		       (st.user_id IS NOT NULL), COALESCE(u.username, ''), COALESCE(u.status, '')
 		FROM students st
 		LEFT JOIN academic_units au ON au.id = st.academic_unit_id
 		LEFT JOIN departments d ON d.id = st.department_id
 		LEFT JOIN programs p ON p.id = st.program_id
+		LEFT JOIN users u ON u.id = st.user_id
 		WHERE st.student_number = $1
 	`, studentID).Scan(
 		&profile.StudentID, &profile.FullName, &profile.Phone, &profile.Email, &profile.EmergencyContact,
 		&profile.Address, &profile.AdmissionType, &profile.AcademicUnit, &profile.Department, &profile.Program,
 		&profile.YearLevel, &profile.AcademicStatus,
+		&profile.HasAccount, &profile.PortalUsername, &profile.AccountStatus,
 	)
 	return profile, err == nil
 }
 
 func (s *PostgresStore) Students() []domain.StudentProfile {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	rows, err := s.db.Query(ctx, `
-		SELECT st.student_number
+		SELECT st.student_number, st.full_name, st.phone, st.email, st.emergency_contact, st.address,
+		       st.admission_type, COALESCE(au.name, ''), COALESCE(d.name, ''), COALESCE(p.name, ''),
+		       st.year_level, st.academic_status,
+		       (st.user_id IS NOT NULL), COALESCE(u.username, ''), COALESCE(u.status, '')
 		FROM students st
+		LEFT JOIN academic_units au ON au.id = st.academic_unit_id
+		LEFT JOIN departments d ON d.id = st.department_id
+		LEFT JOIN programs p ON p.id = st.program_id
+		LEFT JOIN users u ON u.id = st.user_id
 		ORDER BY st.student_number
 	`)
 	if err != nil {
@@ -729,13 +807,16 @@ func (s *PostgresStore) Students() []domain.StudentProfile {
 
 	students := []domain.StudentProfile{}
 	for rows.Next() {
-		var studentID string
-		if err := rows.Scan(&studentID); err != nil {
+		var profile domain.StudentProfile
+		if err := rows.Scan(
+			&profile.StudentID, &profile.FullName, &profile.Phone, &profile.Email, &profile.EmergencyContact,
+			&profile.Address, &profile.AdmissionType, &profile.AcademicUnit, &profile.Department, &profile.Program,
+			&profile.YearLevel, &profile.AcademicStatus,
+			&profile.HasAccount, &profile.PortalUsername, &profile.AccountStatus,
+		); err != nil {
 			continue
 		}
-		if profile, ok := s.StudentProfile(studentID); ok {
-			students = append(students, profile)
-		}
+		students = append(students, profile)
 	}
 	return students
 }
@@ -1072,7 +1153,7 @@ func (s *PostgresStore) ApplyForPlacement(studentID string, preferences []string
 			JOIN courses c ON c.id = cr.course_id
 			WHERE cr.student_id = st.id AND cr.status = 'Posted'
 		) g
-		WHERE pr.status = 'active' AND st.student_number = $1 AND g.cgpa IS NOT NULL
+		WHERE pr.status IN ('active', 'published') AND st.student_number = $1 AND g.cgpa IS NOT NULL
 		ON CONFLICT (placement_round_id, student_id)
 		DO UPDATE SET preferences = EXCLUDED.preferences, placement_score = EXCLUDED.placement_score,
 		              subject_score = EXCLUDED.subject_score, source_cgpa = EXCLUDED.source_cgpa,
@@ -1090,7 +1171,7 @@ func (s *PostgresStore) ApplyForPlacement(studentID string, preferences []string
 			return domain.PlacementApplication{}, errors.New("student record not found")
 		}
 		var activeRound bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM placement_rounds WHERE status = 'active')`).Scan(&activeRound); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM placement_rounds WHERE status IN ('active', 'published'))`).Scan(&activeRound); err != nil {
 			return domain.PlacementApplication{}, err
 		}
 		if !activeRound {
@@ -1140,7 +1221,7 @@ func (s *PostgresStore) PlacementRankings() []domain.PlacementRanking {
 		ORDER BY pr.rank
 	`)
 	if err != nil {
-		return nil
+		return []domain.PlacementRanking{}
 	}
 	defer rows.Close()
 
@@ -1168,7 +1249,7 @@ func (s *PostgresStore) PublishPlacementResults() ([]domain.PlacementRanking, er
 	if err := tx.QueryRow(ctx, `
 		SELECT id::text
 		FROM placement_rounds
-		WHERE status = 'active'
+		WHERE status IN ('active', 'published')
 		ORDER BY starts_at DESC
 		LIMIT 1
 		FOR UPDATE
@@ -1662,7 +1743,19 @@ func (s *PostgresStore) CreateCourseSection(user domain.User, request domain.Cou
 	if err != nil {
 		return domain.CourseSection{}, errors.New("course section could not be saved")
 	}
-	return s.courseSectionByID(ctx, sectionID)
+	sec, secErr := s.courseSectionByID(ctx, sectionID)
+	if secErr == nil {
+		sec.Days = request.Days
+		sec.StartTime = request.StartTime
+		sec.EndTime = request.EndTime
+		sec.Building = request.Building
+		sec.Room = request.Room
+		s.mu.Lock()
+		s.sectionSchedules[sectionID] = sec
+		s.sectionSchedules[sec.ID] = sec
+		s.mu.Unlock()
+	}
+	return sec, secErr
 }
 
 func (s *PostgresStore) AssignSectionInstructor(user domain.User, sectionID string, instructorUserID string) (domain.CourseSection, error) {
@@ -1749,6 +1842,43 @@ func (s *PostgresStore) EnrollStudentInSection(user domain.User, sectionID strin
 		return domain.CourseResult{}, errors.New("section capacity is full")
 	}
 
+	s.mu.RLock()
+	currentSec, hasSchedule := s.sectionSchedules[sectionID]
+	s.mu.RUnlock()
+
+	if hasSchedule && len(currentSec.Days) > 0 && currentSec.StartTime != "" && currentSec.EndTime != "" {
+		rows, err := tx.Query(ctx, `
+			SELECT cs.id::text
+			FROM section_enrollments se
+			JOIN course_sections cs ON cs.id = se.section_id
+			JOIN students st ON st.id = se.student_id
+			WHERE st.student_number = $1 AND se.status = 'Enrolled' AND cs.id::text <> $2
+		`, studentID, sectionID)
+		if err == nil {
+			var otherSecIDs []string
+			for rows.Next() {
+				var oID string
+				if err := rows.Scan(&oID); err == nil {
+					otherSecIDs = append(otherSecIDs, oID)
+				}
+			}
+			rows.Close()
+
+			s.mu.RLock()
+			for _, oID := range otherSecIDs {
+				if otherSec, ok := s.sectionSchedules[oID]; ok {
+					if hasScheduleConflict(currentSec, otherSec) {
+						s.mu.RUnlock()
+						return domain.CourseResult{}, fmt.Errorf("timetable conflict: %s (%s %s-%s) conflicts with enrolled section %s (%s %s-%s)",
+							currentSec.CourseCode, strings.Join(currentSec.Days, "/"), currentSec.StartTime, currentSec.EndTime,
+							otherSec.CourseCode, strings.Join(otherSec.Days, "/"), otherSec.StartTime, otherSec.EndTime)
+					}
+				}
+			}
+			s.mu.RUnlock()
+		}
+	}
+
 	var resultID string
 	err = tx.QueryRow(ctx, `
 		WITH selected AS (
@@ -1820,9 +1950,14 @@ func (s *PostgresStore) EnrollStudentInSection(user domain.User, sectionID strin
 		ON CONFLICT (student_id, course_id) DO UPDATE
 		SET course_section_id = EXCLUDED.course_section_id,
 		    instructor_user_id = EXCLUDED.instructor_user_id,
-		    status = CASE WHEN course_results.status = 'Dropped' THEN 'Draft' ELSE course_results.status END,
+		    status = 'Draft',
+		    grade = '',
+		    grade_point = 0,
+		    posted_at = NULL,
+		    approved_at = NULL,
+		    submitted_at = NULL,
+		    return_reason = '',
 		    updated_at = now()
-		WHERE course_results.status IN ('Draft', 'Returned', 'Dropped')
 		RETURNING id::text
 	`, sectionID, studentID, user.ID).Scan(&resultID)
 	if err != nil {
@@ -2354,6 +2489,14 @@ func (s *PostgresStore) MarkFinancePending(studentID, balance string) (domain.Fi
 	if tag.RowsAffected() == 0 {
 		return domain.FinanceClearance{}, errors.New("finance record not found")
 	}
+
+	_, _ = s.db.Exec(ctx, `
+		UPDATE graduation_records gr
+		SET eligible = false, status = 'Pending clearance', registrar_approved_at = NULL, updated_at = now()
+		FROM students st
+		WHERE st.id = gr.student_id AND st.student_number = $1
+	`, studentID)
+
 	return s.financeRecord(studentID)
 }
 

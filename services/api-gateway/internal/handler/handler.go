@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -288,6 +289,19 @@ func (h *Handler) MarkNotificationRead(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, notification)
+}
+
+func (h *Handler) MarkAllNotificationsRead(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	if err := h.store.MarkAllNotificationsRead(user.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
 func (h *Handler) UpdateOwnProfile(c *gin.Context) {
@@ -1138,6 +1152,7 @@ func (h *Handler) CreateUser(c *gin.Context) {
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
+		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
@@ -1166,6 +1181,7 @@ func (h *Handler) CreateRegistrarStaffAccount(c *gin.Context) {
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
+		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
@@ -1199,6 +1215,7 @@ func (h *Handler) CreateStudentAccount(c *gin.Context) {
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
+		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
@@ -1350,6 +1367,19 @@ func normalizeUserUpdateRequest(request *domain.UserUpdateRequest) {
 	request.Status = strings.ToLower(strings.TrimSpace(request.Status))
 }
 
+func isValidPortalEmail(email string) bool {
+	if !strings.Contains(email, "@") {
+		return false
+	}
+	suffixes := []string{"@mudayhub.edu", "@mudayhub.et", "@trustnil.edu", "@student.trustnil.edu"}
+	for _, suffix := range suffixes {
+		if strings.HasSuffix(email, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateCreateUserRequest(request domain.CreateUserRequest) error {
 	username := strings.TrimSpace(request.Username)
 	email := strings.ToLower(strings.TrimSpace(request.Email))
@@ -1358,7 +1388,7 @@ func validateCreateUserRequest(request domain.CreateUserRequest) error {
 	if !usernamePattern.MatchString(username) {
 		return errValidation("username must start with a lowercase letter and use 3-31 lowercase letters, numbers, or dots")
 	}
-	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+	if !isValidPortalEmail(email) {
 		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if request.Role == domain.RoleStudent && !studentPattern.MatchString(studentID) {
@@ -1379,7 +1409,7 @@ func validateInstructorAccountRequest(request domain.InstructorAccountRequest) e
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+	if !isValidPortalEmail(email) {
 		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if strings.TrimSpace(request.Department) == "" {
@@ -1463,7 +1493,7 @@ func validateUpdateUserRequest(request domain.UserUpdateRequest) error {
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+	if !isValidPortalEmail(email) {
 		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	if !validRole(request.Role) {
@@ -1483,7 +1513,7 @@ func validateOwnProfileRequest(request domain.OwnProfileUpdateRequest) error {
 	if strings.TrimSpace(request.FullName) == "" {
 		return errValidation("full name is required")
 	}
-	if !strings.Contains(email, "@") || (!strings.HasSuffix(email, "@mudayhub.edu") && !strings.HasSuffix(email, "@trustnil.edu")) {
+	if !isValidPortalEmail(email) {
 		return errValidation("email must be a valid portal address ending with @mudayhub.edu")
 	}
 	return nil
