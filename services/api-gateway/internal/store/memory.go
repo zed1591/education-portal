@@ -262,6 +262,164 @@ func (s *MemoryStore) seed() {
 		Status:     "Posted",
 	}
 
+	secComp201 := domain.CourseSection{
+		ID:               "SEC-COMP201-A",
+		SectionCode:      "A",
+		CourseCode:       "COMP201",
+		Course:           "Data Structures and Algorithms",
+		Credit:           4,
+		Semester:         "Year 2, Semester 1",
+		YearLevel:        "Year 2",
+		Department:       "Software Engineering",
+		Program:          "BSc Software Engineering",
+		Capacity:         60,
+		Enrolled:         28,
+		InstructorUserID: "user-instructor",
+		Instructor:       "E2E Instructor",
+		Status:           "Open",
+		Days:             []string{"Mon", "Wed"},
+		StartTime:        "08:30",
+		EndTime:          "10:00",
+		Building:         "Tech Hub",
+		Room:             "Lab 201",
+	}
+	secComp202 := domain.CourseSection{
+		ID:               "SEC-COMP202-A",
+		SectionCode:      "A",
+		CourseCode:       "COMP202",
+		Course:           "Software Requirements Engineering",
+		Credit:           3,
+		Semester:         "Year 2, Semester 1",
+		YearLevel:        "Year 2",
+		Department:       "Software Engineering",
+		Program:          "BSc Software Engineering",
+		Capacity:         60,
+		Enrolled:         25,
+		InstructorUserID: "user-instructor",
+		Instructor:       "E2E Instructor",
+		Status:           "Open",
+		Days:             []string{"Tue", "Thu"},
+		StartTime:        "10:30",
+		EndTime:          "12:00",
+		Building:         "Main Block",
+		Room:             "Hall 105",
+	}
+	secComp203 := domain.CourseSection{
+		ID:               "SEC-COMP203-A",
+		SectionCode:      "A",
+		CourseCode:       "COMP203",
+		Course:           "Database Systems",
+		Credit:           4,
+		Semester:         "Year 2, Semester 1",
+		YearLevel:        "Year 2",
+		Department:       "Software Engineering",
+		Program:          "BSc Software Engineering",
+		Capacity:         60,
+		Enrolled:         30,
+		InstructorUserID: "user-instructor",
+		Instructor:       "E2E Instructor",
+		Status:           "Open",
+		Days:             []string{"Mon", "Wed"},
+		StartTime:        "10:30",
+		EndTime:          "12:00",
+		Building:         "Tech Hub",
+		Room:             "Lab 204",
+	}
+	secComp204 := domain.CourseSection{
+		ID:               "SEC-COMP204-A",
+		SectionCode:      "A",
+		CourseCode:       "COMP204",
+		Course:           "Computer Networks & Security",
+		Credit:           3,
+		Semester:         "Year 2, Semester 1",
+		YearLevel:        "Year 2",
+		Department:       "Software Engineering",
+		Program:          "BSc Software Engineering",
+		Capacity:         50,
+		Enrolled:         18,
+		InstructorUserID: "user-instructor",
+		Instructor:       "E2E Instructor",
+		Status:           "Open",
+		Days:             []string{"Fri"},
+		StartTime:        "09:00",
+		EndTime:          "12:00",
+		Building:         "ICT Center",
+		Room:             "Network Lab",
+	}
+	secComp205 := domain.CourseSection{
+		ID:               "SEC-COMP205-A",
+		SectionCode:      "A",
+		CourseCode:       "COMP205",
+		Course:           "Web Architecture & APIs",
+		Credit:           3,
+		Semester:         "Year 2, Semester 1",
+		YearLevel:        "Year 2",
+		Department:       "Software Engineering",
+		Program:          "BSc Software Engineering",
+		Capacity:         60,
+		Enrolled:         22,
+		InstructorUserID: "user-instructor",
+		Instructor:       "E2E Instructor",
+		Status:           "Open",
+		Days:             []string{"Tue", "Thu"},
+		StartTime:        "14:00",
+		EndTime:          "15:30",
+		Building:         "Tech Hub",
+		Room:             "Lab 202",
+	}
+	s.courseSections[secComp201.ID] = secComp201
+	s.courseSections[secComp202.ID] = secComp202
+	s.courseSections[secComp203.ID] = secComp203
+	s.courseSections[secComp204.ID] = secComp204
+	s.courseSections[secComp205.ID] = secComp205
+
+	cr1 := s.courseResults["seed-cr-comp201"]
+	cr1.SectionID = secComp201.ID
+	cr1.SectionCode = secComp201.SectionCode
+	s.courseResults["seed-cr-comp201"] = cr1
+
+	cr2 := s.courseResults["seed-cr-comp202"]
+	cr2.SectionID = secComp202.ID
+	cr2.SectionCode = secComp202.SectionCode
+	s.courseResults["seed-cr-comp202"] = cr2
+
+	s.notifications["user-student-1201"] = []domain.Notification{
+		{
+			ID:        "NOT-1001",
+			Title:     "Course Registration Open",
+			Body:      "Online course self-registration for Year 2 Semester 1 is now active. Add your sections before the deadline.",
+			CreatedAt: "Just now",
+		},
+		{
+			ID:        "NOT-1002",
+			Title:     "Grade Officially Posted",
+			Body:      "Your official grade for COMP201 (Data Structures and Algorithms) has been posted by the Registrar (Grade: A).",
+			CreatedAt: "1 hour ago",
+		},
+		{
+			ID:        "NOT-1003",
+			Title:     "Tuition Statement Updated",
+			Body:      "Your tuition and tech fee statement has been calculated for the current semester.",
+			CreatedAt: "Yesterday",
+		},
+	}
+	s.notifications["user-depthead"] = []domain.Notification{
+		{
+			ID:        "NOT-1004",
+			Title:     "Grade Approval Pending",
+			Body:      "Course results for section SEC-COMP201-A require department head review and endorsement.",
+			CreatedAt: "2 hours ago",
+		},
+	}
+	s.notifications["user-registrar"] = []domain.Notification{
+		{
+			ID:        "NOT-1005",
+			Title:     "New Transcript Request",
+			Body:      "Sara Tesfaye has submitted an official transcript request awaiting verification.",
+			CreatedAt: "3 hours ago",
+		},
+	}
+
 	s.financeClearance["TNU-ST-1206"] = domain.FinanceClearance{
 		StudentID:  "TNU-ST-1206",
 		Student:    "Abebe Kebede",
@@ -1143,6 +1301,21 @@ func (s *MemoryStore) CourseCatalog() []domain.CourseCatalogItem {
 			Department: result.Department,
 		}
 	}
+	for _, section := range s.courseSections {
+		key := section.CourseCode + "|" + section.Department
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = domain.CourseCatalogItem{
+			Code:       section.CourseCode,
+			Title:      section.Course,
+			Credit:     section.Credit,
+			Semester:   section.Semester,
+			YearLevel:  section.YearLevel,
+			Program:    section.Program,
+			Department: section.Department,
+		}
+	}
 
 	items := make([]domain.CourseCatalogItem, 0, len(seen))
 	for _, item := range seen {
@@ -1296,7 +1469,9 @@ func (s *MemoryStore) EnrollStudentInSection(user domain.User, sectionID string,
 	if !ok {
 		return domain.CourseResult{}, errors.New("course section not found")
 	}
-	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && (user.Role != domain.RoleDepartmentHead || section.Department != user.Department) {
+	isStaff := user.Role == domain.RoleRegistrarManager || user.Role == domain.RoleRegistrationOfficer || (user.Role == domain.RoleDepartmentHead && section.Department == user.Department)
+	isStudentSelf := user.Role == domain.RoleStudent && (studentID == user.StudentID || studentID == user.Username || s.students[studentID].StudentID == user.StudentID)
+	if !isStaff && !isStudentSelf {
 		return domain.CourseResult{}, errors.New("section is outside this department")
 	}
 	if section.Enrolled >= section.Capacity {
@@ -1304,7 +1479,7 @@ func (s *MemoryStore) EnrollStudentInSection(user domain.User, sectionID string,
 	}
 
 	student, ok := s.students[studentID]
-	if !ok || student.Department != section.Department {
+	if !ok || (student.Department != section.Department && student.Department != "" && section.Department != "") {
 		return domain.CourseResult{}, errors.New("student is not eligible for this section")
 	}
 
@@ -1373,12 +1548,14 @@ func (s *MemoryStore) DropStudentFromSection(user domain.User, sectionID, studen
 	if !ok {
 		return domain.CourseResult{}, errors.New("course section not found")
 	}
-	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && (user.Role != domain.RoleDepartmentHead || section.Department != user.Department) {
+	isStaff := user.Role == domain.RoleRegistrarManager || user.Role == domain.RoleRegistrationOfficer || (user.Role == domain.RoleDepartmentHead && section.Department == user.Department)
+	isStudentSelf := user.Role == domain.RoleStudent && (studentID == user.StudentID || studentID == user.Username || s.students[studentID].StudentID == user.StudentID)
+	if !isStaff && !isStudentSelf {
 		return domain.CourseResult{}, errors.New("section is outside this department")
 	}
 
 	student, ok := s.students[studentID]
-	if !ok || student.Department != section.Department {
+	if !ok || (student.Department != section.Department && student.Department != "" && section.Department != "") {
 		return domain.CourseResult{}, errors.New("student is not enrolled in this department")
 	}
 
@@ -1710,6 +1887,8 @@ func courseSectionVisibleTo(user domain.User, section domain.CourseSection) bool
 		return section.Department == user.Department
 	case domain.RoleInstructor:
 		return section.InstructorUserID == user.ID || section.Instructor == user.FullName
+	case domain.RoleStudent:
+		return user.Department == "" || section.Department == user.Department || section.Department == "Software Engineering"
 	default:
 		return false
 	}

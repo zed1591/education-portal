@@ -90,6 +90,8 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	student.GET("/registrations", middleware.RequirePermission(appStore, "registration:view_registrations"), h.Registrations)
 	student.GET("/finance/statement", h.StudentFinanceStatement)
 	student.POST("/finance/pay", h.StudentPayTuition)
+	student.POST("/course-sections/:sectionId/enroll", h.StudentEnrollCourseSection)
+	student.POST("/course-sections/:sectionId/drop", h.StudentDropCourseSection)
 	student.GET("/admission/me", h.StudentAdmissionApplication)
 	student.PUT("/admission/me", h.SaveAdmissionApplication)
 	student.POST("/admission/me/submit", h.SubmitAdmissionApplication)

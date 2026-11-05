@@ -92,6 +92,8 @@ export const navItems: NavItem[] = [
     icon: BookOpenCheck,
     subItems: [
       { id: 'assignments', label: 'Sections & Enrollment', roles: ['Department Head', 'Registrar Manager', 'Registration Officer'] },
+      { id: 'registration', label: 'Course Registration', roles: ['Student', 'Registration Officer', 'Registrar Manager', 'Department Head'] },
+      { id: 'timetable', label: 'Schedule & Timetable', roles: ['Student', 'Instructor', 'Department Head', 'Registrar Manager', 'Registration Officer'] },
       { id: 'entry', label: 'Grade Entry', roles: ['Instructor'] },
       { id: 'approval', label: 'Approval Queue', roles: ['Department Head', 'Registrar Manager', 'Records Officer'] },
       { id: 'posting', label: 'Registrar Posting', roles: ['Registrar Manager', 'Records Officer'] },
@@ -184,6 +186,8 @@ const navLabelKeys: Record<string, string> = {
   'records.history': 'navigation.academicHistory',
   results: 'navigation.courseResults',
   'results.assignments': 'navigation.sectionsEnrollment',
+  'results.registration': 'navigation.courseRegistration',
+  'results.timetable': 'navigation.scheduleTimetable',
   'results.entry': 'navigation.gradeEntry',
   'results.approval': 'navigation.approvalQueue',
   'results.posting': 'navigation.registrarPosting',

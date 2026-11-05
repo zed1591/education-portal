@@ -1693,6 +1693,7 @@ func (s *PostgresStore) CourseSections(user domain.User) []domain.CourseSection 
 		  ($1 IN ('Registrar Manager', 'Registration Officer'))
 		  OR ($1 = 'Department Head' AND d.name = $2)
 		  OR ($1 = 'Instructor' AND cs.instructor_user_id::text = $3)
+		  OR ($1 = 'Student' AND (d.name = $2 OR $2 = '' OR d.name = 'Software Engineering'))
 		GROUP BY cs.id, c.id, d.name, p.name, u.id, u.full_name
 		ORDER BY d.name, c.code, cs.section_code
 	`, string(user.Role), user.Department, user.ID)
@@ -1832,7 +1833,7 @@ func (s *PostgresStore) EnrollStudentInSection(user domain.User, sectionID strin
 		JOIN programs p ON p.id = c.program_id
 		JOIN departments d ON d.id = p.department_id
 		WHERE cs.id::text = $1
-		  AND ($2 IN ('Registrar Manager', 'Registration Officer') OR ($2 = 'Department Head' AND d.name = $3))
+		  AND ($2 IN ('Registrar Manager', 'Registration Officer') OR ($2 = 'Department Head' AND d.name = $3) OR ($2 = 'Student' AND (d.name = $3 OR $3 = '' OR d.name = 'Software Engineering')))
 		GROUP BY cs.id
 	`, sectionID, string(user.Role), user.Department).Scan(&enrolled, &capacity)
 	if err != nil {
@@ -2013,7 +2014,7 @@ func (s *PostgresStore) DropStudentFromSection(user domain.User, sectionID, stud
 			) sem ON TRUE
 			LEFT JOIN student_registrations sr ON sr.student_id = st.id AND sr.semester_id = sem.id
 			WHERE cs.id::text = $1
-			  AND ($3 IN ('Registrar Manager', 'Registration Officer') OR ($3 = 'Department Head' AND d.name = $4))
+			  AND ($3 IN ('Registrar Manager', 'Registration Officer') OR ($3 = 'Department Head' AND d.name = $4) OR ($3 = 'Student' AND (d.name = $4 OR $4 = '' OR d.name = 'Software Engineering')))
 		), dropped_enrollment AS (
 			UPDATE section_enrollments se
 			SET status = 'Dropped',

@@ -10,6 +10,8 @@ import { usePortal } from '../../context/usePortal'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { filterRows } from '../../lib/utils'
 import type { CourseResult, CourseSection } from '../../types'
+import { TimetableSchedule } from '../../components/timetable/TimetableSchedule'
+import { CourseRegistrationWorkbench } from '../../components/registration/CourseRegistrationWorkbench'
 
 const gradeOptions = ['', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F']
 
@@ -21,6 +23,7 @@ export function CourseResultsPage() {
     courseResultsData,
     staffRowsData,
     studentRowsData,
+    studentProfile,
     loading,
     show,
     createCourseSection,
@@ -215,6 +218,33 @@ export function CourseResultsPage() {
   const postingResults = visibleResults.filter((item) => ['Approved', 'Posted'].includes(item.status))
   const studentResults = visibleResults.filter((item) => item.status === 'Posted')
 
+  const enrolledSectionIds = useMemo(() => {
+    return courseSectionsData
+      .filter((sec) =>
+        courseResultsData.some(
+          (r) =>
+            r.studentId === studentProfile.studentId &&
+            r.courseCode === sec.courseCode &&
+            ['Draft', 'Submitted', 'Approved', 'Posted'].includes(r.status),
+        ),
+      )
+      .map((sec) => sec.id)
+  }, [courseSectionsData, courseResultsData, studentProfile.studentId])
+
+  const timetableSections = useMemo(() => {
+    if (role === 'Student') {
+      const enrolled = courseSectionsData.filter((sec) => enrolledSectionIds.includes(sec.id))
+      return enrolled.length > 0 ? enrolled : courseSectionsData
+    }
+    if (role === 'Instructor') {
+      const mine = courseSectionsData.filter(
+        (sec) => sec.instructorUserId === studentProfile.studentId || sec.instructor.toLowerCase().includes('instructor'),
+      )
+      return mine.length > 0 ? mine : courseSectionsData
+    }
+    return courseSectionsData
+  }, [role, courseSectionsData, enrolledSectionIds, studentProfile.studentId])
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
       <section className="dashboard-hero">
@@ -264,65 +294,67 @@ export function CourseResultsPage() {
         )}
       </section>
 
-      <div className="toolbar">
-        <label>
-          <Search size={18} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search by student, course, semester, department, instructor, or status"
-            type="search"
-            aria-label="Search course results"
+      {activeSubView !== 'timetable' && activeSubView !== 'registration' && (
+        <div className="toolbar">
+          <label>
+            <Search size={18} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search by student, course, semester, department, instructor, or status"
+              type="search"
+              aria-label="Search course results"
+            />
+          </label>
+          <Select
+            label="Department"
+            value={departmentFilter}
+            options={departmentOptions}
+            onChange={(event) => setDepartmentFilter(event.target.value)}
           />
-        </label>
-        <Select
-          label="Department"
-          value={departmentFilter}
-          options={departmentOptions}
-          onChange={(event) => setDepartmentFilter(event.target.value)}
-        />
-        <Select
-          label="Course"
-          value={courseFilter}
-          options={courseOptions}
-          onChange={(event) => setCourseFilter(event.target.value)}
-        />
-        <Select
-          label="Batch"
-          value={batchFilter}
-          options={batchOptions}
-          onChange={(event) => setBatchFilter(event.target.value)}
-        />
-        <Select
-          label="Sex"
-          value={sexFilter}
-          options={sexOptions}
-          onChange={(event) => setSexFilter(event.target.value)}
-        />
-        <Select
-          label="Student"
-          value={studentFilter}
-          options={studentOptions}
-          onChange={(event) => setStudentFilter(event.target.value)}
-        />
-        <Select
-          label="Status"
-          value={statusFilter}
-          options={['All statuses', 'Draft', 'Returned', 'Submitted', 'Approved', 'Posted', 'Dropped']}
-          onChange={(event) => setStatusFilter(event.target.value)}
-        />
-        <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => {
-          setQuery('')
-          setDepartmentFilter('All departments')
-          setCourseFilter('All courses')
-          setBatchFilter('All batches')
-          setSexFilter('All sexes')
-          setStudentFilter('All students')
-          setStatusFilter('All statuses')
-        }}>
-          Reset
-        </Button>
-      </div>
+          <Select
+            label="Course"
+            value={courseFilter}
+            options={courseOptions}
+            onChange={(event) => setCourseFilter(event.target.value)}
+          />
+          <Select
+            label="Batch"
+            value={batchFilter}
+            options={batchOptions}
+            onChange={(event) => setBatchFilter(event.target.value)}
+          />
+          <Select
+            label="Sex"
+            value={sexFilter}
+            options={sexOptions}
+            onChange={(event) => setSexFilter(event.target.value)}
+          />
+          <Select
+            label="Student"
+            value={studentFilter}
+            options={studentOptions}
+            onChange={(event) => setStudentFilter(event.target.value)}
+          />
+          <Select
+            label="Status"
+            value={statusFilter}
+            options={['All statuses', 'Draft', 'Returned', 'Submitted', 'Approved', 'Posted', 'Dropped']}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          />
+          <Button variant="secondary" size="sm" icon={<RotateCcw size={16} />} onClick={() => {
+            setQuery('')
+            setDepartmentFilter('All departments')
+            setCourseFilter('All courses')
+            setBatchFilter('All batches')
+            setSexFilter('All sexes')
+            setStudentFilter('All students')
+            setStatusFilter('All statuses')
+          }}>
+            Reset
+          </Button>
+        </div>
+      )}
 
       {activeSubView === 'entry' && (
         <section className="panel">
@@ -711,6 +743,36 @@ export function CourseResultsPage() {
               result.status,
             ])}
             emptyMessage="No posted course results are available yet."
+          />
+        </section>
+      )}
+
+      {activeSubView === 'registration' && (
+        <CourseRegistrationWorkbench
+          studentProfile={studentProfile}
+          courseSections={courseSectionsData}
+          courseResults={courseResultsData}
+          courseCatalog={courseCatalogData}
+          onEnrollSection={async (sectionId) => {
+            return await enrollStudentInSection(sectionId, studentProfile.studentId)
+          }}
+          onDropSection={async (sectionId, reason) => {
+            return await dropStudentFromSection(sectionId, studentProfile.studentId, reason || '')
+          }}
+          loading={loading}
+        />
+      )}
+
+      {activeSubView === 'timetable' && (
+        <section className="panel">
+          <TimetableSchedule
+            sections={timetableSections}
+            enrolledSectionIds={enrolledSectionIds}
+            title={role === 'Student' ? 'My Weekly Class Schedule' : role === 'Instructor' ? 'Teaching Schedule' : 'Department Timetable'}
+            subtitle={role === 'Student' ? 'Real-time schedule of your enrolled courses with room allocations' : 'Weekly timetable grid with collision verification'}
+            onDropSection={role === 'Student' ? async (sec) => {
+              await dropStudentFromSection(sec.id, studentProfile.studentId)
+            } : undefined}
           />
         </section>
       )}

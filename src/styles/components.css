@@ -4176,3 +4176,429 @@ tbody tr:hover td {
 }
 
 
+
+/* ==========================================================================
+   TIMETABLE & WEEKLY SCHEDULE ENHANCEMENTS
+   ========================================================================== */
+.timetable-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.timetable-header-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--radius-md, 8px);
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.timetable-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0;
+}
+
+.timetable-subtitle {
+  font-size: 0.825rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.timetable-actions-block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.timetable-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #f1f5f9;
+  padding: 3px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+}
+
+.filter-pill {
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filter-pill:hover {
+  color: var(--ink);
+}
+
+.filter-pill.active {
+  background: var(--color-primary, #0f766e);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.toggle-saturday-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.timetable-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.timetable-kpi-card {
+  padding: 14px;
+  border-radius: var(--radius-md, 8px);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.timetable-kpi-card .kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.timetable-kpi-card .kpi-value {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--ink);
+  margin: 4px 0 2px;
+}
+
+.timetable-kpi-card .kpi-foot {
+  font-size: 11px;
+}
+
+.timetable-kpi-card.success {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.timetable-kpi-card.alert {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.timetable-grid-wrapper {
+  overflow-x: auto;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.timetable-grid {
+  display: grid;
+  min-width: 780px;
+  position: relative;
+}
+
+.timetable-corner-header {
+  padding: 12px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: #f8fafc;
+  border-bottom: 2px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: center;
+}
+
+.timetable-day-header {
+  padding: 12px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #f8fafc;
+  border-bottom: 2px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: center;
+}
+
+.timetable-day-header .day-abbr {
+  display: none;
+}
+
+.timetable-time-gutter {
+  grid-column: 1;
+  background: #f8fafc;
+  border-right: 1px solid var(--border);
+}
+
+.time-slot-label {
+  height: 60px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.timetable-day-column {
+  position: relative;
+  border-right: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.timetable-hour-slot {
+  height: 60px;
+  border-bottom: 1px dashed #e2e8f0;
+  position: relative;
+}
+
+.half-hour-line {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  right: 0;
+  border-top: 1px dotted #f1f5f9;
+}
+
+.timetable-card {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left-width: 4px;
+  border-left-style: solid;
+  border-top: 1px solid;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  z-index: 10;
+}
+
+.timetable-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+  z-index: 20;
+}
+
+.timetable-card.conflict {
+  animation: conflictPulse 2s infinite ease-in-out;
+  border-color: #dc2626 !important;
+  background: #fef2f2 !important;
+}
+
+@keyframes conflictPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.4); }
+  50% { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.6); }
+}
+
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.card-top-row .course-code {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.section-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.course-title-truncate {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
+}
+
+.card-info-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.conflict-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #dc2626;
+  margin-top: 3px;
+  background: rgba(220, 38, 38, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+/* ==========================================================================
+   COURSE REGISTRATION WORKBENCH
+   ========================================================================== */
+.registration-workbench-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.registration-header-card {
+  padding: 18px 20px;
+  border-radius: var(--radius-md, 8px);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.credit-meter-box {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.section-enroll-card {
+  transition: all 0.2s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.section-enroll-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.conflict-warning-box {
+  animation: fadeIn 0.2s ease;
+}
+
+/* ==========================================================================
+   NOTIFICATION CENTER ENHANCEMENTS
+   ========================================================================== */
+.notification-badge-pulse {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
+  background: #0f766e;
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
+}
+
+.notification-panel-enhanced {
+  width: 380px !important;
+  max-width: 95vw !important;
+  border-radius: var(--radius-md, 8px);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+}
+
+.notification-category-pills {
+  scrollbar-width: thin;
+}
+
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s ease;
+}
+
+.notification-item:hover {
+  background: #f8fafc;
+}
+
+.notification-item.unread {
+  background: #f0fdfa;
+}
+
+.notification-cat-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+/* ==========================================================================
+   PRINT STYLES FOR TIMETABLE & REGISTRATION SLIP
+   ========================================================================== */
+@media print {
+  body:has(#timetable-schedule-print) * {
+    visibility: hidden !important;
+  }
+  body:has(#timetable-schedule-print) #timetable-schedule-print,
+  body:has(#timetable-schedule-print) #timetable-schedule-print * {
+    visibility: visible !important;
+  }
+  body:has(#timetable-schedule-print) #timetable-schedule-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 10mm;
+    background: #ffffff !important;
+  }
+  body:has(#timetable-schedule-print) .timetable-actions-block {
+    display: none !important;
+  }
+
+  body:has(#registration-slip-print) * {
+    visibility: hidden !important;
+  }
+  body:has(#registration-slip-print) #registration-slip-print,
+  body:has(#registration-slip-print) #registration-slip-print * {
+    visibility: visible !important;
+  }
+  body:has(#registration-slip-print) #registration-slip-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 15mm;
+    background: #ffffff !important;
+  }
+}

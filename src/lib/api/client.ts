@@ -652,12 +652,30 @@ export function createApiClient(getToken: () => string | null = () => null) {
         method: 'POST',
         token: getToken(),
         body: JSON.stringify({ studentId }),
+      }).catch((err) => {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+          return request<ApiCourseResult>(`/student/course-sections/${sectionId}/enroll`, {
+            method: 'POST',
+            token: getToken(),
+            body: JSON.stringify({ studentId }),
+          })
+        }
+        throw err
       }),
     dropStudentFromSection: (sectionId: string, studentId: string, reason = '') =>
       request<ApiCourseResult>(`/department/course-sections/${sectionId}/enrollments/${encodeURIComponent(studentId)}/drop`, {
         method: 'POST',
         token: getToken(),
         body: JSON.stringify({ reason }),
+      }).catch((err) => {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+          return request<ApiCourseResult>(`/student/course-sections/${sectionId}/drop`, {
+            method: 'POST',
+            token: getToken(),
+            body: JSON.stringify({ reason }),
+          })
+        }
+        throw err
       }),
     registrations: () => request<ApiSemesterRegistration[]>('/registrations', { token: getToken() }),
     courseResults: () => request<ApiCourseResult[]>('/course-results', { token: getToken() }),

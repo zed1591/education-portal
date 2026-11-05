@@ -937,6 +937,46 @@ func (h *Handler) DropStudentFromSection(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) StudentEnrollCourseSection(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	studentID := user.StudentID
+	if studentID == "" {
+		studentID = user.Username
+	}
+	result, err := h.store.EnrollStudentInSection(user, c.Param("sectionId"), studentID)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Student self-enrolled in "+result.CourseCode, "course_result", result.ID, "Created")
+	c.JSON(http.StatusCreated, result)
+}
+
+func (h *Handler) StudentDropCourseSection(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+	studentID := user.StudentID
+	if studentID == "" {
+		studentID = user.Username
+	}
+	var request domain.SectionDropRequest
+	_ = c.ShouldBindJSON(&request)
+	result, err := h.store.DropStudentFromSection(user, c.Param("sectionId"), studentID, request.Reason)
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	h.audit(c, "Student self-dropped "+result.CourseCode, "course_result", result.ID, "Dropped")
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) UpdateCourseResultGrade(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
