@@ -105,10 +105,15 @@ export function StudentRecordsPage() {
   const [draftProfile, setDraftProfile] = useState<StudentProfile>(selectedProfile)
 
   useEffect(() => {
-    if (effectiveSelectedStudentId) {
-      void loadAcademicHistory(effectiveSelectedStudentId)
+    if (!effectiveSelectedStudentId) return undefined
+    let active = true
+    void loadAcademicHistory(effectiveSelectedStudentId).then(() => {
+      if (!active) return
       setStudentAccountStudentId(effectiveSelectedStudentId)
       setStudentAccountUsername(studentUsernameFromId(effectiveSelectedStudentId))
+    })
+    return () => {
+      active = false
     }
   }, [effectiveSelectedStudentId, loadAcademicHistory])
   const filteredStudents = filterRows(studentDirectoryRows, query).filter((row) => {

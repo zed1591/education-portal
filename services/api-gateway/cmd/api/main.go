@@ -18,6 +18,7 @@ func main() {
 	appStore := newStore(cfg)
 	tokenService := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	handlers := handler.New(appStore, tokenService, cfg.AuthCookieSecure)
+	handlers.SetProjectRoot(cfg.ProjectRoot)
 
 	router := routes.NewRouter(cfg, handlers, tokenService, appStore)
 

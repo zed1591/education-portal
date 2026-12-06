@@ -49,9 +49,13 @@ export function PlacementPage() {
     query,
   )
 
+  const activeDepartmentChoice = selectedDepartment && placementOptionsData.some((o) => o.program === selectedDepartment)
+    ? selectedDepartment
+    : placementOptionsData[0]?.program || selectedDepartment
+
   function handleSubmit() {
     if (isPlaced) return
-    void submitPlacementApplication(selectedDepartment)
+    void submitPlacementApplication(activeDepartmentChoice)
   }
 
   function handlePublish() {
@@ -117,7 +121,7 @@ export function PlacementPage() {
                         <span className="block mb-1 font-medium">First choice program</span>
                         <select
                           className="w-full text-sm p-2 border rounded-md bg-surface"
-                          value={selectedDepartment}
+                          value={activeDepartmentChoice}
                           onChange={(e) => setSelectedDepartment(e.target.value)}
                         >
                           {placementOptionsData.map((item) => (

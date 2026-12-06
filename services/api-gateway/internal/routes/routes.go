@@ -49,6 +49,9 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	api.POST("/auth/refresh", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), middleware.CSRFProtection(), h.RefreshSession)
 	api.POST("/auth/logout", middleware.CSRFProtection(), h.Logout)
 	api.GET("/i18n/:language", h.Translations)
+	api.GET("/public/overview", h.PublicOverview)
+	api.GET("/public/media/:filename", h.ServePublicMedia)
+	api.POST("/public/inquiries", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), h.SubmitPublicInquiry)
 	api.GET("/documents/verify/:code", h.VerifyIssuedDocument)
 	api.GET("/documents/verify/:code/pdf", h.DownloadVerifiedDocumentPDF)
 
@@ -122,6 +125,8 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	registrarManager.POST("/academic-units", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateAcademicUnit)
 	registrarManager.POST("/departments", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateDepartment)
 	registrarManager.POST("/programs", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateProgram)
+	registrarManager.PUT("/public-content", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.UpdatePublicContent)
+	registrarManager.POST("/public-content/media", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.UploadPublicMedia)
 
 	records := protected.Group("/registrar")
 	records.Use(middleware.AllowRoles(domain.RoleRegistrarManager, domain.RoleRecordsOfficer))

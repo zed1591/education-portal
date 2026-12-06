@@ -9,6 +9,7 @@ import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { PublicContentManager } from './PublicContentManager'
 import type { AcademicUnit } from '../../types'
 
 export function AcademicStructurePage() {
@@ -101,10 +102,15 @@ export function AcademicStructurePage() {
     if (ok) setDepartmentName('')
   }
 
+  const departmentChoices = Array.from(
+    new Set(placementOptionsData.map((option) => option.department).filter(Boolean)),
+  ).sort((a, b) => a.localeCompare(b))
+
   async function submitProgram(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const targetDepartment = programDepartment || departmentChoices[0] || ''
     const ok = await registerProgram({
-      department: programDepartment,
+      department: targetDepartment,
       name: programName,
       degreeLevel: programDegree,
       durationYears: Number(programDuration),
@@ -218,7 +224,16 @@ export function AcademicStructurePage() {
                   <PanelTitle icon={PlusCircle} title="Register Program" />
                   <p className="text-muted mb-6">Add an accredited program under its department. Use the department’s registered name.</p>
                   <form className="admin-user-form" onSubmit={submitProgram}>
-                    <Input label="Department name" value={programDepartment} onChange={(event) => setProgramDepartment(event.target.value)} required />
+                    {departmentChoices.length > 0 ? (
+                      <Select
+                        label="Department name"
+                        value={programDepartment || departmentChoices[0]}
+                        onChange={(event) => setProgramDepartment(event.target.value)}
+                        options={departmentChoices}
+                      />
+                    ) : (
+                      <Input label="Department name" value={programDepartment} onChange={(event) => setProgramDepartment(event.target.value)} required />
+                    )}
                     <Input label="Program name" value={programName} onChange={(event) => setProgramName(event.target.value)} required />
                     <Select label="Degree level" value={programDegree} onChange={(event) => setProgramDegree(event.target.value)} options={['Bachelor', 'Master', 'Doctoral', 'Diploma', 'Certificate']} />
                     <Input label="Duration (years)" type="number" min="1" max="12" value={programDuration} onChange={(event) => setProgramDuration(event.target.value)} required />
@@ -389,6 +404,10 @@ export function AcademicStructurePage() {
             />
           </div>
         </>
+      )}
+
+      {activeSubView === 'public-content' && role === 'Registrar Manager' && (
+        <PublicContentManager />
       )}
     </div>
   )

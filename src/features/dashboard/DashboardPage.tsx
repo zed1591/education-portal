@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Activity,
@@ -7,14 +7,18 @@ import {
   BookOpen,
   Briefcase,
   ClipboardCheck,
+  Database,
   FileCheck2,
   FileText,
+  Gauge,
   GraduationCap,
+  Grid3X3,
   Layers,
   PieChart,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   UsersRound,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
@@ -23,161 +27,236 @@ import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Button } from '../../components/ui/Button'
 import { canAccess } from '../../app/navigation'
 import { useFocusMain } from '../../hooks/useFocusManagement'
-import { downloadTextFile } from '../../lib/utils'
+import { downloadCsv, downloadTextFile } from '../../lib/utils'
 import {
   clearanceProgress,
   displaySessionId,
   financeQueueStats,
   studentPlacementRank,
 } from './dashboardUtils'
+import {
+  buildDepartmentTelemetry,
+  buildDiscoverEvents,
+  buildEventHistogram,
+  buildGradeDistribution,
+  buildModuleSeverityMatrix,
+  buildRoleKpiMetrics,
+  filterTelemetryEvents,
+  type TelemetryFilterState,
+  type TelemetrySeverity,
+} from './telemetryUtils'
+import {
+  DonutRingChart,
+  GaugeMeter,
+  HeatmapMatrix,
+  HorizontalBarPanel,
+  SparklineKpiCard,
+  TelemetryHistogram,
+} from './TelemetryCharts'
+import { DashboardFilterBar } from './DashboardFilterBar'
+import { DiscoverEventTable } from './DiscoverEventTable'
 import type { Role, View } from '../../types'
+import './dashboard.css'
+
+type DashboardWorkspace = 'summary' | 'analytics' | 'discover'
+
+const INITIAL_FILTERS: TelemetryFilterState = {
+  query: '',
+  department: 'all',
+  severity: 'all',
+  module: 'all',
+  timeWindow: 'all',
+}
 
 export function DashboardPage() {
   const {
-    role, isSignedIn, financeCleared,
-    selectedDepartment, applicantEnrolled, transcriptApproved,
-    applicationSubmitted, capacityPublished, show,
-    systemUsersData, auditLogsData, rolePermissionsData,
-    studentRowsData, transcriptRequestsData, academicUnitsData, applicantsData,
-    admissionApplicationsData, placementOptionsData, financeQueueData, clearanceRowsData,
-    courseResultsData, staffRowsData, courseSectionsData, registrationsData,
-    studentProfile, transcriptSummary,
+    role,
+    isSignedIn,
+    financeCleared,
+    selectedDepartment,
+    applicantEnrolled,
+    transcriptApproved,
+    applicationSubmitted,
+    capacityPublished,
+    show,
+    systemUsersData,
+    auditLogsData,
+    rolePermissionsData,
+    studentRowsData,
+    transcriptRequestsData,
+    academicUnitsData,
+    applicantsData,
+    admissionApplicationsData,
+    placementOptionsData,
+    financeQueueData,
+    clearanceRowsData,
+    courseResultsData,
+    staffRowsData,
+    courseSectionsData,
+    registrationsData,
+    semestersData,
+    accountRequestsData,
+    notificationsData,
+    studentIDRequestsData,
+    studentProfile,
+    transcriptSummary,
     currentUser,
+    refreshPortalData,
   } = usePortal()
 
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const ref = useFocusMain()
+
   const [managerMode, setManagerMode] = useState<'executive' | 'operational'>('executive')
-  const activeSubView = searchParams.get('tab') || 'summary'
-  const analyticsFirst = activeSubView === 'analytics' && role !== 'Student'
+  const [filters, setFilters] = useState<TelemetryFilterState>(INITIAL_FILTERS)
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+  )
+
+  const rawTab = searchParams.get('tab')
+  const activeWorkspace: DashboardWorkspace =
+    rawTab === 'analytics' ? 'analytics' : rawTab === 'discover' ? 'discover' : 'summary'
+
+  const setWorkspace = (tab: DashboardWorkspace) => {
+    if (tab === 'summary') {
+      setSearchParams({})
+    } else {
+      setSearchParams({ tab })
+    }
+  }
+
+  const handleManualRefresh = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      await refreshPortalData()
+      setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+    } finally {
+      setIsRefreshing(false)
+    }
+  }, [refreshPortalData])
+
+  useEffect(() => {
+    if (!autoRefresh || !isSignedIn) return undefined
+    const timer = window.setInterval(() => {
+      void handleManualRefresh()
+    }, 30000)
+    return () => window.clearInterval(timer)
+  }, [autoRefresh, isSignedIn, handleManualRefresh])
 
   const clearance = useMemo(() => clearanceProgress(clearanceRowsData), [clearanceRowsData])
-  const financeStats = useMemo(() => financeQueueStats(financeQueueData), [financeQueueData])
   const placementRank = useMemo(
     () => studentPlacementRank(applicantsData, studentProfile.studentId),
     [applicantsData, studentProfile.studentId],
   )
+  const permissionCount = useMemo(
+    () => rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0),
+    [rolePermissionsData],
+  )
 
-  const stats = useMemo(() => {
-    if (!isSignedIn) {
-      return [
-        ['Session', 'Locked', 'Sign in to continue'],
-        ['Portal Mode', 'Locked', 'Authentication required'],
-        ['Services', '7', 'Available after login'],
-      ]
-    }
-    if (role === 'Student') {
-      const rankLabel = placementRank ? `#${placementRank}` : 'Unranked'
-      return [
-        ['Placement Standing', rankLabel, selectedDepartment || studentProfile.department],
-        ['Academic GPA', transcriptSummary.cgpa, `${transcriptSummary.credits} credits completed`],
-        ['Graduation Clearance', `${clearance.percent}%`, `${clearance.cleared} of ${clearance.total} offices cleared`],
-      ]
-    }
-    if (role === 'Finance Officer') {
-      return [
-        ['Finance Holds', String(financeStats.pending), 'Awaiting finance decision'],
-        ['Cleared Students', String(financeStats.cleared), 'Ready for registrar handoff'],
-        ['Clearance Queue', String(financeStats.total), 'Active graduation records'],
-      ]
-    }
-    if (role === 'Instructor') {
-      const submitted = courseResultsData.filter((item) => item.status === 'Submitted').length
-      const drafts = courseResultsData.filter((item) => item.status === 'Draft' || item.status === 'Returned').length
-      const posted = courseResultsData.filter((item) => item.status === 'Posted').length
-      return [
-        ['Assigned Grade Sheets', String(courseResultsData.length), 'Course result records'],
-        ['Draft Grades', String(drafts), 'Draft or returned results'],
-        ['Submitted / Posted', String(submitted || posted), submitted ? 'Waiting for department review' : 'Posted or pending entry'],
-      ]
-    }
-    if (role === 'Admission Officer') {
-      const pendingApplications = admissionApplicationsData.filter((item) => !String(item.status).toLowerCase().includes('enrolled')).length
-      const approvedApplications = admissionApplicationsData.filter((item) => String(item.status).toLowerCase().includes('approved') || String(item.status).toLowerCase().includes('enrolled')).length
-      return [
-        ['Applications', String(admissionApplicationsData.length), `${pendingApplications} pending review`],
-        ['Approved Files', String(approvedApplications), 'Ready for enrollment handoff'],
-        ['Document Queue', String(admissionApplicationsData.length), 'Admission application records'],
-      ]
-    }
-    if (role === 'Registrar Manager') {
-      const activeStudents = studentRowsData.filter((row) => String(row[4]).toLowerCase().includes('active')).length
-      const pendingTranscripts = transcriptRequestsData.filter((item) => !String(item.status).toLowerCase().includes('approved')).length
-      const enrolledApplicants = admissionApplicationsData.filter((app) => app.status === 'Enrolled as student').length
-      const draftApplicants = admissionApplicationsData.filter((app) => app.status === 'Draft').length
-      return [
-        ['University Enrollment', String(studentRowsData.length), `${activeStudents} active records`],
-        ['Admissions Pipeline', String(admissionApplicationsData.length), `${enrolledApplicants} enrolled · ${draftApplicants} drafts`],
-        ['Academic Structure', String(academicUnitsData.length), 'Colleges, schools & departments'],
-        ['Governance & SLAs', String(pendingTranscripts), pendingTranscripts > 0 ? `${pendingTranscripts} transcript request(s) queued` : 'All service queues on schedule'],
-      ]
-    }
-    if (role === 'Registration Officer') {
-      const unassigned = courseSectionsData.filter((s) => !s.instructor || s.instructor.trim() === '').length
-      return [
-        ['Course Sections', String(courseSectionsData.length), `${unassigned} unassigned instructor`],
-        ['Course Registrations', String(registrationsData.length), `${studentRowsData.length} active students`],
-        ['Academic Structure', String(academicUnitsData.length), 'Colleges & departments'],
-        ['Timetable Status', 'Active', 'Add/drop open'],
-      ]
-    }
-    if (role === 'Records Officer') {
-      const activeStudents = studentRowsData.filter((row) => String(row[4]).toLowerCase().includes('active')).length
-      const pendingTranscripts = transcriptRequestsData.filter((item) => !String(item.status).toLowerCase().includes('approved')).length
-      return [
-        ['Student Registry', String(studentRowsData.length), `${activeStudents} active records`],
-        ['Transcript Queue', String(pendingTranscripts), pendingTranscripts > 0 ? `${pendingTranscripts} requests awaiting review` : 'All requests issued (< 48h)'],
-        ['Clearance Holds', String(clearanceRowsData.length), 'Candidate records audited'],
-        ['ID Card Studio', String(studentRowsData.length), 'Digital barcodes active'],
-      ]
-    }
-    if (role === 'Department Head') {
-      const dept = currentUser?.department || 'Software Engineering'
-      const deptSections = courseSectionsData.filter((s) => s.department === dept || !s.department)
-      const deptResults = courseResultsData.filter((r) => r.department === dept || !r.department)
-      const pendingEndorsements = deptResults.filter((r) => r.status === 'Submitted').length
-      const unassigned = deptSections.filter((s) => !s.instructor || s.instructor.trim() === '').length
-      return [
-        ['Department Sections', String(deptSections.length || 6), `${unassigned} unassigned faculty`],
-        ['Grade Endorsements', String(pendingEndorsements), pendingEndorsements > 0 ? `${pendingEndorsements} submitted for sign-off` : 'All faculty results endorsed'],
-        ['Intake Capacity', `${deptSections.length * 60}`, `${placementOptionsData.length} program offerings`],
-        ['Department Chair', dept, 'Academic leadership'],
-      ]
-    }
-    if (role === 'Admin') {
-      const permissionCount = rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)
-      return [
-        ['Staff Accounts', String(systemUsersData.length), 'Provisioned portal users'],
-        ['Access Permissions', String(permissionCount), 'Role-based academic access'],
-        ['Audit Trail', String(auditLogsData.length), 'Recent tracked actions'],
-      ]
-    }
-    return []
-  }, [
-    academicUnitsData,
-    admissionApplicationsData,
-    auditLogsData.length,
-    clearance,
-    clearanceRowsData.length,
-    courseResultsData,
-    courseSectionsData,
-    currentUser?.department,
-    financeStats,
-    isSignedIn,
-    placementOptionsData,
-    placementRank,
-    registrationsData.length,
-    role,
-    rolePermissionsData,
-    selectedDepartment,
-    studentProfile.department,
-    studentRowsData,
-    systemUsersData.length,
-    transcriptRequestsData,
-    transcriptSummary.cgpa,
-    transcriptSummary.credits,
-  ])
+  const telemetryInput = useMemo(
+    () => ({
+      role,
+      isSignedIn,
+      department: currentUser?.department,
+      studentProfile,
+      transcriptSummary,
+      semestersData,
+      academicUnitsData,
+      placementOptionsData,
+      studentRowsData,
+      staffRowsData,
+      transcriptRequestsData,
+      courseSectionsData,
+      courseResultsData,
+      registrationsCount: registrationsData.length,
+      financeQueueData,
+      clearanceRowsData,
+      auditLogsData,
+      systemUsersData,
+      permissionCount,
+      admissionApplicationsData,
+      accountRequestsData,
+      notificationsData,
+      studentIDRequestsData,
+      applicantCount: applicantsData.length,
+      placementRank,
+      financeCleared,
+      transcriptApproved,
+      applicantEnrolled,
+    }),
+    [
+      academicUnitsData,
+      accountRequestsData,
+      admissionApplicationsData,
+      applicantEnrolled,
+      applicantsData.length,
+      auditLogsData,
+      clearanceRowsData,
+      courseResultsData,
+      courseSectionsData,
+      currentUser?.department,
+      financeCleared,
+      financeQueueData,
+      isSignedIn,
+      notificationsData,
+      permissionCount,
+      placementOptionsData,
+      placementRank,
+      registrationsData.length,
+      role,
+      semestersData,
+      staffRowsData,
+      studentIDRequestsData,
+      studentProfile,
+      studentRowsData,
+      systemUsersData,
+      transcriptApproved,
+      transcriptRequestsData,
+      transcriptSummary,
+    ],
+  )
+
+  const kpiMetrics = useMemo(() => buildRoleKpiMetrics(telemetryInput), [telemetryInput])
+  const allEvents = useMemo(() => buildDiscoverEvents(telemetryInput), [telemetryInput])
+  const filteredEvents = useMemo(() => filterTelemetryEvents(allEvents, filters), [allEvents, filters])
+  const histogramBuckets = useMemo(() => buildEventHistogram(filteredEvents), [filteredEvents])
+  const heatmapRows = useMemo(() => buildModuleSeverityMatrix(filteredEvents), [filteredEvents])
+  const departmentTelemetry = useMemo(
+    () =>
+      buildDepartmentTelemetry(
+        placementOptionsData,
+        studentRowsData,
+        courseSectionsData,
+        courseResultsData,
+        academicUnitsData,
+      ),
+    [academicUnitsData, courseResultsData, courseSectionsData, placementOptionsData, studentRowsData],
+  )
+  const gradeDistribution = useMemo(
+    () => buildGradeDistribution(courseResultsData, semestersData),
+    [courseResultsData, semestersData],
+  )
+
+  const availableDepartments = useMemo(
+    () => Array.from(new Set(allEvents.map((e) => e.department).filter(Boolean))).sort(),
+    [allEvents],
+  )
+  const availableModules = useMemo(
+    () => Array.from(new Set(allEvents.map((e) => e.module).filter(Boolean))).sort(),
+    [allEvents],
+  )
+
+  const severityCounts = useMemo(
+    () => ({
+      critical: filteredEvents.filter((e) => e.severity === 'critical').length,
+      warning: filteredEvents.filter((e) => e.severity === 'warning').length,
+      success: filteredEvents.filter((e) => e.severity === 'success').length,
+    }),
+    [filteredEvents],
+  )
 
   function handleGo(v: View, tab?: string) {
     return () => {
@@ -205,157 +284,397 @@ export function DashboardPage() {
     show('Academic summary downloaded.', 'success')
   }
 
+  function exportTelemetryCsv() {
+    downloadCsv(
+      `mudayhub-activity-${role.toLowerCase().replace(/\s+/g, '-')}.csv`,
+      ['Timestamp', 'Status Level', 'Module', 'Actor', 'Entity ID', 'Department', 'Status', 'Summary'],
+      filteredEvents.map((ev) => [
+        ev.timestamp,
+        ev.severity,
+        ev.module,
+        ev.actor,
+        ev.entityId,
+        ev.department,
+        ev.status,
+        ev.summary,
+      ]),
+    )
+    show(`Exported ${filteredEvents.length} activity records.`, 'success')
+  }
+
+  const updateFilters = (patch: Partial<TelemetryFilterState>) => {
+    setFilters((prev) => ({ ...prev, ...patch }))
+  }
+
+  const resetFilters = () => setFilters(INITIAL_FILTERS)
+
   const sessionId = displaySessionId(role, currentUser)
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
       <DashboardHero role={role} currentUser={currentUser} sessionId={sessionId} />
 
-      {analyticsFirst && (
-        <RoleInsightDashboard
-          role={role}
-          financeCleared={financeCleared}
-          transcriptApproved={transcriptApproved}
-          applicantEnrolled={applicantEnrolled}
-          applicationSubmitted={applicationSubmitted}
-          capacityPublished={capacityPublished}
-          systemUsersCount={systemUsersData.length}
-          auditCount={auditLogsData.length}
-          permissionCount={rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)}
-          studentCount={studentRowsData.length}
-          transcriptRequestCount={transcriptRequestsData.length}
-          academicUnitCount={academicUnitsData.length}
-          applicantCount={applicantsData.length}
-          admissionApplicationCount={admissionApplicationsData.length}
-          placementOptions={placementOptionsData}
-          financeQueue={financeQueueData}
-          clearanceRows={clearanceRowsData}
-          courseResults={courseResultsData}
-          courseSections={courseSectionsData}
-          admissionApplications={admissionApplicationsData}
-          department={currentUser?.department}
-          registrationsCount={registrationsData.length}
-          studentProfile={studentProfile}
-          transcriptSummary={transcriptSummary}
-          placementRank={placementRank}
-          onGo={handleGo}
-        />
-      )}
+      <div className="telemetry-shell">
+        {/* Workspace Switcher */}
+        <div className="telemetry-workspace-bar">
+          <div className="telemetry-tabs" role="tablist" aria-label="Dashboard workspaces">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeWorkspace === 'summary'}
+              className={`telemetry-tab-btn ${activeWorkspace === 'summary' ? 'is-active' : ''}`}
+              onClick={() => setWorkspace('summary')}
+            >
+              <Layers size={14} />
+              Overview
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeWorkspace === 'analytics'}
+              className={`telemetry-tab-btn ${activeWorkspace === 'analytics' ? 'is-active' : ''}`}
+              onClick={() => setWorkspace('analytics')}
+            >
+              <BarChart3 size={14} />
+              Analytics
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeWorkspace === 'discover'}
+              className={`telemetry-tab-btn ${activeWorkspace === 'discover' ? 'is-active' : ''}`}
+              onClick={() => setWorkspace('discover')}
+            >
+              <Terminal size={14} />
+              Activity Log ({filteredEvents.length})
+            </button>
+          </div>
+        </div>
 
-      {!analyticsFirst && role !== 'Student' && (
-        <section className="stat-grid" aria-label="Work summary">
-          {stats.map(([label, value, helper]) => (
-            <article className="stat-card" key={label}>
-              <span>{label}</span>
-              <strong>{value}</strong>
-              <small>{helper}</small>
-            </article>
+        {/* Search & Filter Bar */}
+        <DashboardFilterBar
+          filters={filters}
+          departments={availableDepartments}
+          modules={availableModules}
+          totalCount={allEvents.length}
+          filteredCount={filteredEvents.length}
+          autoRefresh={autoRefresh}
+          isRefreshing={isRefreshing}
+          lastUpdated={lastUpdated}
+          onChange={updateFilters}
+          onReset={resetFilters}
+          onRefresh={() => void handleManualRefresh()}
+          onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+          onExportCsv={exportTelemetryCsv}
+        />
+
+        {/* KPI Strip */}
+        <section className="telemetry-kpi-grid" aria-label="Portal KPI summary">
+          {kpiMetrics.map((metric) => (
+            <SparklineKpiCard
+              key={metric.id}
+              metric={metric}
+              onDrillDown={
+                metric.targetView ? handleGo(metric.targetView, metric.targetTab) : undefined
+              }
+            />
           ))}
         </section>
-      )}
 
-      {role === 'Student' && (
-        <>
-          <section className="split-grid">
-            <div className="panel">
-              <PanelTitle icon={BadgeCheck} title="Academic Actions" />
-              <div className="action-list">
-                <Button variant="secondary" icon={<UsersRound size={18} />} onClick={handleGo('records', 'profile')}>
-                  My Student Profile
-                </Button>
-                <Button variant="secondary" icon={<SlidersHorizontal size={18} />} onClick={handleGo('placement')}>
-                  Placement Rankings
-                </Button>
-                <Button variant="secondary" icon={<FileText size={18} />} onClick={handleGo('transcript')}>
-                  Transcript Requests
-                </Button>
-                <Button variant="secondary" icon={<GraduationCap size={18} />} onClick={handleGo('graduation', 'clearance')}>
-                  Clearance Status
-                </Button>
+        {/* WORKSPACE 2: Visual Analytics Board */}
+        {activeWorkspace === 'analytics' && (
+          <section className="dash-grid-12" aria-label="Visual analytics board">
+            <div className="viz-card col-span-8">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <BarChart3 size={16} />
+                  <h3>Module Activity Volume</h3>
+                </div>
+                <span className="viz-card-subtitle">Click a module column to filter</span>
               </div>
+              <TelemetryHistogram
+                buckets={histogramBuckets}
+                onSelectBucket={(label) => {
+                  if (availableModules.includes(label)) {
+                    updateFilters({ module: filters.module === label ? 'all' : label })
+                  }
+                }}
+              />
             </div>
-            <div className="panel highlight-panel">
-              <PanelTitle icon={BookOpen} title="Academic Summary" />
-              <div className="rank-box">
-                <strong>{placementRank ? `#${placementRank}` : '—'}</strong>
-                <span>{selectedDepartment || studentProfile.department}</span>
-                <p className="text-sm">
-                  CGPA {transcriptSummary.cgpa} · {clearance.percent}% clearance complete
-                  {financeCleared ? '' : ' · Finance review pending'}.
-                </p>
-                <Button variant="link" size="sm" className="mt-4" onClick={downloadSummary}>Download summary</Button>
+
+            <div className="viz-card col-span-4">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <PieChart size={16} />
+                  <h3>Workflow Status Breakdown</h3>
+                </div>
+                <span className="viz-card-subtitle">{filteredEvents.length} records</span>
+              </div>
+              <DonutRingChart
+                centerLabel="Records"
+                data={[
+                  { label: 'Needs Attention', value: severityCounts.critical },
+                  { label: 'Pending', value: severityCounts.warning },
+                  { label: 'Completed', value: severityCounts.success },
+                  {
+                    label: 'Recorded',
+                    value: Math.max(
+                      0,
+                      filteredEvents.length -
+                        severityCounts.critical -
+                        severityCounts.warning -
+                        severityCounts.success,
+                    ),
+                  },
+                ]}
+              />
+            </div>
+
+            <div className="viz-card col-span-6">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Grid3X3 size={16} />
+                  <h3>Module × Status Matrix</h3>
+                </div>
+                <span className="viz-card-subtitle">Activity counts across academic modules</span>
+              </div>
+              <HeatmapMatrix rows={heatmapRows} />
+            </div>
+
+            <div className="viz-card col-span-6">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Database size={16} />
+                  <h3>Department Utilization &amp; Capacity</h3>
+                </div>
+                <span className="viz-card-subtitle">Click department to filter</span>
+              </div>
+              <HorizontalBarPanel
+                unit="%"
+                items={departmentTelemetry.map((d) => ({
+                  label: d.department,
+                  value: d.utilizationPct,
+                  max: 100,
+                  meta: `${d.students} students · ${d.sections} sections`,
+                  tone:
+                    d.unassignedSections > 0
+                      ? 'warning'
+                      : d.utilizationPct >= 85
+                        ? 'success'
+                        : 'primary',
+                }))}
+                onSelect={(dept) =>
+                  updateFilters({ department: filters.department === dept ? 'all' : dept })
+                }
+              />
+            </div>
+
+            <div className="viz-card col-span-5">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <BookOpen size={16} />
+                  <h3>Grade Distribution</h3>
+                </div>
+                <span className="viz-card-subtitle">Course &amp; transcript grade breakdown</span>
+              </div>
+              <DonutRingChart centerLabel="Grades" data={gradeDistribution} />
+            </div>
+
+            <div className="viz-card col-span-7">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Gauge size={16} />
+                  <h3>Institutional Readiness</h3>
+                </div>
+                <span className="viz-card-subtitle">Academic &amp; registrar progress</span>
+              </div>
+              <div className="telemetry-gauge-row">
+                <GaugeMeter
+                  value={clearance.percent}
+                  label="Clearance Readiness"
+                  detail={`${clearance.cleared} of ${clearance.total} offices cleared`}
+                />
+                <GaugeMeter
+                  value={
+                    courseSectionsData.length > 0
+                      ? Math.round(
+                          ((courseSectionsData.length -
+                            courseSectionsData.filter((s) => !s.instructor || !s.instructor.trim()).length) /
+                            courseSectionsData.length) *
+                            100,
+                        )
+                      : 100
+                  }
+                  label="Faculty Allocation"
+                  detail={`${courseSectionsData.length} active sections`}
+                />
+                <GaugeMeter
+                  value={
+                    transcriptRequestsData.length > 0
+                      ? Math.round(
+                          (transcriptRequestsData.filter((t) =>
+                            String(t.status).toLowerCase().includes('approved'),
+                          ).length /
+                            transcriptRequestsData.length) *
+                            100,
+                        )
+                      : 100
+                  }
+                  label="Transcript Turnaround"
+                  detail={`${transcriptRequestsData.length} requests tracked`}
+                />
               </div>
             </div>
           </section>
+        )}
 
-          {!analyticsFirst && (
-            <StudentInsightDashboard
-              clearance={clearance}
-              clearanceRows={clearanceRowsData}
-              transcriptSummary={transcriptSummary}
-              placementRank={placementRank}
-              onGo={handleGo}
-            />
-          )}
-        </>
-      )}
+        {/* WORKSPACE 3: Activity Log & Record Inspector */}
+        {activeWorkspace === 'discover' && (
+          <section className="viz-card" aria-label="Activity log inspector">
+            <div className="viz-card-head">
+              <div className="viz-card-title">
+                <Terminal size={16} />
+                <h3>Activity Log &amp; Record Inspector</h3>
+              </div>
+              <span className="viz-card-subtitle">
+                Click any row to inspect structured details
+              </span>
+            </div>
+            <DiscoverEventTable events={filteredEvents} onNavigate={handleGo} maxRows={25} />
+          </section>
+        )}
 
-      {role !== 'Student' && !analyticsFirst && (
-        role === 'Registrar Manager' ? (
-          <RegistrarManagerExecutiveCockpit
-            managerMode={managerMode}
-            setManagerMode={setManagerMode}
-            onGo={handleGo}
-            studentCount={studentRowsData.length}
-            academicUnitCount={academicUnitsData.length}
-            staffRowsData={staffRowsData}
-            admissionApplicationsData={admissionApplicationsData}
-            transcriptRequestsData={transcriptRequestsData}
-            clearanceRowsData={clearanceRowsData}
-            courseSectionsData={courseSectionsData}
-            courseResultsData={courseResultsData}
-            placementOptionsData={placementOptionsData}
-            financeCleared={financeCleared}
-            transcriptApproved={transcriptApproved}
-            applicantEnrolled={applicantEnrolled}
-            systemUsersCount={systemUsersData.length}
-            auditCount={auditLogsData.length}
-            permissionCount={rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)}
-            applicantCount={applicantsData.length}
-            registrationsCount={registrationsData.length}
-            financeQueueData={financeQueueData}
-          />
-        ) : (
-          <RoleInsightDashboard
-            role={role}
-            financeCleared={financeCleared}
-            transcriptApproved={transcriptApproved}
-            applicantEnrolled={applicantEnrolled}
-            applicationSubmitted={applicationSubmitted}
-            capacityPublished={capacityPublished}
-            systemUsersCount={systemUsersData.length}
-            auditCount={auditLogsData.length}
-            permissionCount={rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)}
-            studentCount={studentRowsData.length}
-            transcriptRequestCount={transcriptRequestsData.length}
-            academicUnitCount={academicUnitsData.length}
-            applicantCount={applicantsData.length}
-            admissionApplicationCount={admissionApplicationsData.length}
-            placementOptions={placementOptionsData}
-            financeQueue={financeQueueData}
-            clearanceRows={clearanceRowsData}
-            courseResults={courseResultsData}
-            courseSections={courseSectionsData}
-            admissionApplications={admissionApplicationsData}
-            department={currentUser?.department}
-            registrationsCount={registrationsData.length}
-            studentProfile={studentProfile}
-            transcriptSummary={transcriptSummary}
-            placementRank={placementRank}
-            onGo={handleGo}
-          />
-        )
-      )}
+        {/* WORKSPACE 1: Overview Cockpit (Role-specific Workbenches + Embedded Telemetry) */}
+        {activeWorkspace === 'summary' && (
+          <>
+            {role === 'Student' ? (
+              <>
+                <section className="split-grid">
+                  <div className="panel">
+                    <PanelTitle icon={BadgeCheck} title="Academic Actions" />
+                    <div className="action-list">
+                      <Button variant="secondary" icon={<UsersRound size={18} />} onClick={handleGo('records', 'profile')}>
+                        My Student Profile
+                      </Button>
+                      <Button variant="secondary" icon={<SlidersHorizontal size={18} />} onClick={handleGo('placement')}>
+                        Placement Rankings
+                      </Button>
+                      <Button variant="secondary" icon={<FileText size={18} />} onClick={handleGo('transcript')}>
+                        Transcript Requests
+                      </Button>
+                      <Button variant="secondary" icon={<GraduationCap size={18} />} onClick={handleGo('graduation', 'clearance')}>
+                        Clearance Status
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="panel highlight-panel">
+                    <PanelTitle icon={BookOpen} title="Academic Summary" />
+                    <div className="rank-box">
+                      <strong>{placementRank ? `#${placementRank}` : '—'}</strong>
+                      <span>{selectedDepartment || studentProfile.department}</span>
+                      <p className="text-sm">
+                        CGPA {transcriptSummary.cgpa} · {clearance.percent}% clearance complete
+                        {financeCleared ? '' : ' · Finance review pending'}.
+                      </p>
+                      <Button variant="link" size="sm" className="mt-4" onClick={downloadSummary}>
+                        Download summary
+                      </Button>
+                    </div>
+                  </div>
+                </section>
+
+                <StudentInsightDashboard
+                  clearance={clearance}
+                  clearanceRows={clearanceRowsData}
+                  transcriptSummary={transcriptSummary}
+                  placementRank={placementRank}
+                  gradeDistribution={gradeDistribution}
+                  histogramBuckets={histogramBuckets}
+                  onGo={handleGo}
+                />
+              </>
+            ) : role === 'Registrar Manager' ? (
+              <RegistrarManagerExecutiveCockpit
+                managerMode={managerMode}
+                setManagerMode={setManagerMode}
+                onGo={handleGo}
+                studentCount={studentRowsData.length}
+                academicUnitCount={academicUnitsData.length}
+                staffRowsData={staffRowsData}
+                admissionApplicationsData={admissionApplicationsData}
+                transcriptRequestsData={transcriptRequestsData}
+                clearanceRowsData={clearanceRowsData}
+                courseSectionsData={courseSectionsData}
+                courseResultsData={courseResultsData}
+                placementOptionsData={placementOptionsData}
+                financeCleared={financeCleared}
+                transcriptApproved={transcriptApproved}
+                applicantEnrolled={applicantEnrolled}
+                systemUsersCount={systemUsersData.length}
+                auditCount={auditLogsData.length}
+                permissionCount={permissionCount}
+                applicantCount={applicantsData.length}
+                registrationsCount={registrationsData.length}
+                financeQueueData={financeQueueData}
+                histogramBuckets={histogramBuckets}
+                departmentTelemetry={departmentTelemetry}
+                activeSeverity={filters.severity}
+                onFilterSeverity={(sev) => updateFilters({ severity: sev })}
+                onFilterDepartment={(dept) =>
+                  updateFilters({ department: filters.department === dept ? 'all' : dept })
+                }
+              />
+            ) : (
+              <RoleInsightDashboard
+                role={role}
+                financeCleared={financeCleared}
+                transcriptApproved={transcriptApproved}
+                applicantEnrolled={applicantEnrolled}
+                applicationSubmitted={applicationSubmitted}
+                capacityPublished={capacityPublished}
+                systemUsersCount={systemUsersData.length}
+                auditCount={auditLogsData.length}
+                permissionCount={permissionCount}
+                studentCount={studentRowsData.length}
+                transcriptRequestCount={transcriptRequestsData.length}
+                academicUnitCount={academicUnitsData.length}
+                applicantCount={applicantsData.length}
+                admissionApplicationCount={admissionApplicationsData.length}
+                placementOptions={placementOptionsData}
+                financeQueue={financeQueueData}
+                clearanceRows={clearanceRowsData}
+                courseResults={courseResultsData}
+                courseSections={courseSectionsData}
+                admissionApplications={admissionApplicationsData}
+                department={currentUser?.department}
+                registrationsCount={registrationsData.length}
+                histogramBuckets={histogramBuckets}
+                activeSeverity={filters.severity}
+                onFilterSeverity={(sev) => updateFilters({ severity: sev })}
+                onGo={handleGo}
+              />
+            )}
+
+            {/* Recent Portal Activity */}
+            <section className="viz-card" aria-label="Recent portal activity">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Terminal size={16} />
+                  <h3>Recent Portal Activity</h3>
+                </div>
+                <button
+                  type="button"
+                  className="telemetry-drill-btn"
+                  onClick={() => setWorkspace('discover')}
+                >
+                  Open full activity log ({filteredEvents.length})
+                </button>
+              </div>
+              <DiscoverEventTable events={filteredEvents} onNavigate={handleGo} maxRows={6} />
+            </section>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -380,7 +699,8 @@ function DashboardHero({
     'Registrar Manager': {
       eyebrow: 'Registrar Executive Office',
       title: 'Institutional Registrar Control & Governance',
-      description: 'Executive oversight of university admissions, academic structure, semester enrollment, permanent records, and degree conferral.',
+      description:
+        'Executive oversight of university admissions, academic structure, semester enrollment, permanent records, and degree conferral.',
       meta: sessionId,
       detail: 'Executive governance cockpit',
     },
@@ -494,71 +814,101 @@ function StudentInsightDashboard({
   clearanceRows,
   transcriptSummary,
   placementRank,
+  gradeDistribution,
+  histogramBuckets,
   onGo,
 }: {
   clearance: { percent: number; cleared: number; total: number }
   clearanceRows: (string | number)[][]
   transcriptSummary: { cgpa: string; credits: number; status: string }
   placementRank: number | null
+  gradeDistribution: { label: string; value: number }[]
+  histogramBuckets: ReturnType<typeof buildEventHistogram>
   onGo: (view: View, tab?: string) => () => void
 }) {
-  const data: RoleInsightData = {
-    title: 'Academic Progress',
-    bars: [
-      { label: 'Credits', value: transcriptSummary.credits },
-      { label: 'Clearance', value: clearance.percent },
-      { label: 'Rank score', value: placementRank ?? 0 },
-      { label: 'CGPA x10', value: Math.round(parseFloat(transcriptSummary.cgpa || '0') * 10) },
-    ],
-    split: clearanceRows.map((row) => ({
-      label: String(row[0]),
-      value: String(row[1]).toLowerCase().includes('cleared') ? 1 : 0,
-    })).length > 0
-      ? [
-          { label: 'Cleared', value: clearance.cleared },
-          { label: 'Pending', value: clearance.total - clearance.cleared },
-        ]
-      : [
-          { label: 'Completed', value: 60 },
-          { label: 'In progress', value: 40 },
-        ],
-    progress: [
-      { label: 'Clearance completion', value: clearance.percent, detail: `${clearance.cleared} of ${clearance.total} offices cleared` },
-      { label: 'Credit progress', value: Math.min(Math.round((transcriptSummary.credits / 120) * 100), 100), detail: `${transcriptSummary.credits} of 120 required credits` },
-      { label: 'Transcript readiness', value: String(transcriptSummary.status).toLowerCase().includes('approved') ? 100 : 65, detail: transcriptSummary.status },
-    ],
-    tableHeaders: ['Office', 'Status', 'Last update'],
-    tableRows: clearanceRows.length > 0 ? clearanceRows : [['No clearance data', '—', '—']],
-    actions: [
-      { label: 'View clearance', view: 'graduation', tab: 'clearance' },
-      { label: 'Request transcript', view: 'transcript', tab: 'request' },
-      { label: 'Check placement', view: 'placement' },
-    ],
-  }
+  const splitData =
+    gradeDistribution.length > 0
+      ? gradeDistribution
+      : clearanceRows.length > 0
+        ? [
+            { label: 'Cleared', value: clearance.cleared },
+            { label: 'Pending', value: clearance.total - clearance.cleared },
+          ]
+        : [
+            { label: 'Completed', value: 60 },
+            { label: 'In progress', value: 40 },
+          ]
+
+  const progress = [
+    {
+      label: 'Clearance completion',
+      value: clearance.percent,
+      detail: `${clearance.cleared} of ${clearance.total} offices cleared`,
+    },
+    {
+      label: 'Credit progress',
+      value: Math.min(Math.round((transcriptSummary.credits / 120) * 100), 100),
+      detail: `${transcriptSummary.credits} of 120 required credits`,
+    },
+    {
+      label: 'Transcript readiness',
+      value: String(transcriptSummary.status).toLowerCase().includes('approved') ? 100 : 65,
+      detail: transcriptSummary.status || 'Active',
+    },
+  ]
+
+  const actions = [
+    { label: 'View clearance', view: 'graduation' as View, tab: 'clearance' },
+    { label: 'Request transcript', view: 'transcript' as View, tab: 'request' },
+    { label: 'Check placement', view: 'placement' as View },
+  ]
 
   return (
-    <section className="staff-dashboard-grid">
-      <div className="panel chart-panel chart-panel-wide">
-        <PanelTitle icon={BarChart3} title={`${data.title} Overview`} />
-        <BarChart data={data.bars} />
+    <section className="dash-grid-12">
+      <div className="viz-card col-span-8">
+        <div className="viz-card-head">
+          <div className="viz-card-title">
+            <BarChart3 size={16} />
+            <h3>Academic Activity Histogram</h3>
+          </div>
+          <span className="viz-card-subtitle">Rank #{placementRank ?? '—'} · CGPA {transcriptSummary.cgpa || '0.00'}</span>
+        </div>
+        <TelemetryHistogram buckets={histogramBuckets} />
       </div>
-      <div className="panel chart-panel">
-        <PanelTitle icon={PieChart} title="Clearance Split" />
-        <DonutChart data={data.split} />
+
+      <div className="viz-card col-span-4">
+        <div className="viz-card-head">
+          <div className="viz-card-title">
+            <PieChart size={16} />
+            <h3>{gradeDistribution.length > 0 ? 'Grade Spectrum' : 'Clearance Split'}</h3>
+          </div>
+        </div>
+        <DonutRingChart data={splitData} centerLabel="Records" />
       </div>
-      <div className="panel chart-panel">
-        <PanelTitle icon={Activity} title="Progress" />
-        <ProgressList data={data.progress} />
-      </div>
-      <div className="panel chart-panel chart-panel-wide">
+
+      <div className="viz-card col-span-8">
         <PanelTitle icon={ClipboardCheck} title="Clearance Checklist" />
-        <DataTable headers={data.tableHeaders} rows={data.tableRows} />
+        <DataTable
+          headers={['Office', 'Status', 'Last update']}
+          rows={clearanceRows.length > 0 ? clearanceRows : [['No clearance data', '—', '—']]}
+        />
       </div>
-      <div className="panel chart-panel">
-        <PanelTitle icon={FileCheck2} title="Next Steps" />
-        <div className="action-list">
-          {data.actions.map((action) => (
-            <Button key={action.label} variant="secondary" onClick={onGo(action.view, action.tab)}>
+
+      <div className="viz-card col-span-4">
+        <PanelTitle icon={Activity} title="Degree & Clearance Progress" />
+        <HorizontalBarPanel
+          unit="%"
+          items={progress.map((p) => ({
+            label: p.label,
+            value: p.value,
+            max: 100,
+            meta: p.detail,
+            tone: p.value >= 80 ? 'success' : p.value >= 50 ? 'primary' : 'warning',
+          }))}
+        />
+        <div className="action-list mt-2">
+          {actions.map((action) => (
+            <Button key={action.label} variant="secondary" size="sm" onClick={onGo(action.view, action.tab)}>
               {action.label}
             </Button>
           ))}
@@ -590,6 +940,11 @@ function RegistrarManagerExecutiveCockpit({
   applicantCount,
   registrationsCount,
   financeQueueData,
+  histogramBuckets,
+  departmentTelemetry,
+  activeSeverity,
+  onFilterSeverity,
+  onFilterDepartment,
 }: {
   managerMode: 'executive' | 'operational'
   setManagerMode: (mode: 'executive' | 'operational') => void
@@ -612,8 +967,15 @@ function RegistrarManagerExecutiveCockpit({
   applicantCount: number
   registrationsCount: number
   financeQueueData: (string | number)[][]
+  histogramBuckets: ReturnType<typeof buildEventHistogram>
+  departmentTelemetry: ReturnType<typeof buildDepartmentTelemetry>
+  activeSeverity: string
+  onFilterSeverity: (sev: TelemetrySeverity | 'all') => void
+  onFilterDepartment: (dept: string) => void
 }) {
-  const pendingTranscripts = transcriptRequestsData.filter((item) => !String(item.status).toLowerCase().includes('approved')).length
+  const pendingTranscripts = transcriptRequestsData.filter(
+    (item) => !String(item.status).toLowerCase().includes('approved'),
+  ).length
   const enrolledApplicants = admissionApplicationsData.filter((a) => a.status === 'Enrolled as student').length
   const draftApplicants = admissionApplicationsData.filter((a) => a.status === 'Draft').length
   const clearance = clearanceProgress(clearanceRowsData)
@@ -696,7 +1058,9 @@ function RegistrarManagerExecutiveCockpit({
             <div className="section-head mb-3">
               <div>
                 <PanelTitle icon={Sparkles} title="Institutional Milestone Decisions" />
-                <p className="text-xs text-muted mt-0.5">High-stakes academic governance decisions reserved exclusively for the Registrar Manager.</p>
+                <p className="text-xs text-muted mt-0.5">
+                  High-stakes academic governance decisions reserved exclusively for the Registrar Manager.
+                </p>
               </div>
             </div>
             <div className="milestone-grid">
@@ -762,22 +1126,59 @@ function RegistrarManagerExecutiveCockpit({
             </div>
           </div>
 
-          {/* Division SLA & Team Delegation Matrix */}
+          {/* Division Activity Grid */}
+          <section className="dash-grid-12">
+            <div className="viz-card col-span-8">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <BarChart3 size={16} />
+                  <h3>Cross-Division Activity Volume</h3>
+                </div>
+                <span className="viz-card-subtitle">Stacked volume across institutional workflows</span>
+              </div>
+              <TelemetryHistogram buckets={histogramBuckets} />
+            </div>
+
+            <div className="viz-card col-span-4">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Activity size={16} />
+                  <h3>Department Utilization</h3>
+                </div>
+                <span className="viz-card-subtitle">Enrollment vs. capacity</span>
+              </div>
+              <HorizontalBarPanel
+                unit="%"
+                items={departmentTelemetry.slice(0, 5).map((d) => ({
+                  label: d.department,
+                  value: d.utilizationPct,
+                  max: 100,
+                  meta: `${d.students} enrolled`,
+                  tone: d.unassignedSections > 0 ? 'warning' : 'primary',
+                }))}
+                onSelect={onFilterDepartment}
+              />
+            </div>
+          </section>
+
+          {/* Division & Team Delegation Matrix */}
           <div className="panel chart-panel chart-panel-wide">
             <div className="section-head mb-3">
               <div>
                 <PanelTitle icon={Layers} title="Registrar Divisions & Team Delegation" />
-                <p className="text-xs text-muted mt-0.5">Real-time status of university divisions delegated to specialized frontline officers.</p>
+                <p className="text-xs text-muted mt-0.5">
+                  Status of university divisions delegated to specialized frontline officers.
+                </p>
               </div>
             </div>
             <DataTable
-              headers={['Division / Subsystem', 'Delegated Frontline Staff', 'Active Pipeline & Volume', 'Operational SLA Status']}
+              headers={['Division / Subsystem', 'Delegated Frontline Staff', 'Active Pipeline & Volume', 'Operational Status']}
               rows={[
                 [
                   'Admissions Division',
                   'Admission Officers',
                   `${admissionApplicationsData.length} applicants (${enrolledApplicants} enrolled, ${draftApplicants} drafts in review)`,
-                  draftApplicants > 50 ? 'Needs Attention' : 'Normal SLA · Turnaround on schedule',
+                  draftApplicants > 50 ? 'Needs Attention' : 'On Schedule',
                 ],
                 [
                   'Curriculum & Scheduling',
@@ -789,7 +1190,7 @@ function RegistrarManagerExecutiveCockpit({
                   'Academic Records & Credentials',
                   'Records Officers',
                   `${studentCount} active students · ${pendingTranscripts} pending official transcript(s)`,
-                  pendingTranscripts > 5 ? 'Attention · Queue Backlog' : 'Normal SLA · Turnaround < 48h',
+                  pendingTranscripts > 5 ? 'Queue Backlog' : 'Under 48 Hours',
                 ],
                 [
                   'Degree Conferral & Clearance',
@@ -811,34 +1212,52 @@ function RegistrarManagerExecutiveCockpit({
             <article className="stat-card">
               <span>Admission Officers</span>
               <strong>{staffByRole['Admission Officer'] || 1}</strong>
-              <small>Handling intake & verification</small>
+              <small>Handling intake &amp; verification</small>
             </article>
             <article className="stat-card">
               <span>Registration Officers</span>
               <strong>{staffByRole['Registration Officer'] || 1}</strong>
-              <small>Handling sections & enrollment</small>
+              <small>Handling sections &amp; enrollment</small>
             </article>
             <article className="stat-card">
               <span>Records Officers</span>
               <strong>{staffByRole['Records Officer'] || 1}</strong>
-              <small>Handling transcripts & ID cards</small>
+              <small>Handling transcripts &amp; ID cards</small>
             </article>
           </section>
 
-          {/* Visual Progress & Analytics */}
-          <section className="staff-dashboard-grid">
-            <div className="panel chart-panel chart-panel-wide">
-              <PanelTitle icon={BarChart3} title="Division Operational Volumes" />
-              <BarChart data={insightData.bars} />
+          {/* Visual Progress & Institutional Readiness */}
+          <section className="dash-grid-12">
+            <div className="viz-card col-span-6">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <PieChart size={16} />
+                  <h3>Workload Composition</h3>
+                </div>
+              </div>
+              <DonutRingChart data={insightData.split} centerLabel="Records" />
             </div>
-            <div className="panel chart-panel">
-              <PanelTitle icon={Activity} title="Institutional Progress" />
-              <ProgressList data={insightData.progress} />
+            <div className="viz-card col-span-6">
+              <div className="viz-card-head">
+                <div className="viz-card-title">
+                  <Gauge size={16} />
+                  <h3>Institutional Progress</h3>
+                </div>
+              </div>
+              <HorizontalBarPanel
+                unit="%"
+                items={insightData.progress.map((p) => ({
+                  label: p.label,
+                  value: p.value,
+                  max: 100,
+                  meta: p.detail,
+                  tone: p.value >= 85 ? 'success' : p.value >= 60 ? 'primary' : 'warning',
+                }))}
+              />
             </div>
           </section>
         </>
       ) : (
-        /* Operational Workbench Mode */
         <RoleInsightDashboard
           role="Registrar Manager"
           financeCleared={financeCleared}
@@ -858,6 +1277,9 @@ function RegistrarManagerExecutiveCockpit({
           financeQueue={financeQueueData}
           clearanceRows={clearanceRowsData}
           courseResults={courseResultsData}
+          histogramBuckets={histogramBuckets}
+          activeSeverity={activeSeverity}
+          onFilterSeverity={onFilterSeverity}
           onGo={onGo}
         />
       )}
@@ -888,6 +1310,9 @@ function RoleInsightDashboard({
   admissionApplications,
   department,
   registrationsCount,
+  histogramBuckets,
+  activeSeverity,
+  onFilterSeverity,
   onGo,
 }: {
   role: Role
@@ -912,9 +1337,9 @@ function RoleInsightDashboard({
   admissionApplications?: { applicantId: string; status: string; fullName?: string }[]
   department?: string
   registrationsCount?: number
-  studentProfile?: { studentId: string }
-  transcriptSummary?: { cgpa: string }
-  placementRank?: number | null
+  histogramBuckets: ReturnType<typeof buildEventHistogram>
+  activeSeverity: string
+  onFilterSeverity: (sev: TelemetrySeverity | 'all') => void
   onGo: (view: View, tab?: string) => () => void
 }) {
   const data = getRoleInsightData({
@@ -943,35 +1368,62 @@ function RoleInsightDashboard({
 
   return (
     <div className="space-y-4">
-      {data.tasks && data.tasks.length > 0 && (
-        <ActionableTaskCenter tasks={data.tasks} onGo={onGo} />
-      )}
-      <section className="staff-dashboard-grid">
-        <div className="panel chart-panel chart-panel-wide">
-          <PanelTitle icon={BarChart3} title={`${data.title} Metrics`} />
-          <BarChart data={data.bars} />
+      {data.tasks && data.tasks.length > 0 && <ActionableTaskCenter tasks={data.tasks} onGo={onGo} />}
+      <section className="dash-grid-12">
+        <div className="viz-card col-span-8">
+          <div className="viz-card-head">
+            <div className="viz-card-title">
+              <BarChart3 size={16} />
+              <h3>{data.title} Telemetry Histogram</h3>
+            </div>
+            <span className="viz-card-subtitle">Interactive distribution across modules</span>
+          </div>
+          <TelemetryHistogram
+            buckets={histogramBuckets}
+            activeSeverity={activeSeverity}
+            onSelectSeverity={onFilterSeverity}
+          />
         </div>
-        <div className="panel chart-panel">
-          <PanelTitle icon={PieChart} title="Academic Workload" />
-          <DonutChart data={data.split} />
+
+        <div className="viz-card col-span-4">
+          <div className="viz-card-head">
+            <div className="viz-card-title">
+              <PieChart size={16} />
+              <h3>Workload Breakdown</h3>
+            </div>
+          </div>
+          <DonutRingChart data={data.split} centerLabel="Total" />
         </div>
-        <div className="panel chart-panel">
-          <PanelTitle icon={Activity} title="Process Status" />
-          <ProgressList data={data.progress} />
-        </div>
-        <div className="panel chart-panel chart-panel-wide">
-          <PanelTitle icon={ClipboardCheck} title="Priority Queue" />
-          <DataTable headers={data.tableHeaders} rows={data.tableRows} />
-        </div>
-        <div className="panel chart-panel">
-          <PanelTitle icon={FileCheck2} title="Role Actions" />
-          <div className="action-list">
+
+        <div className="viz-card col-span-4">
+          <div className="viz-card-head">
+            <div className="viz-card-title">
+              <Activity size={16} />
+              <h3>SLA &amp; Process Progress</h3>
+            </div>
+          </div>
+          <HorizontalBarPanel
+            unit="%"
+            items={data.progress.map((p) => ({
+              label: p.label,
+              value: p.value,
+              max: 100,
+              meta: p.detail,
+              tone: p.value >= 85 ? 'success' : p.value >= 55 ? 'primary' : 'warning',
+            }))}
+          />
+          <div className="action-list mt-2">
             {data.actions.map((action) => (
-              <Button key={action.label} variant="secondary" onClick={onGo(action.view, action.tab)}>
+              <Button key={action.label} variant="secondary" size="sm" onClick={onGo(action.view, action.tab)}>
                 {action.label}
               </Button>
             ))}
           </div>
+        </div>
+
+        <div className="viz-card col-span-8">
+          <PanelTitle icon={ClipboardCheck} title="Priority Queue" />
+          <DataTable headers={data.tableHeaders} rows={data.tableRows} />
         </div>
       </section>
     </div>
@@ -996,7 +1448,9 @@ function ActionableTaskCenter({
           </div>
           <div>
             <strong className="action-task-heading">Priority Action Items</strong>
-            <span className="action-task-count">({tasks.length} pending task{tasks.length > 1 ? 's' : ''})</span>
+            <span className="action-task-count">
+              ({tasks.length} pending task{tasks.length > 1 ? 's' : ''})
+            </span>
           </div>
         </div>
       </div>
@@ -1006,7 +1460,11 @@ function ActionableTaskCenter({
             <div className="action-task-body">
               <div className="action-task-top">
                 <span className="action-task-name">{task.title}</span>
-                <span className={`status-pill sm ${task.priority === 'high' ? 'danger' : task.priority === 'medium' ? 'warning' : 'info'}`}>
+                <span
+                  className={`status-pill sm ${
+                    task.priority === 'high' ? 'danger' : task.priority === 'medium' ? 'warning' : 'info'
+                  }`}
+                >
                   {task.priority === 'high' ? 'Urgent' : task.priority === 'medium' ? 'Review' : 'Action'}
                 </span>
               </div>
@@ -1018,96 +1476,6 @@ function ActionableTaskCenter({
           </div>
         ))}
       </div>
-    </div>
-  )
-}
-
-function BarChart({ data }: { data: InsightDatum[] }) {
-  const max = Math.max(...data.map((item) => item.value), 1)
-  const colors = [
-    ['#2563eb', '#60a5fa'],
-    ['#1d4ed8', '#60a5fa'],
-    ['#b45309', '#f59e0b'],
-    ['#475569', '#94a3b8'],
-    ['#7c3aed', '#a78bfa'],
-  ]
-
-  return (
-    <div className="vertical-bar-chart">
-      {data.map((item, index) => (
-        <div className="vertical-bar-column" key={item.label}>
-          <strong>{item.value.toLocaleString()}</strong>
-          <div className="vertical-bar-track" aria-hidden="true">
-            <div
-              className="vertical-bar-fill"
-              style={{
-                height: `${Math.max((item.value / max) * 100, 6)}%`,
-                background: `linear-gradient(180deg, ${colors[index % colors.length][1]}, ${colors[index % colors.length][0]})`,
-              }}
-            />
-          </div>
-          <span>{item.label}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function DonutChart({ data }: { data: InsightDatum[] }) {
-  const total = data.reduce((sum, item) => sum + item.value, 0) || 1
-  const colors = ['#2563eb', '#7c3aed', '#d97706', '#0891b2', '#64748b']
-  const gradient = data.reduce<{ cursor: number; segments: string[] }>(
-    (acc, item, index) => {
-      const start = acc.cursor
-      const end = start + (item.value / total) * 100
-      return {
-        cursor: end,
-        segments: [...acc.segments, `${colors[index % colors.length]} ${start}% ${end}%`],
-      }
-    },
-    { cursor: 0, segments: [] },
-  ).segments.join(', ')
-
-  return (
-    <div className="donut-wrap">
-      <div className="donut-chart" style={{ background: `conic-gradient(${gradient})` }}>
-        <div>
-          <strong>{total}</strong>
-          <span>Total</span>
-        </div>
-      </div>
-      <div className="donut-legend">
-        {data.map((item, index) => (
-          <div key={item.label}>
-            <span className="legend-swatch" style={{ background: colors[index % colors.length] }} />
-            <span>{item.label}</span>
-            <strong>{Math.round((item.value / total) * 100)}%</strong>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function ProgressList({ data }: { data: ProgressDatum[] }) {
-  const colors = ['var(--color-primary-600)', '#7c3aed', '#d97706']
-  return (
-    <div className="progress-list">
-      {data.map((item, index) => (
-        <div className="progress-item" key={item.label}>
-          <div>
-            <span>{item.label}</span>
-            <strong>{item.value}%</strong>
-          </div>
-          <div className="progress-track" aria-hidden="true">
-            <div
-              className="progress-fill"
-              style={{ width: `${item.value}%`, background: colors[index % colors.length] }}
-            />
-          </div>
-          <small>{item.detail}</small>
-        </div>
-      ))}
     </div>
   )
 }
@@ -1188,17 +1556,28 @@ function getRoleInsightData({
         { label: 'Posted', value: posted || 1 },
       ],
       progress: [
-        { label: 'Entry completion', value: courseResults.length ? Math.round(((courseResults.length - drafts) / courseResults.length) * 100) : 0, detail: `${drafts} result(s) still need entry` },
-        { label: 'Department review', value: submitted > 0 ? 65 : posted > 0 ? 100 : 40, detail: submitted > 0 ? `${submitted} result(s) awaiting approval` : 'No submitted queue' },
-        { label: 'Official posting', value: courseResults.length ? Math.round((posted / courseResults.length) * 100) : 0, detail: `${posted} result(s) posted` },
+        {
+          label: 'Entry completion',
+          value: courseResults.length ? Math.round(((courseResults.length - drafts) / courseResults.length) * 100) : 0,
+          detail: `${drafts} result(s) still need entry`,
+        },
+        {
+          label: 'Department review',
+          value: submitted > 0 ? 65 : posted > 0 ? 100 : 40,
+          detail: submitted > 0 ? `${submitted} result(s) awaiting approval` : 'No submitted queue',
+        },
+        {
+          label: 'Official posting',
+          value: courseResults.length ? Math.round((posted / courseResults.length) * 100) : 0,
+          detail: `${posted} result(s) posted`,
+        },
       ],
       tableHeaders: ['Course', 'Student', 'Grade', 'Status'],
-      tableRows: courseResults.length > 0
-        ? courseResults.map((item) => [`${item.courseCode} ${item.course}`, item.student, item.grade || 'Not entered', item.status])
-        : [['No assigned course results', '—', '—', '—']],
-      actions: [
-        { label: 'Open grade entry', view: 'results', tab: 'entry' },
-      ],
+      tableRows:
+        courseResults.length > 0
+          ? courseResults.map((item) => [`${item.courseCode} ${item.course}`, item.student, item.grade || 'Not entered', item.status])
+          : [['No assigned course results', '—', '—', '—']],
+      actions: [{ label: 'Open grade entry', view: 'results', tab: 'entry' }],
       tasks,
     }
   }
@@ -1254,9 +1633,21 @@ function getRoleInsightData({
         { label: 'Enrolled students', value: enrolledCount || 1 },
       ],
       progress: [
-        { label: 'Document verification', value: applicantCount > 0 ? Math.round(((approvedCount + enrolledCount) / applicantCount) * 100) : 100, detail: `${approvedCount + enrolledCount}/${applicantCount} applicant files reviewed` },
-        { label: 'Enrollment handoff', value: approvedCount > 0 ? 85 : enrolledCount > 0 ? 100 : 40, detail: approvedCount > 0 ? `${approvedCount} applicant(s) approved and ready for enrollment` : 'All approved applicants matriculated' },
-        { label: 'Draft intake pipeline', value: draftCount > 0 ? 60 : 100, detail: draftCount > 0 ? `${draftCount} draft(s) awaiting customization or upload` : 'No draft backlogs' },
+        {
+          label: 'Document verification',
+          value: applicantCount > 0 ? Math.round(((approvedCount + enrolledCount) / applicantCount) * 100) : 100,
+          detail: `${approvedCount + enrolledCount}/${applicantCount} applicant files reviewed`,
+        },
+        {
+          label: 'Enrollment handoff',
+          value: approvedCount > 0 ? 85 : enrolledCount > 0 ? 100 : 40,
+          detail: approvedCount > 0 ? `${approvedCount} applicant(s) approved and ready for enrollment` : 'All approved applicants matriculated',
+        },
+        {
+          label: 'Draft intake pipeline',
+          value: draftCount > 0 ? 60 : 100,
+          detail: draftCount > 0 ? `${draftCount} draft(s) awaiting customization or upload` : 'No draft backlogs',
+        },
       ],
       tableHeaders: ['Intake Stage', 'Active Count', 'Target SLA', 'Action'],
       tableRows: [
@@ -1322,15 +1713,32 @@ function getRoleInsightData({
         { label: 'Clearance', value: graduationChecks || 1 },
       ],
       progress: [
-        { label: 'Admissions Intake Pipeline', value: applicantEnrolled ? 90 : applicantCount > 0 ? 75 : 45, detail: applicantEnrolled ? 'Admitted cohorts matriculating' : 'Intake applications active' },
-        { label: 'Official Transcript Issuance', value: transcriptApproved ? 95 : pendingTranscripts > 0 ? 70 : 100, detail: pendingTranscripts > 0 ? `${pendingTranscripts} request(s) queued for officers` : 'All transcript queues clear' },
-        { label: 'Institutional Degree Readiness', value: financeCleared ? 92 : 65, detail: financeCleared ? 'Multi-office clearances completed' : 'Multi-office clearance in progress' },
+        {
+          label: 'Admissions Intake Pipeline',
+          value: applicantEnrolled ? 90 : applicantCount > 0 ? 75 : 45,
+          detail: applicantEnrolled ? 'Admitted cohorts matriculating' : 'Intake applications active',
+        },
+        {
+          label: 'Official Transcript Issuance',
+          value: transcriptApproved ? 95 : pendingTranscripts > 0 ? 70 : 100,
+          detail: pendingTranscripts > 0 ? `${pendingTranscripts} request(s) queued for officers` : 'All transcript queues clear',
+        },
+        {
+          label: 'Institutional Degree Readiness',
+          value: financeCleared ? 92 : 65,
+          detail: financeCleared ? 'Multi-office clearances completed' : 'Multi-office clearance in progress',
+        },
       ],
       tableHeaders: ['Operational Division', 'Delegated Frontline Staff', 'Active Pipeline', 'Operational SLA'],
       tableRows: [
         ['Admissions Division', 'Admission Officers', `${applicantCount} total applicants`, 'Normal SLA'],
         ['Curriculum & Timetables', 'Registration Officers', `${academicUnitCount} academic units`, 'Operational'],
-        ['Permanent Records & IDs', 'Records Officers', `${pendingTranscripts} transcript request(s)`, pendingTranscripts > 5 ? 'Queue Review' : 'Normal SLA'],
+        [
+          'Permanent Records & IDs',
+          'Records Officers',
+          `${pendingTranscripts} transcript request(s)`,
+          pendingTranscripts > 5 ? 'Queue Review' : 'Normal SLA',
+        ],
         ['Degree Conferral', 'Multi-Office Clearance & Registrar', `${graduationChecks} candidates tracked`, 'Sign-Off Ready'],
       ],
       actions: [
@@ -1388,14 +1796,12 @@ function getRoleInsightData({
         { label: 'Add/Drop Period SLA', value: 100, detail: 'Normal window · add/drop active' },
       ],
       tableHeaders: ['Section / Course', 'Department', 'Instructor', 'Capacity / Status'],
-      tableRows: courseSections.length > 0
-        ? courseSections.slice(0, 5).map((sec) => [
-            `${sec.courseCode}`,
-            sec.department,
-            sec.instructor || 'Unassigned',
-            `${sec.enrolled ?? 0}/${sec.capacity ?? 60} · Open`,
-          ])
-        : [['No scheduled course sections', '—', '—', '—']],
+      tableRows:
+        courseSections.length > 0
+          ? courseSections
+              .slice(0, 5)
+              .map((sec) => [`${sec.courseCode}`, sec.department, sec.instructor || 'Unassigned', `${sec.enrolled ?? 0}/${sec.capacity ?? 60} · Open`])
+          : [['No scheduled course sections', '—', '—', '—']],
       actions: [
         { label: 'Sections & Timetables', view: 'results', tab: 'assignments' },
         { label: 'Student Directory', view: 'records', tab: 'list' },
@@ -1459,16 +1865,8 @@ function getRoleInsightData({
           value: pendingTranscripts === 0 ? 100 : Math.max(30, 100 - pendingTranscripts * 15),
           detail: pendingTranscripts > 0 ? `${pendingTranscripts} request(s) awaiting verification & issue` : 'All transcript requests issued (< 48h turnaround)',
         },
-        {
-          label: 'Student Directory & Photo ID Records',
-          value: 92,
-          detail: `${studentCount} student records archived on file`,
-        },
-        {
-          label: 'Graduation Clearance Verification',
-          value: graduationChecks === 0 ? 100 : 70,
-          detail: `${graduationChecks} candidate holds tracked`,
-        },
+        { label: 'Student Directory & Photo ID Records', value: 92, detail: `${studentCount} student records archived on file` },
+        { label: 'Graduation Clearance Verification', value: graduationChecks === 0 ? 100 : 70, detail: `${graduationChecks} candidate holds tracked` },
       ],
       tableHeaders: ['Queue Item', 'Pending Volume', 'Operational Priority', 'Next Action'],
       tableRows: [
@@ -1562,14 +1960,17 @@ function getRoleInsightData({
         },
       ],
       tableHeaders: ['Course & Code', 'Assigned Instructor', 'Enrollment / Capacity', 'Grade Status'],
-      tableRows: deptSections.length > 0
-        ? deptSections.slice(0, 5).map((sec) => [
-            sec.courseCode,
-            sec.instructor || 'Unassigned',
-            `${sec.enrolled ?? 0}/${sec.capacity ?? 60}`,
-            pendingEndorsements.some((r) => r.courseCode === sec.courseCode) ? 'Awaiting Endorsement' : 'Normal',
-          ])
-        : [['No department sections', '—', '—', '—']],
+      tableRows:
+        deptSections.length > 0
+          ? deptSections
+              .slice(0, 5)
+              .map((sec) => [
+                sec.courseCode,
+                sec.instructor || 'Unassigned',
+                `${sec.enrolled ?? 0}/${sec.capacity ?? 60}`,
+                pendingEndorsements.some((r) => r.courseCode === sec.courseCode) ? 'Awaiting Endorsement' : 'Normal',
+              ])
+          : [['No department sections', '—', '—', '—']],
       actions: [
         { label: 'Endorse Faculty Grades', view: 'results', tab: 'approval' },
         { label: 'Assign Section Instructors', view: 'results', tab: 'assignments' },
@@ -1608,9 +2009,21 @@ function getRoleInsightData({
         { label: 'Follow-up', value: Math.max(financeStats.total - financeStats.pending - financeStats.cleared, 0) || 1 },
       ],
       progress: [
-        { label: 'Daily clearance rate', value: financeStats.total > 0 ? Math.round((financeStats.cleared / financeStats.total) * 100) : 0, detail: `${financeStats.cleared} cleared of ${financeStats.total} records` },
-        { label: 'Registrar handoff', value: financeCleared ? 92 : financeStats.cleared > 0 ? 74 : 40, detail: 'Students ready for graduation workflow' },
-        { label: 'Exception review', value: financeStats.pending > 0 ? 58 : 90, detail: financeStats.pending > 0 ? `${financeStats.pending} accounts need review` : 'No pending exceptions' },
+        {
+          label: 'Daily clearance rate',
+          value: financeStats.total > 0 ? Math.round((financeStats.cleared / financeStats.total) * 100) : 0,
+          detail: `${financeStats.cleared} cleared of ${financeStats.total} records`,
+        },
+        {
+          label: 'Registrar handoff',
+          value: financeCleared ? 92 : financeStats.cleared > 0 ? 74 : 40,
+          detail: 'Students ready for graduation workflow',
+        },
+        {
+          label: 'Exception review',
+          value: financeStats.pending > 0 ? 58 : 90,
+          detail: financeStats.pending > 0 ? `${financeStats.pending} accounts need review` : 'No pending exceptions',
+        },
       ],
       tableHeaders: ['Queue', 'Count', 'Next action'],
       tableRows: [
@@ -1618,9 +2031,7 @@ function getRoleInsightData({
         ['Cleared accounts', financeStats.cleared, 'Registrar handoff'],
         ['Total in queue', financeStats.total, 'Monitor daily'],
       ],
-      actions: [
-        { label: 'Open clearance queue', view: 'graduation', tab: 'clearance' },
-      ],
+      actions: [{ label: 'Open clearance queue', view: 'graduation', tab: 'clearance' }],
       tasks,
     }
   }

@@ -610,3 +610,48 @@ type GradeBatchImportResult struct {
 	FailedCount  int      `json:"failedCount"`
 	Errors       []string `json:"errors"`
 }
+
+type PublicSlide struct {
+	ID          string `json:"id"`
+	Eyebrow     string `json:"eyebrow"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Image       string `json:"image"`
+	Alt         string `json:"alt"`
+}
+
+type PublicVideoChapter struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Duration string `json:"duration"`
+	SeekSec  int    `json:"seekSec"`
+	Summary  string `json:"summary"`
+}
+
+type PublicAnnouncement struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Date     string `json:"date"`
+	Title    string `json:"title"`
+	Summary  string `json:"summary"`
+}
+
+type PublicTuitionSchedule struct {
+	RatePerCredit   int    `json:"ratePerCredit"`
+	RegistrationFee int    `json:"registrationFee"`
+	TechFee         int    `json:"techFee"`
+	Currency        string `json:"currency"`
+}
+
+type PublicPortalContent struct {
+	FoundedYear          int                   `json:"foundedYear"`
+	FoundedEthiopianYear string                `json:"foundedEthiopianYear"`
+	GraduatedStudents    int                   `json:"graduatedStudents"`
+	CampusLocation       string                `json:"campusLocation"`
+	HistoryDocumentURL   string                `json:"historyDocumentUrl"`
+	VideoURL             string                `json:"videoUrl"`
+	TuitionSchedule      PublicTuitionSchedule `json:"tuitionSchedule"`
+	Slides               []PublicSlide         `json:"slides"`
+	VideoChapters        []PublicVideoChapter  `json:"videoChapters"`
+	Announcements        []PublicAnnouncement  `json:"announcements"`
+}

@@ -12,6 +12,7 @@ import { usePortal } from '../../context/usePortal'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { LanguageSelector } from '../../components/ui/LanguageSelector'
+import { PublicSidebar } from '../public/PublicLayout'
 import { useTranslation } from '../../lib/i18n'
 import './login-page.css'
 
@@ -63,27 +64,34 @@ export function LoginPage() {
       return
     }
 
-    navigate('/', { replace: true })
     const signedIn = await signIn(username, password)
-    if (!signedIn) {
-      setError(t('auth.invalidCredentials', 'Invalid username or password. Please try again.'))
-      setPassword('')
+    if (signedIn) {
+      navigate('/', { replace: true })
+      return
     }
+    setError(t('auth.invalidCredentials', 'Invalid username or password. Please try again.'))
+    setPassword('')
   }
 
   const isFormValid = username.trim().length >= 3 && password.length >= 6
 
   return (
-    <main className="login-page">
-      <a href="#login-form" className="skip-link">
-        Skip to login form
-      </a>
+    <div className="public-layout-shell">
+      <PublicSidebar
+        showSignInActive
+        topSlot={
+          <div className="login-language-selector">
+            <LanguageSelector variant="dropdown" showLabel />
+          </div>
+        }
+      />
 
-      <div className="login-language-selector">
-        <LanguageSelector variant="dropdown" showLabel />
-      </div>
+      <main className="login-page">
+        <a href="#login-form" className="skip-link">
+          Skip to login form
+        </a>
 
-      <section className="login-card" aria-labelledby="login-title">
+        <section className="login-card" aria-labelledby="login-title">
         <div className="login-glow" aria-hidden="true" />
 
         <div className="login-card-header">
@@ -189,6 +197,7 @@ export function LoginPage() {
           <p className="login-footer-meta">{t('auth.authorizedAccess', 'Authorized access only')} &middot; <a href="#help">{t('common.help', 'Need help?')}</a></p>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
   )
 }

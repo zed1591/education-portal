@@ -295,7 +295,7 @@ export async function readUsers(adminApi: APIRequestContext) {
 }
 
 export async function signIn(page: Page, credential: TestCredential) {
-  await page.goto('/')
+  await page.goto('/login')
   await usernameInput(page).fill(credential.username)
   await passwordInput(page).fill(credential.password)
   await page.getByRole('button', { name: /^sign in$/i }).click()

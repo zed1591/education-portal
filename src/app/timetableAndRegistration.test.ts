@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { getSubItemsForRole, navItems } from './navigation'
+import { getSubItemsForRole } from './navigation'
 
 const routes = readFileSync('services/api-gateway/internal/routes/routes.go', 'utf8')
 const memoryStore = readFileSync('services/api-gateway/internal/store/memory.go', 'utf8')

@@ -24,7 +24,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
     const errors = attachErrorListener(page)
 
     // 1. Visit Login page
-    await page.goto('/')
+    await page.goto('/login')
     await expect(page.locator('.login-card')).toBeVisible()
 
     // 2. Language dropdown toggle

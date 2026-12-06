@@ -20,7 +20,19 @@ function StatusItem({ done = false, label }: { done?: boolean; label: string }) 
 }
 
 export function GraduationPage() {
-  const { role, financeCleared, clearanceRowsData, financeQueueData, approveGraduationRecord, getTuitionStatement, recordTuitionPayment, loading } = usePortal()
+  const {
+    role,
+    financeCleared,
+    clearanceRowsData,
+    financeQueueData,
+    courseResultsData,
+    transcriptSummary,
+    studentProfile,
+    approveGraduationRecord,
+    getTuitionStatement,
+    recordTuitionPayment,
+    loading,
+  } = usePortal()
   const [searchParams] = useSearchParams()
   const activeSubView = searchParams.get('tab') || 'clearance'
   const [selectedGraduationStudent, setSelectedGraduationStudent] = useState('')
@@ -45,6 +57,16 @@ export function GraduationPage() {
   const approvalReady = ['Registrar Manager', 'Records Officer'].includes(role)
     ? Boolean(selectedStudentId)
     : financeCleared
+  const targetStudentId = role === 'Student' ? studentProfile.studentId : selectedStudentId
+  const targetPostedCredits = useMemo(() => {
+    if (role === 'Student' && transcriptSummary.credits > 0) return transcriptSummary.credits
+    return courseResultsData
+      .filter((r) => r.studentId === targetStudentId && r.status === 'Posted')
+      .reduce((sum, r) => sum + (r.credit || 0), 0)
+  }, [courseResultsData, role, targetStudentId, transcriptSummary.credits])
+  const pendingOfficeHolds = clearanceRowsData.filter((r) => !String(r[1]).toLowerCase().includes('cleared')).length
+  const hasAcademicCredits = targetPostedCredits > 0 || (role === 'Student' && transcriptSummary.credits > 0)
+  const noActiveHolds = role === 'Student' ? pendingOfficeHolds === 0 : approvalReady
 
   function handleFinalApproval() {
     void approveGraduationRecord(selectedStudentId || undefined)
@@ -175,8 +197,8 @@ export function GraduationPage() {
                 </div>
               )}
               <div className="status-timeline">
-                <StatusItem done label="Program requirement completed" />
-                <StatusItem done label="Transcript reviewed" />
+                <StatusItem done={hasAcademicCredits} label={hasAcademicCredits ? `Program credits recorded (${targetPostedCredits} cr)` : 'Program credits pending posted results'} />
+                <StatusItem done={noActiveHolds} label={noActiveHolds ? 'No active clearance holds' : `${pendingOfficeHolds || 1} clearance hold(s) pending`} />
                 <StatusItem done={approvalReady} label={approvalReady ? 'Finance clearance completed' : 'Finance clearance pending'} />
                 <StatusItem label={approvalReady ? 'Registrar can approve now' : 'Registrar final approval'} />
               </div>
@@ -194,8 +216,8 @@ export function GraduationPage() {
             <div className="panel">
               <PanelTitle icon={CheckCircle2} title="Registrar Decision Basis" />
               <DataTable headers={['Requirement', 'Status', 'Evidence']} rows={[
-                ['Program credits', 'Completed', 'Transcript reviewed'],
-                ['Academic standing', 'Eligible', 'No active holds'],
+                ['Program credits', hasAcademicCredits ? 'Recorded' : 'Pending', `${targetPostedCredits} posted credit(s)`],
+                ['Academic & office standing', noActiveHolds ? 'Eligible' : 'Hold active', noActiveHolds ? 'No active holds' : `${pendingOfficeHolds} pending office clearance(s)`],
                 ['Finance clearance', approvalReady ? 'Cleared' : 'Pending', approvalReady ? 'Finance office approval' : 'Awaiting clearance'],
               ]} />
             </div>

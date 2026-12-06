@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { ensureBaseAccounts, signIn, studentPassword } from './helpers'
+import { ensureBaseAccounts, signIn } from './helpers'
 
 let credentials: Map<string, { username: string; password: string; role: string }>
 
@@ -19,7 +19,7 @@ test.describe('Public Document Verification & QR Code Integration', () => {
   })
 
   test('2. Public link from Login page navigates directly to /verify', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/login')
 
     const verifyLink = page.getByRole('button', { name: /verify official document/i })
     await expect(verifyLink).toBeVisible()
@@ -36,7 +36,7 @@ test.describe('Public Document Verification & QR Code Integration', () => {
     const studentPage = await browser.newPage()
     const officerPage = await browser.newPage()
 
-    let verificationCode = ''
+    let verificationCode: string
 
     try {
       // Step A: Student requests transcript if none pending

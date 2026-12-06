@@ -73,6 +73,7 @@ type MemoryStore struct {
 	paymentsByStudent     map[string][]domain.PaymentTransaction
 	allPayments           []domain.PaymentTransaction
 	nextPaymentNumber     int
+	publicContent         domain.PublicPortalContent
 }
 
 func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword string) (*MemoryStore, error) {
@@ -113,6 +114,7 @@ func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword stri
 		paymentsByStudent:     map[string][]domain.PaymentTransaction{},
 		allPayments:           []domain.PaymentTransaction{},
 		nextPaymentNumber:     1001,
+		publicContent:         DefaultPublicPortalContent(),
 	}
 
 	var idBytes [16]byte

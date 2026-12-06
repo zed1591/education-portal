@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -25,6 +26,7 @@ type Handler struct {
 	store         store.Store
 	tokens        *auth.TokenService
 	secureCookies bool
+	projectRoot   string
 }
 
 var (
@@ -39,7 +41,13 @@ var (
 const refreshCookieName = "trustnil.refreshToken"
 
 func New(store store.Store, tokens *auth.TokenService, secureCookies bool) *Handler {
-	return &Handler{store: store, tokens: tokens, secureCookies: secureCookies}
+	return &Handler{store: store, tokens: tokens, secureCookies: secureCookies, projectRoot: "."}
+}
+
+func (h *Handler) SetProjectRoot(root string) {
+	if strings.TrimSpace(root) != "" {
+		h.projectRoot = root
+	}
 }
 
 func (h *Handler) audit(c *gin.Context, action, entityType, entityID, status string) {
@@ -49,6 +57,77 @@ func (h *Handler) audit(c *gin.Context, action, entityType, entityID, status str
 
 func (h *Handler) Health(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "trustnil-api-gateway"})
+}
+
+func (h *Handler) PublicOverview(c *gin.Context) {
+	units := h.store.AcademicUnits()
+	options := h.store.PlacementOptions()
+	courses := h.store.CourseCatalog()
+	years := h.store.AcademicYears()
+	settings := h.store.AdmissionSettings()
+	content := h.store.PublicContent()
+
+	c.JSON(http.StatusOK, gin.H{
+		"academicUnits":        units,
+		"placementOptions":     options,
+		"courseCatalog":        courses,
+		"academicYears":        years,
+		"admissionSettings":    settings,
+		"requiredDocuments":    store.RequiredAdmissionDocuments,
+		"foundedYear":          content.FoundedYear,
+		"foundedEthiopianYear": content.FoundedEthiopianYear,
+		"graduatedStudents":    content.GraduatedStudents,
+		"campusLocation":       content.CampusLocation,
+		"historyDocumentUrl":   content.HistoryDocumentURL,
+		"videoUrl":             content.VideoURL,
+		"tuitionSchedule":      content.TuitionSchedule,
+		"slides":               content.Slides,
+		"videoChapters":        content.VideoChapters,
+		"announcements":        content.Announcements,
+	})
+}
+
+type publicInquiryRequest struct {
+	FullName         string `json:"fullName"`
+	Email            string `json:"email"`
+	Phone            string `json:"phone"`
+	PreferredProgram string `json:"preferredProgram"`
+	AdmissionType    string `json:"admissionType"`
+	Notes            string `json:"notes"`
+}
+
+func (h *Handler) SubmitPublicInquiry(c *gin.Context) {
+	var req publicInquiryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid inquiry payload"})
+		return
+	}
+	req.FullName = strings.TrimSpace(req.FullName)
+	req.Email = strings.TrimSpace(req.Email)
+	req.Phone = strings.TrimSpace(req.Phone)
+	req.PreferredProgram = strings.TrimSpace(req.PreferredProgram)
+	req.AdmissionType = strings.TrimSpace(req.AdmissionType)
+	if req.FullName == "" || !emailPattern.MatchString(req.Email) || req.PreferredProgram == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "full name, valid email, and preferred program are required"})
+		return
+	}
+
+	var idBytes [3]byte
+	_, _ = rand.Read(idBytes[:])
+	inquiryID := "INQ-2026-" + strings.ToUpper(hex.EncodeToString(idBytes[:]))
+	h.store.AppendAudit(
+		domain.User{Username: "public.applicant", FullName: req.FullName, Role: domain.RoleAdmissionOfficer},
+		fmt.Sprintf("Public admission inquiry submitted by %s (%s) for %s", req.FullName, req.Email, req.PreferredProgram),
+		"public_inquiry",
+		inquiryID,
+		"Received",
+	)
+	c.JSON(http.StatusCreated, gin.H{
+		"inquiryId":   inquiryID,
+		"status":      "Received",
+		"submittedAt": time.Now().Format("2006-01-02 15:04"),
+		"message":     "Your admission inquiry has been logged with the Admissions Office.",
+	})
 }
 
 func (h *Handler) Login(c *gin.Context) {

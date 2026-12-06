@@ -18,6 +18,8 @@ const gradeOptions = ['', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F']
 export function CourseResultsPage() {
   const {
     role,
+    currentUser,
+    systemSettingsData,
     courseCatalogData,
     courseSectionsData,
     courseResultsData,
@@ -98,24 +100,23 @@ export function CourseResultsPage() {
     () => studentRowsData.map((row) => `${row[0]}|${row[1]}|${row[2]}|${row[3]}`),
     [studentRowsData],
   )
-  const selectedSectionCourse = useMemo(
-    () => {
-      const [code, title, department, yearLevel, semester] = sectionDraft.course.split('|')
-      return { code, title, department, yearLevel, semester }
-    },
-    [sectionDraft.course],
-  )
   const sectionOptions = useMemo(
     () => courseSectionsData.map((section) => `${section.id}|${section.courseCode} ${section.sectionCode}|${section.course}|${section.department}|${section.enrolled}/${section.capacity}`),
     [courseSectionsData],
   )
-  const assignmentInstructors = useMemo(() => {
-    const entries = new Map<string, string>()
+  const allInstructors = useMemo(() => {
+    const entries = new Map<string, { value: string; label: string; department: string }>()
     staffRowsData
-      .filter((row) => row[3] === 'Instructor' && (!selectedSectionCourse.department || row[4] === selectedSectionCourse.department || row[4] === 'Institutional'))
-      .forEach((row) => entries.set(String(row[0]), `${row[1]} (${row[0]})`))
-    return Array.from(entries, ([value, label]) => `${value}|${label}`)
-  }, [selectedSectionCourse.department, staffRowsData])
+      .filter((row) => row[3] === 'Instructor')
+      .forEach((row) =>
+        entries.set(String(row[0]), {
+          value: String(row[0]),
+          label: `${row[1]} (${row[0]})`,
+          department: String(row[4] || 'Institutional'),
+        }),
+      )
+    return Array.from(entries.values())
+  }, [staffRowsData])
 
   const visibleResults = useMemo(() => {
     const rows = courseResultsData.map(resultToRow)
@@ -156,7 +157,17 @@ export function CourseResultsPage() {
       show('Select a grade before submitting.', 'warning')
       return
     }
-    await runResultAction(result.id, () => submitCourseResult(result.id))
+    if (!gradeOptions.includes(grade)) {
+      show('Select a valid letter grade.', 'warning')
+      return
+    }
+    await runResultAction(result.id, async () => {
+      if (grade !== result.grade) {
+        const saved = await updateCourseResultGrade(result.id, grade)
+        if (!saved) return false
+      }
+      return await submitCourseResult(result.id)
+    })
   }
 
   async function runResultAction(resultId: string, action: () => Promise<boolean>) {
@@ -233,17 +244,19 @@ export function CourseResultsPage() {
 
   const timetableSections = useMemo(() => {
     if (role === 'Student') {
-      const enrolled = courseSectionsData.filter((sec) => enrolledSectionIds.includes(sec.id))
-      return enrolled.length > 0 ? enrolled : courseSectionsData
+      return courseSectionsData.filter((sec) => enrolledSectionIds.includes(sec.id))
     }
     if (role === 'Instructor') {
       const mine = courseSectionsData.filter(
-        (sec) => sec.instructorUserId === studentProfile.studentId || sec.instructor.toLowerCase().includes('instructor'),
+        (sec) =>
+          (currentUser?.id && sec.instructorUserId === currentUser.id) ||
+          (currentUser?.username && sec.instructorUserId === currentUser.username) ||
+          (currentUser?.fullName && sec.instructor === currentUser.fullName),
       )
-      return mine.length > 0 ? mine : courseSectionsData
+      return mine
     }
     return courseSectionsData
-  }, [role, courseSectionsData, enrolledSectionIds, studentProfile.studentId])
+  }, [role, courseSectionsData, enrolledSectionIds, currentUser])
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
@@ -602,7 +615,7 @@ export function CourseResultsPage() {
           </div>
           <SectionSetupTable
             sections={courseSectionsData}
-            instructorOptions={assignmentInstructors}
+            allInstructors={allInstructors}
             onAssign={(section, instructor) => assignSectionInstructor(section.id, instructor.split('|')[0])}
             onSelectSectionForEnrollment={(section) => {
               const opt = sectionOptions.find((o) => o.startsWith(section.id + '|'))
@@ -753,6 +766,7 @@ export function CourseResultsPage() {
           courseSections={courseSectionsData}
           courseResults={courseResultsData}
           courseCatalog={courseCatalogData}
+          academicYear={systemSettingsData?.academicYear}
           onEnrollSection={async (sectionId) => {
             return await enrollStudentInSection(sectionId, studentProfile.studentId)
           }}
@@ -877,13 +891,13 @@ function StatusMetric({ label, value, tone }: { label: string; value: number; to
 
 function SectionSetupTable({
   sections,
-  instructorOptions,
+  allInstructors,
   onAssign,
   onSelectSectionForEnrollment,
   loading,
 }: {
   sections: CourseSection[]
-  instructorOptions: string[]
+  allInstructors: { value: string; label: string; department: string }[]
   onAssign: (section: CourseSection, instructor: string) => void
   onSelectSectionForEnrollment?: (section: CourseSection) => void
   loading: boolean
@@ -910,54 +924,60 @@ function SectionSetupTable({
           </tr>
         </thead>
         <tbody>
-          {sections.map((section) => (
-            <tr key={section.id}>
-              <td>
-                <strong>{section.courseCode} - {section.sectionCode}</strong>
-                <span>{section.course}</span>
-              </td>
-              <td>{section.department}</td>
-              <td>{section.yearLevel}</td>
-              <td>
-                <span className="text-xs">
-                  {section.days?.length ? `${section.days.join('/')} ${section.startTime || ''}-${section.endTime || ''}` : 'TBA'}
-                  {section.room ? ` (${section.room})` : ''}
-                </span>
-              </td>
-              <td>{section.instructor || 'Not assigned'}</td>
-              <td>{section.enrolled}/{section.capacity}</td>
-              <td><span className={`status-pill status-${String(section.status).toLowerCase()}`}>{section.status}</span></td>
-              <td>
-                <div className="button-row">
-                  <Select
-                    label="Instructor"
-                    value={selected[section.id] ?? ''}
-                    options={['', ...instructorOptions]}
-                    getOptionLabel={(option) => option ? option.split('|')[1] : 'Select instructor'}
-                    onChange={(event) => setSelected((prev) => ({ ...prev, [section.id]: event.target.value }))}
-                  />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => onAssign(section, selected[section.id] ?? '')}
-                    disabled={loading || !selected[section.id]}
-                  >
-                    Assign
-                  </Button>
-                  {onSelectSectionForEnrollment && (
+          {sections.map((section) => {
+            const matching = allInstructors.filter(
+              (inst) => !section.department || inst.department === section.department || inst.department === 'Institutional',
+            )
+            const rowInstructors = (matching.length > 0 ? matching : allInstructors).map((inst) => `${inst.value}|${inst.label}`)
+            return (
+              <tr key={section.id}>
+                <td>
+                  <strong>{section.courseCode} - {section.sectionCode}</strong>
+                  <span>{section.course}</span>
+                </td>
+                <td>{section.department}</td>
+                <td>{section.yearLevel}</td>
+                <td>
+                  <span className="text-xs">
+                    {section.days?.length ? `${section.days.join('/')} ${section.startTime || ''}-${section.endTime || ''}` : 'TBA'}
+                    {section.room ? ` (${section.room})` : ''}
+                  </span>
+                </td>
+                <td>{section.instructor || 'Not assigned'}</td>
+                <td>{section.enrolled}/{section.capacity}</td>
+                <td><span className={`status-pill status-${String(section.status).toLowerCase()}`}>{section.status}</span></td>
+                <td>
+                  <div className="button-row">
+                    <Select
+                      label="Instructor"
+                      value={selected[section.id] ?? ''}
+                      options={['', ...rowInstructors]}
+                      getOptionLabel={(option) => option ? option.split('|')[1] : 'Select instructor'}
+                      onChange={(event) => setSelected((prev) => ({ ...prev, [section.id]: event.target.value }))}
+                    />
                     <Button
                       size="sm"
-                      variant="outline"
-                      icon={<UserPlus size={14} />}
-                      onClick={() => onSelectSectionForEnrollment(section)}
+                      variant="secondary"
+                      onClick={() => onAssign(section, selected[section.id] ?? '')}
+                      disabled={loading || !selected[section.id]}
                     >
-                      Enroll
+                      Assign
                     </Button>
-                  )}
-                </div>
-              </td>
-            </tr>
-          ))}
+                    {onSelectSectionForEnrollment && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        icon={<UserPlus size={14} />}
+                        onClick={() => onSelectSectionForEnrollment(section)}
+                      >
+                        Enroll
+                      </Button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

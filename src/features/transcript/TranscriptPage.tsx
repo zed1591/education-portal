@@ -17,6 +17,8 @@ export function TranscriptPage() {
     transcriptRequestsData,
     issuedDocumentsData,
     studentProfile,
+    studentProfilesData,
+    courseResultsData,
     approveTranscriptRequest,
     issueTranscriptDocument,
     downloadIssuedDocument,
@@ -25,12 +27,90 @@ export function TranscriptPage() {
     apiConnected,
     loading,
   } = usePortal()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const activeSubView = searchParams.get('tab') || 'request'
   const [selectedDocumentId, setSelectedDocumentId] = useState('')
   const [targetProcessRequestId, setTargetProcessRequestId] = useState('')
+  const [selectedPreviewStudentId, setSelectedPreviewStudentId] = useState('')
   const ref = useFocusMain()
+
+  const urlStudentId = searchParams.get('studentId') || ''
+  const previewStudentId =
+    role === 'Student'
+      ? studentProfile.studentId
+      : selectedPreviewStudentId || urlStudentId || studentProfilesData[0]?.studentId || transcriptRequestsData[0]?.studentId || ''
+
+  const previewRecord = useMemo(() => {
+    if (role === 'Student') {
+      return {
+        summary: transcriptSummary,
+        semesters: semestersData,
+        approved: transcriptApproved,
+      }
+    }
+    const profile = studentProfilesData.find((p) => p.studentId === previewStudentId)
+    const studentCourses = courseResultsData.filter(
+      (r) => r.studentId === previewStudentId && r.status === 'Posted',
+    )
+    const grouped = new Map<string, typeof studentCourses>()
+    studentCourses.forEach((course) => {
+      const semLabel = course.semester || 'Current Term'
+      const list = grouped.get(semLabel) ?? []
+      list.push(course)
+      grouped.set(semLabel, list)
+    })
+
+    let totalCredits = 0
+    let totalQualityPoints = 0
+    const semesters = Array.from(grouped.entries()).map(([label, list]) => {
+      let semCredits = 0
+      let semPoints = 0
+      const courses: [string, string, number, string][] = list.map((item) => {
+        const cr = item.credit || 0
+        if (item.grade && cr > 0) {
+          semCredits += cr
+          semPoints += (item.gradePoint || 0) * cr
+        }
+        return [item.courseCode, item.course, cr, item.grade || 'Pending']
+      })
+      totalCredits += semCredits
+      totalQualityPoints += semPoints
+      return {
+        label,
+        gpa: semCredits > 0 ? (semPoints / semCredits).toFixed(2) : '0.00',
+        courses,
+      }
+    })
+
+    const matchingReq = transcriptRequestsData.find((r) => r.studentId === previewStudentId)
+    const approved =
+      Boolean(matchingReq && String(matchingReq.status).toLowerCase().includes('approved')) ||
+      issuedDocumentsData.some((doc) => doc.studentId === previewStudentId)
+
+    return {
+      summary: {
+        student: profile?.fullName || matchingReq?.student || 'Select student',
+        studentId: profile?.studentId || previewStudentId || '—',
+        program: profile?.program || profile?.department || '—',
+        status: approved ? 'Approved for print' : matchingReq?.status || (semesters.length > 0 ? 'Official record ready' : 'No posted results yet'),
+        cgpa: totalCredits > 0 ? (totalQualityPoints / totalCredits).toFixed(2) : '0.00',
+        credits: totalCredits,
+      },
+      semesters,
+      approved,
+    }
+  }, [
+    courseResultsData,
+    issuedDocumentsData,
+    previewStudentId,
+    role,
+    semestersData,
+    studentProfilesData,
+    transcriptApproved,
+    transcriptRequestsData,
+    transcriptSummary,
+  ])
 
   const pendingRequests = useMemo(
     () => transcriptRequestsData.filter((r) => String(r.status).toLowerCase().includes('pending')),
@@ -314,23 +394,42 @@ export function TranscriptPage() {
             <h2>MudayHub Portal Transcript</h2>
           </div>
           <div className="button-row flex-wrap">
+            {role !== 'Student' && studentProfilesData.length > 0 && (
+              <label className="compact-select-label no-print">
+                Student
+                <select
+                  value={previewStudentId}
+                  onChange={(event) => {
+                    const nextId = event.target.value
+                    setSelectedPreviewStudentId(nextId)
+                    setSearchParams({ tab: 'preview', studentId: nextId })
+                  }}
+                >
+                  {studentProfilesData.map((student) => (
+                    <option key={student.studentId} value={student.studentId}>
+                      {student.studentId} — {student.fullName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate('/records?tab=summary&studentId=' + encodeURIComponent(searchParams.get('studentId') || transcriptSummary.studentId))}
+              onClick={() => navigate('/records?tab=summary&studentId=' + encodeURIComponent(previewRecord.summary.studentId))}
             >
               Academic summary
             </Button>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate('/records?tab=profile&studentId=' + encodeURIComponent(searchParams.get('studentId') || transcriptSummary.studentId))}
+              onClick={() => navigate('/records?tab=profile&studentId=' + encodeURIComponent(previewRecord.summary.studentId))}
             >
               Profile view
             </Button>
             {['Registrar Manager', 'Records Officer'].includes(role) && (
-              <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={approveTranscript} disabled={transcriptApproved}>
-                {transcriptApproved ? 'Approved' : 'Approve'}
+              <Button variant="secondary" icon={<FileCheck2 size={18} />} onClick={approveTranscript} disabled={previewRecord.approved || !pendingTranscriptRequest}>
+                {previewRecord.approved ? 'Approved' : 'Approve'}
               </Button>
             )}
             <Button variant="primary" icon={<Printer size={18} />} onClick={() => window.print()}>
@@ -340,27 +439,31 @@ export function TranscriptPage() {
         </div>
 
         <div className="transcript-info">
-          <span>Student: {transcriptSummary.student}</span>
-          <span>ID: {transcriptSummary.studentId}</span>
-          <span>Program: {transcriptSummary.program}</span>
-          <span>Status: {transcriptApproved ? 'Approved for print' : transcriptSummary.status}</span>
+          <span>Student: {previewRecord.summary.student}</span>
+          <span>ID: {previewRecord.summary.studentId}</span>
+          <span>Program: {previewRecord.summary.program}</span>
+          <span>Status: {previewRecord.approved ? 'Approved for print' : previewRecord.summary.status}</span>
         </div>
 
-        {semestersData.map((semester) => (
-          <div className="semester-block" key={semester.label}>
-            <div className="semester-title">
-              <strong>{semester.label}</strong>
-              <span>Semester GPA {semester.gpa}</span>
+        {previewRecord.semesters.length === 0 ? (
+          <p className="text-muted py-4">No posted semester courses are available for this student yet.</p>
+        ) : (
+          previewRecord.semesters.map((semester) => (
+            <div className="semester-block" key={semester.label}>
+              <div className="semester-title">
+                <strong>{semester.label}</strong>
+                <span>Semester GPA {semester.gpa}</span>
+              </div>
+              <DataTable headers={['Code', 'Course', 'Credit', 'Grade']} rows={semester.courses} />
             </div>
-            <DataTable headers={['Code', 'Course', 'Credit', 'Grade']} rows={semester.courses} />
-          </div>
-        ))}
+          ))
+        )}
 
         <div className="transcript-summary">
           <span>CGPA</span>
-          <strong>{transcriptSummary.cgpa}</strong>
+          <strong>{previewRecord.summary.cgpa}</strong>
           <span>Total credits</span>
-          <strong>{transcriptSummary.credits}</strong>
+          <strong>{previewRecord.summary.credits}</strong>
         </div>
 
         <div className="signature-row items-center">

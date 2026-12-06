@@ -26,6 +26,7 @@ interface CourseRegistrationWorkbenchProps {
   courseSections: CourseSection[]
   courseResults: CourseResult[]
   courseCatalog: CourseCatalogItem[]
+  academicYear?: string
   onEnrollSection: (sectionId: string) => Promise<boolean>
   onDropSection: (sectionId: string, reason?: string) => Promise<boolean>
   loading?: boolean
@@ -55,7 +56,7 @@ export function CourseRegistrationWorkbench({
   studentProfile,
   courseSections,
   courseResults,
-  courseCatalog: _courseCatalog,
+  academicYear,
   onEnrollSection,
   onDropSection,
   loading = false,
@@ -109,7 +110,7 @@ export function CourseRegistrationWorkbench({
           fontSize: 12,
           lineColor: '#1e293b',
         })
-      } catch (e) {
+      } catch {
         // Barcode fallback
       }
     }
@@ -174,7 +175,10 @@ export function CourseRegistrationWorkbench({
           <div>
             <div className="flex items-center gap-2">
               <span className="badge-pill active">Registration Open</span>
-              <span className="text-xs text-muted">Term: 2026/2027 Year 2, Semester 1</span>
+              <span className="text-xs text-muted">
+                Term: {academicYear || 'Active Year'} · {studentProfile.yearLevel || 'Current Year'}
+                {courseSections[0]?.semester ? ` · ${courseSections[0].semester}` : ''}
+              </span>
             </div>
             <h2 className="text-xl font-bold text-ink mt-1">Course Self-Registration Workbench</h2>
             <p className="text-sm text-muted">

@@ -50,6 +50,7 @@ import {
   type ApiNotification,
   type ApiPlacementRanking,
   type ApiOwnProfileUpdateRequest,
+  type ApiPublicPortalContent,
   type ApiStaffRecord,
   type ApiStudentProfile,
   type ApiStudentIDCard,
@@ -198,7 +199,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setNotificationsData((notifications ?? []).map(toNotification))
 
     if (activeRole === 'Student') {
-      const [profile, placement, transcript, graduation, admission, requests, documents, history, courseResults, registrations] = await Promise.all([
+      const [profile, placement, transcript, graduation, admission, requests, documents, history, courseResults, registrations, sections, catalog, idCards] = await Promise.all([
         client.studentProfile(),
         client.studentPlacement(),
         client.studentTranscript(),
@@ -209,6 +210,9 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         client.studentAcademicHistory(),
         client.courseResults(),
         client.registrations(),
+        client.courseSections().catch(() => [] as ApiCourseSection[]),
+        client.courseCatalog().catch(() => [] as CourseCatalogItem[]),
+        client.studentIDCards().catch(() => [] as ApiStudentIDCard[]),
       ])
       setStudentProfile(profile)
       setStudentProfilesData(profile ? [profile] : [])
@@ -232,10 +236,13 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setAcademicHistoryData(toHistoryRows(history ?? []))
       setCourseResultsData((courseResults ?? []).map(toCourseResult))
       setRegistrationsData((registrations ?? []).map(toSemesterRegistration))
+      setCourseSectionsData((sections ?? []).map(toCourseSection))
+      setCourseCatalogData(catalog ?? [])
+      setStudentIDCardsData((idCards ?? []).map(toStudentIDCard))
     }
 
     if (activeRole === 'Registrar Manager') {
-      const [studentProfiles, staffRecords, requests, issuedDocuments, clearances, rankings, applications, documents, settings, courses, sections, instructors, courseResults, registrations] = await Promise.all([
+      const [studentProfiles, staffRecords, requests, issuedDocuments, clearances, rankings, applications, documents, settings, courses, sections, instructors, courseResults, registrations, idRequests] = await Promise.all([
         client.registrarStudents(),
         client.registrarStaff(),
         client.transcriptRequests(),
@@ -250,6 +257,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         client.instructors(),
         client.courseResults(),
         client.registrations(),
+        client.registrarStudentIDRequests().catch(() => [] as ApiStudentIDCard[]),
       ])
       setStudentProfilesData(studentProfiles)
       setStudentRowsData(studentProfiles.map(toStudentRow))
@@ -267,6 +275,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setCourseSectionsData(sections.map(toCourseSection))
       setCourseResultsData(courseResults.map(toCourseResult))
       setRegistrationsData(registrations.map(toSemesterRegistration))
+      setStudentIDRequestsData((idRequests ?? []).map(toStudentIDCard))
       if (applications[0]) applyAdmissionState(applications[0])
     }
 
@@ -304,13 +313,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
 
     if (activeRole === 'Records Officer') {
-      const [studentProfiles, requests, issuedDocuments, courseResults, registrations, clearances] = await Promise.all([
+      const [studentProfiles, requests, issuedDocuments, courseResults, registrations, clearances, idRequests] = await Promise.all([
         client.registrarStudents(),
         client.transcriptRequests(),
         client.issuedDocuments(),
         client.courseResults(),
         client.registrations(),
         client.financeClearance(),
+        client.registrarStudentIDRequests().catch(() => [] as ApiStudentIDCard[]),
       ])
       setStudentProfilesData(studentProfiles)
       setStudentRowsData(studentProfiles.map(toStudentRow))
@@ -321,6 +331,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setRegistrationsData(registrations.map(toSemesterRegistration))
       setFinanceQueueData(clearances.map(toFinanceRow))
       setFinanceCleared(clearances.some((item) => String(item.status).toLowerCase().includes('cleared')))
+      setStudentIDRequestsData((idRequests ?? []).map(toStudentIDCard))
     }
 
     if (activeRole === 'Department Head') {
@@ -346,8 +357,12 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
 
     if (activeRole === 'Instructor') {
-      const courseResults = await client.courseResults()
+      const [courseResults, sections] = await Promise.all([
+        client.courseResults(),
+        client.courseSections().catch(() => [] as ApiCourseSection[]),
+      ])
       setCourseResultsData(courseResults.map(toCourseResult))
+      setCourseSectionsData((sections ?? []).map(toCourseSection))
     }
 
     if (activeRole === 'Finance Officer') {
@@ -449,7 +464,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     void createApiClient(() => accessToken).logout().catch(() => undefined)
-    window.history.replaceState(null, '', '/')
+    window.history.replaceState(null, '', '/login')
     setIsSignedIn(false)
     setAccessToken(null)
     setCurrentUser(null)
@@ -540,7 +555,9 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       if (accessToken) {
         const client = createApiClient(() => accessToken)
         await client.createDepartment({ academicUnit: unitName, name: normalizedDepartment })
-        setAcademicUnitsData((await client.academicUnits()).map(toAcademicUnit))
+        const [units, options] = await Promise.all([client.academicUnits(), client.placementOptions()])
+        setAcademicUnitsData(units.map(toAcademicUnit))
+        setPlacementOptionsData(options)
       } else {
         let updated = false
         setAcademicUnitsData((prev) => prev.map((unit) => {
@@ -577,8 +594,11 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     try {
       if (accessToken) {
-        await createApiClient(() => accessToken).createProgram(normalized)
-        setAcademicUnitsData((await createApiClient(() => accessToken).academicUnits()).map(toAcademicUnit))
+        const client = createApiClient(() => accessToken)
+        await client.createProgram(normalized)
+        const [units, options] = await Promise.all([client.academicUnits(), client.placementOptions()])
+        setAcademicUnitsData(units.map(toAcademicUnit))
+        setPlacementOptionsData(options)
       } else {
         setAcademicUnitsData((prev) => prev.map((unit, index) => index === 0 ? { ...unit, programs: unit.programs + 1 } : unit))
       }
@@ -587,6 +607,42 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Program could not be registered.', 'error')
       return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const updatePublicPortalContent = useCallback(async (payload: ApiPublicPortalContent) => {
+    if (!accessToken) {
+      show('Sign in as Registrar Manager to update public portal content.', 'warning')
+      return null
+    }
+    setLoading(true)
+    try {
+      const updated = await createApiClient(() => accessToken).updatePublicContent(payload)
+      show('Public portal content saved.', 'success')
+      return updated
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Unable to save public portal content.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const uploadPublicPortalMedia = useCallback(async (file: File) => {
+    if (!accessToken) {
+      show('Sign in as Registrar Manager to upload media files.', 'warning')
+      return null
+    }
+    setLoading(true)
+    try {
+      const res = await createApiClient(() => accessToken).uploadPublicMedia(file)
+      show(`Uploaded ${file.name}.`, 'success')
+      return res.url
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Unable to upload media file.', 'error')
+      return null
     } finally {
       setLoading(false)
     }
@@ -1990,6 +2046,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         registerAcademicUnit,
         registerDepartment,
         registerProgram,
+        updatePublicPortalContent,
+        uploadPublicPortalMedia,
         createAcademicYear,
         activateAcademicYear,
         sidebarOpen, setSidebarOpen,

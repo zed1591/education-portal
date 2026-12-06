@@ -60,6 +60,7 @@ export const navItems: NavItem[] = [
     subItems: [
       { id: 'units', label: 'Academic Units' },
       { id: 'curriculum', label: 'Curriculum', roles: ['Registrar Manager', 'Registration Officer', 'Department Head'] },
+      { id: 'public-content', label: 'Public Portal & Media', roles: ['Registrar Manager'] },
     ]
   },
   { 

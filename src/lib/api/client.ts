@@ -6,6 +6,16 @@ import type {
 } from '../../types'
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api'
+
+export function resolveApiAssetUrl(pathOrUrl: string): string {
+  const value = pathOrUrl.trim()
+  if (!value) return ''
+  if (value.startsWith('/api/')) {
+    const apiRoot = API_BASE_URL.replace(/\/api\/?$/, '')
+    return `${apiRoot}${value}`
+  }
+  return value
+}
 let csrfToken: string | null = null
 
 export class ApiError extends Error {
@@ -439,10 +449,96 @@ export type ApiGraduationRecord = {
   registrarApproved: boolean
 }
 
+export type ApiPublicAnnouncement = {
+  id: string
+  category: string
+  date: string
+  title: string
+  summary: string
+}
+
+export type ApiPublicSlide = {
+  id: string
+  eyebrow: string
+  title: string
+  description: string
+  image: string
+  alt: string
+}
+
+export type ApiPublicVideoChapter = {
+  id: string
+  title: string
+  duration: string
+  seekSec: number
+  summary: string
+}
+
+export type ApiPublicTuitionSchedule = {
+  ratePerCredit: number
+  registrationFee: number
+  techFee: number
+  currency: string
+}
+
+export type ApiPublicPortalContent = {
+  foundedYear: number
+  foundedEthiopianYear: string
+  graduatedStudents: number
+  campusLocation: string
+  historyDocumentUrl: string
+  videoUrl: string
+  tuitionSchedule: ApiPublicTuitionSchedule
+  slides: ApiPublicSlide[]
+  videoChapters: ApiPublicVideoChapter[]
+  announcements: ApiPublicAnnouncement[]
+}
+
+export type ApiPublicInquiryRequest = {
+  fullName: string
+  email: string
+  phone: string
+  preferredProgram: string
+  admissionType: string
+  notes?: string
+}
+
+export type ApiPublicInquiryResponse = {
+  inquiryId: string
+  status: string
+  submittedAt: string
+  message: string
+}
+
+export type ApiPublicOverview = {
+  academicUnits: ApiAcademicUnit[]
+  placementOptions: ApiPlacementOption[]
+  courseCatalog: ApiCourseCatalogItem[]
+  academicYears: ApiAcademicYear[]
+  admissionSettings: ApiAdmissionSettings
+  requiredDocuments: string[]
+  foundedYear?: number
+  foundedEthiopianYear?: string
+  graduatedStudents?: number
+  campusLocation?: string
+  historyDocumentUrl?: string
+  videoUrl?: string
+  tuitionSchedule?: ApiPublicTuitionSchedule
+  slides?: ApiPublicSlide[]
+  videoChapters?: ApiPublicVideoChapter[]
+  announcements?: ApiPublicAnnouncement[]
+}
+
 export type ApiClient = ReturnType<typeof createApiClient>
 
 export function createApiClient(getToken: () => string | null = () => null) {
   return {
+    publicOverview: () => request<ApiPublicOverview>('/public/overview'),
+    submitPublicInquiry: (payload: ApiPublicInquiryRequest) =>
+      request<ApiPublicInquiryResponse>('/public/inquiries', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
     login: (username: string, password: string) =>
       request<LoginResponse>('/auth/login', {
         method: 'POST',
@@ -532,6 +628,17 @@ export function createApiClient(getToken: () => string | null = () => null) {
         token: getToken(),
         body: JSON.stringify(payload),
       }),
+    updatePublicContent: (payload: ApiPublicPortalContent) =>
+      request<ApiPublicPortalContent>('/registrar/public-content', {
+        method: 'PUT',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    uploadPublicMedia: (file: File) => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      return requestMultipart<{ url: string; fileName: string }>('/registrar/public-content/media', form, getToken())
+    },
     studentTranscript: () => request<ApiTranscript>('/student/transcript', { token: getToken() }),
     studentTranscriptRequests: () => request<ApiTranscriptRequest[]>('/student/transcript/requests', { token: getToken() }),
     createTranscriptRequest: (type = 'Official') =>

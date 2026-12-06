@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import {
   ShieldCheck,
@@ -8,18 +8,17 @@ import {
   Printer,
   Copy,
   Check,
-  ArrowLeft,
   Building2,
   FileCheck2,
   Award,
   Calendar,
   User,
-  GraduationCap,
   ExternalLink,
 } from 'lucide-react'
 import { createApiClient, type ApiIssuedDocument } from '../../lib/api/client'
 import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { Button } from '../../components/ui/Button'
+import { PublicLayout } from '../public/PublicLayout'
 
 export function DocumentVerificationPage() {
   const { code: routeCode } = useParams<{ code?: string }>()
@@ -35,9 +34,7 @@ export function DocumentVerificationPage() {
   const [copied, setCopied] = useState(false)
   const [downloading, setDownloading] = useState(false)
 
-  const client = createApiClient()
-
-  async function handleVerify(codeToVerify: string) {
+  const handleVerify = useCallback(async (codeToVerify: string) => {
     const trimmed = codeToVerify.trim()
     if (!trimmed) return
 
@@ -47,7 +44,7 @@ export function DocumentVerificationPage() {
     setSearchedCode(trimmed)
 
     try {
-      const doc = await client.verifyIssuedDocument(trimmed)
+      const doc = await createApiClient().verifyIssuedDocument(trimmed)
       setVerifiedDoc(doc)
     } catch {
       setErrorMessage(
@@ -56,14 +53,20 @@ export function DocumentVerificationPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    if (initialCode) {
+    if (!initialCode) return undefined
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (cancelled) return
       setInputCode(initialCode)
       void handleVerify(initialCode)
+    })
+    return () => {
+      cancelled = true
     }
-  }, [initialCode])
+  }, [initialCode, handleVerify])
 
   function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -84,7 +87,7 @@ export function DocumentVerificationPage() {
     if (!verifiedDoc?.verificationCode) return
     setDownloading(true)
     try {
-      const blob = await client.downloadVerifiedPdf(verifiedDoc.verificationCode)
+      const blob = await createApiClient().downloadVerifiedPdf(verifiedDoc.verificationCode)
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -105,36 +108,8 @@ export function DocumentVerificationPage() {
     : ''
 
   return (
-    <div className="verify-portal-shell">
-      {/* Top University Brand Bar */}
-      <header className="verify-portal-header">
-        <div className="verify-header-inner">
-          <div className="verify-brand-group">
-            <div className="verify-brand-icon">
-              <GraduationCap size={24} />
-            </div>
-            <div>
-              <div className="verify-brand-title">
-                <span>MudayHub University</span>
-                <span className="verify-portal-badge">Official Portal</span>
-              </div>
-              <p className="verify-brand-subtitle">Public Academic Credential & Document Verification</p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => navigate('/')}
-            className="verify-login-link"
-            type="button"
-          >
-            <ArrowLeft size={14} />
-            <span>Portal Login</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Verification Container */}
-      <main className="verify-main-container">
+    <PublicLayout>
+      <div className="verify-main-container">
         {/* Verification Search Card */}
         <section className="verify-search-card">
           <div className="verify-search-icon-wrap">
@@ -370,12 +345,7 @@ export function DocumentVerificationPage() {
             </div>
           </section>
         )}
-      </main>
-
-      {/* Footer */}
-      <footer className="verify-portal-footer">
-        <p>© 2026 MudayHub University · Office of the Registrar · Addis Ababa, Ethiopia</p>
-      </footer>
-    </div>
+      </div>
+    </PublicLayout>
   )
 }

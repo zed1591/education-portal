@@ -118,4 +118,6 @@ type Store interface {
 	PaymentTransactions() []domain.PaymentTransaction
 	ExportMoodleRoster(user domain.User, sectionID string) (string, error)
 	ExportCanvasRoster(user domain.User, sectionID string) (string, error)
+	PublicContent() domain.PublicPortalContent
+	UpdatePublicContent(actor domain.User, content domain.PublicPortalContent) (domain.PublicPortalContent, error)
 }

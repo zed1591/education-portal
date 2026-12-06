@@ -199,8 +199,8 @@ export function AdmissionPage() {
       }
 
       show('All applicant documents in the verification queue are already verified.', 'info')
-    } catch (err: any) {
-      show(err?.message || 'Error occurred while verifying documents', 'error')
+    } catch (err: unknown) {
+      show(err instanceof Error ? err.message : 'Error occurred while verifying documents', 'error')
     }
   }
 
@@ -333,7 +333,7 @@ export function AdmissionPage() {
       ]]
     }
     return []
-  }, [filteredApplications, admissionApplication, uploadedCount, statusFilter, programFilter, searchQuery, activeApplicantId])
+  }, [filteredApplications, admissionApplication, uploadedCount, statusFilter, programFilter, searchQuery, activeApplicantId, selectAdmissionApplicant])
 
   const verificationRows = useMemo(
     () => admissionDocumentsData.map((row) => [row.applicantName, row.document, row.fileName || 'No file', row.uploadDate || '—', row.status]),

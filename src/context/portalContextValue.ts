@@ -34,6 +34,7 @@ import type {
   ApiCreateUserRequest,
   ApiInstructorAccountRequest,
   ApiOwnProfileUpdateRequest,
+  ApiPublicPortalContent,
   ApiRolePermissions,
   ApiUpdateUserRequest,
   ApiUser,
@@ -123,6 +124,8 @@ export interface PortalContextValue extends PortalState {
   registerAcademicUnit: (unit: AcademicUnit) => Promise<boolean>
   registerDepartment: (unitName: string, departmentName: string) => Promise<boolean>
   registerProgram: (payload: { department: string; name: string; degreeLevel: string; durationYears: number; requiredCredits: number }) => Promise<boolean>
+  updatePublicPortalContent: (payload: ApiPublicPortalContent) => Promise<ApiPublicPortalContent | null>
+  uploadPublicPortalMedia: (file: File) => Promise<string | null>
   createAcademicYear: (request: ApiCreateAcademicYearRequest) => Promise<boolean>
   activateAcademicYear: (yearId: string) => Promise<boolean>
   setSidebarOpen: (v: boolean) => void

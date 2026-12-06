@@ -90,7 +90,7 @@ test('Admin can create, edit, reset, and disable a staff account from the UI', a
   await expect(accountTableRow(page, username).getByRole('button', { name: /^Delete$/ })).toBeDisabled()
 
   await signOut(page)
-  await page.goto('/')
+  await page.goto('/login')
   await usernameInput(page).fill(username)
   await passwordInput(page).fill(resetPassword)
   await page.getByRole('button', { name: /^sign in$/i }).click()
