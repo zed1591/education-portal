@@ -64,7 +64,7 @@ export function PublicCalendarPage() {
           <div className="public-flat-row">
             <div className="public-flat-row-main">
               <strong>Digital Student ID Issuance</strong>
-              <p>Students request initial or replacement IDs in the portal; cards include Code 128 barcodes and public QR verification.</p>
+              <p>Students request initial or replacement IDs in the portal; cards include Code 128 barcodes and QR verification.</p>
             </div>
             <div className="public-flat-row-meta">
               <strong>Barcode + QR</strong>

@@ -1,10 +1,13 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { DataTable } from '../../components/ui/DataTable'
 import { PublicLayout } from './PublicLayout'
 import { usePublicOverview } from './usePublicOverview'
 
 export function PublicTuitionPage() {
   const { data } = usePublicOverview()
+  const [searchParams] = useSearchParams()
+  const queryProgram = searchParams.get('program') || ''
   const schedule = data.tuitionSchedule ?? {
     ratePerCredit: 350,
     registrationFee: 500,
@@ -13,7 +16,7 @@ export function PublicTuitionPage() {
   }
 
   const [selectedProgram, setSelectedProgram] = useState(
-    data.placementOptions[0]?.program || 'BSc Software Engineering',
+    queryProgram || data.placementOptions[0]?.program || 'BSc Software Engineering',
   )
   const [creditLoad, setCreditLoad] = useState(15)
 

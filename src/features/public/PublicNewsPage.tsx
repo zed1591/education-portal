@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { RotateCcw, Search } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, RotateCcw, Search } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { PublicLayout } from './PublicLayout'
 import { usePublicOverview } from './usePublicOverview'
@@ -34,6 +35,7 @@ export function PublicNewsPage() {
         <div className="public-band-head">
           <div>
             <h1>News, Announcements &amp; Campus Events</h1>
+            <p>Official university bulletins, registration notices, academic symposia, and registrar updates.</p>
           </div>
         </div>
 
@@ -88,19 +90,27 @@ export function PublicNewsPage() {
         ) : (
           <div className="public-flat-list">
             {filtered.map((item) => (
-              <div className="public-flat-row" key={item.id}>
+              <Link
+                to={`/news/${encodeURIComponent(item.id)}`}
+                className="public-flat-row public-flat-row-link"
+                key={item.id}
+              >
                 <div className="public-flat-row-main">
                   <div className="flex items-center gap-2">
                     <span className="badge">{item.category}</span>
                     <span className="text-xs text-muted">{item.date}</span>
+                    <span className="text-xs font-mono text-muted">{item.id}</span>
                   </div>
                   <strong>{item.title}</strong>
                   <p>{item.summary}</p>
                 </div>
                 <div className="public-flat-row-meta">
-                  <span className="text-xs font-mono text-muted">{item.id}</span>
+                  <span className="public-inline-cta">
+                    <span>Read Notice</span>
+                    <ArrowRight size={14} />
+                  </span>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         )}

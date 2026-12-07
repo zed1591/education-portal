@@ -25,6 +25,9 @@ const DocumentVerificationPage = lazy(() =>
 const PublicProgramsPage = lazy(() =>
   import('./features/public/PublicProgramsPage').then((m) => ({ default: m.PublicProgramsPage })),
 )
+const PublicProgramDetailPage = lazy(() =>
+  import('./features/public/PublicProgramDetailPage').then((m) => ({ default: m.PublicProgramDetailPage })),
+)
 const PublicAdmissionsPage = lazy(() =>
   import('./features/public/PublicAdmissionsPage').then((m) => ({ default: m.PublicAdmissionsPage })),
 )
@@ -32,6 +35,9 @@ const PublicCalendarPage = lazy(() =>
   import('./features/public/PublicCalendarPage').then((m) => ({ default: m.PublicCalendarPage })),
 )
 const PublicNewsPage = lazy(() => import('./features/public/PublicNewsPage').then((m) => ({ default: m.PublicNewsPage })))
+const PublicNewsDetailPage = lazy(() =>
+  import('./features/public/PublicNewsDetailPage').then((m) => ({ default: m.PublicNewsDetailPage })),
+)
 const PublicTuitionPage = lazy(() =>
   import('./features/public/PublicTuitionPage').then((m) => ({ default: m.PublicTuitionPage })),
 )
@@ -103,10 +109,12 @@ export default function App() {
               <Route path="/login" element={<LoginRoute />} />
               <Route path="public" element={<PublicHomePage />} />
               <Route path="programs" element={<PublicProgramsPage />} />
+              <Route path="programs/:programSlug" element={<PublicProgramDetailPage />} />
               <Route path="admissions-guide" element={<PublicAdmissionsPage />} />
               <Route path="tuition-fees" element={<PublicTuitionPage />} />
               <Route path="calendar" element={<PublicCalendarPage />} />
               <Route path="news" element={<PublicNewsPage />} />
+              <Route path="news/:announcementId" element={<PublicNewsDetailPage />} />
               <Route path="contact" element={<PublicContactPage />} />
               <Route path="verify" element={<DocumentVerificationPage />} />
               <Route path="verify/:code" element={<DocumentVerificationPage />} />

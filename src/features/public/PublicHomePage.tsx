@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
+  ArrowRight,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -8,14 +9,17 @@ import {
   FileText,
   GraduationCap,
   History,
+  Megaphone,
   Pause,
   Play,
+  ShieldCheck,
   Video,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { DataTable } from '../../components/ui/DataTable'
 import { resolveApiAssetUrl } from '../../lib/api/client'
 import { PublicLayout } from './PublicLayout'
+import { toProgramSlug } from './publicHelpers'
 import { DEFAULT_PUBLIC_SLIDES, DEFAULT_VIDEO_CHAPTERS, usePublicOverview } from './usePublicOverview'
 
 export function PublicHomePage() {
@@ -49,7 +53,7 @@ export function PublicHomePage() {
 
   return (
     <PublicLayout>
-      {/* Full-Width Slideshow Hero */}
+      {/* Full-Width Slideshow Hero (Clean Unobstructed Image) */}
       <section className="public-slider-section" aria-label="University showcase slideshow">
         <div className="public-slide-track">
           <img
@@ -57,19 +61,6 @@ export function PublicHomePage() {
             alt={slide.alt || slide.title}
             className="public-slide-img"
           />
-          <div className="public-slide-overlay">
-            <span className="public-slide-eyebrow">
-              <GraduationCap size={13} />
-              {slide.eyebrow} · {activeYear?.name || '2026/2027'}
-            </span>
-            <h1>{slide.title}</h1>
-            <p>{slide.description}</p>
-            <div className="public-slide-actions">
-              <Button variant="primary" icon={<BookOpen size={16} />} onClick={() => navigate('/programs')}>
-                Explore Programs
-              </Button>
-            </div>
-          </div>
         </div>
 
         <div className="public-slider-controls">
@@ -111,6 +102,23 @@ export function PublicHomePage() {
           >
             <ChevronRight size={16} />
           </button>
+        </div>
+      </section>
+
+      {/* Editorial Caption Band Below Slideshow (Detached from Image) */}
+      <section className="public-band public-slide-caption-bar" aria-label="Active slide description">
+        <div className="public-band-head">
+          <div>
+            <span className="public-eyebrow">
+              <GraduationCap size={13} />
+              {slide.eyebrow} · {activeYear?.name || '2026/2027'}
+            </span>
+            <h1>{slide.title}</h1>
+            <p>{slide.description}</p>
+          </div>
+          <Button variant="primary" icon={<BookOpen size={16} />} onClick={() => navigate('/programs')}>
+            Explore Programs
+          </Button>
         </div>
       </section>
 
@@ -193,7 +201,7 @@ export function PublicHomePage() {
             </div>
             <div className="public-fact-row">
               <span>Credential Verification</span>
-              <strong>Public QR &amp; PDF Ledger (24/7)</strong>
+              <strong>QR &amp; PDF Verification Ledger (24/7)</strong>
             </div>
           </div>
         </div>
@@ -325,24 +333,95 @@ export function PublicHomePage() {
         </div>
       </section>
 
-      {/* Full-Width Academic Units Directory (Flat Table, No Cards) */}
-      <section className="public-band">
+      {/* Featured Degree Programs */}
+      <section className="public-band" aria-label="Featured degree programs">
         <div className="public-band-head">
           <div>
-            <h2>Colleges, Schools &amp; Institutes</h2>
+            <span className="public-eyebrow">
+              <BookOpen size={13} />
+              Academic Pathways
+            </span>
+            <h2>Featured Degree Programs</h2>
+            <p>Explore undergraduate tracks, minimum placement cutoffs, and full semester curricula.</p>
+          </div>
+          <Link to="/programs" className="public-doc-link">
+            <span>All Programs &amp; Courses</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+
+        <div className="public-program-showcase">
+          {data.placementOptions.slice(0, 4).map((opt) => {
+            const slug = toProgramSlug(opt.program)
+            return (
+              <Link
+                key={opt.program}
+                to={`/programs/${slug}`}
+                className="public-showcase-item"
+              >
+                <span className="public-showcase-meta">{opt.department}</span>
+                <strong>{opt.program}</strong>
+                <div className="public-showcase-stats">
+                  <span>{opt.capacity} Intake Seats</span>
+                  <span>Min Cutoff: {opt.minimum}/100</span>
+                </div>
+                <span className="public-inline-cta">
+                  <span>View Curriculum</span>
+                  <ArrowRight size={13} />
+                </span>
+              </Link>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* Latest News & Registrar Highlights */}
+      <section className="public-band public-band-alt" aria-label="Latest university announcements">
+        <div className="public-band-head">
+          <div>
+            <span className="public-eyebrow">
+              <Megaphone size={13} />
+              University Bulletins
+            </span>
+            <h2>Latest News &amp; Academic Notices</h2>
+            <p>Admissions schedules, academic symposia, and digital registrar services.</p>
+          </div>
+          <div className="button-row">
+            <Link to="/verify" className="public-doc-link">
+              <ShieldCheck size={14} />
+              <span>Verify Credential</span>
+            </Link>
+            <Link to="/news" className="public-doc-link">
+              <span>All News &amp; Events</span>
+              <ArrowRight size={14} />
+            </Link>
           </div>
         </div>
 
-        <DataTable
-          headers={['Unit Type', 'Academic Unit Name', 'Departments', 'Accredited Programs', 'Placement Status']}
-          rows={data.academicUnits.map((unit) => [
-            unit.type,
-            unit.name,
-            unit.departments,
-            unit.programs,
-            unit.status,
-          ])}
-        />
+        <div className="public-flat-list">
+          {(data.announcements ?? []).slice(0, 4).map((item) => (
+            <Link
+              key={item.id}
+              to={`/news/${encodeURIComponent(item.id)}`}
+              className="public-flat-row public-flat-row-link"
+            >
+              <div className="public-flat-row-main">
+                <div className="flex items-center gap-2">
+                  <span className="badge">{item.category}</span>
+                  <span className="text-xs text-muted">{item.date}</span>
+                </div>
+                <strong>{item.title}</strong>
+                <p>{item.summary}</p>
+              </div>
+              <div className="public-flat-row-meta">
+                <span className="public-inline-cta">
+                  <span>Read Notice</span>
+                  <ArrowRight size={14} />
+                </span>
+              </div>
+            </Link>
+          ))}
+        </div>
       </section>
     </PublicLayout>
   )

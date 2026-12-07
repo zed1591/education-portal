@@ -40,7 +40,7 @@ const OFFICES = [
 const FAQS = [
   {
     q: 'How can employers or universities verify a MudayHub transcript or diploma?',
-    a: 'Visit the Public Document Verification page (/verify) and enter the 40-character verification code or scan the QR code printed on the transcript or ID card. Verification is instant and free 24/7.',
+    a: 'Visit the Document Verification page (/verify) and enter the 40-character verification code or scan the QR code printed on the transcript or ID card. Verification is instant and free 24/7.',
   },
   {
     q: 'How do new students receive their portal login credentials?',

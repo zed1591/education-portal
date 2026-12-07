@@ -59,10 +59,41 @@ func (h *Handler) Health(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "trustnil-api-gateway"})
 }
 
+func isSyntheticTestRecord(values ...string) bool {
+	for _, value := range values {
+		upper := strings.ToUpper(strings.TrimSpace(value))
+		if strings.HasPrefix(upper, "E2E ") || strings.HasPrefix(upper, "UI FACULTY ") || strings.HasPrefix(upper, "UI DEPARTMENT ") || strings.HasPrefix(upper, "UI PROGRAM ") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) PublicOverview(c *gin.Context) {
-	units := h.store.AcademicUnits()
-	options := h.store.PlacementOptions()
-	courses := h.store.CourseCatalog()
+	rawUnits := h.store.AcademicUnits()
+	units := make([]domain.AcademicUnit, 0, len(rawUnits))
+	for _, unit := range rawUnits {
+		if !isSyntheticTestRecord(unit.Name, unit.ParentUnit) {
+			units = append(units, unit)
+		}
+	}
+
+	rawOptions := h.store.PlacementOptions()
+	options := make([]domain.PlacementOption, 0, len(rawOptions))
+	for _, option := range rawOptions {
+		if !isSyntheticTestRecord(option.Department, option.Program) {
+			options = append(options, option)
+		}
+	}
+
+	rawCourses := h.store.CourseCatalog()
+	courses := make([]domain.CourseCatalogItem, 0, len(rawCourses))
+	for _, course := range rawCourses {
+		if !isSyntheticTestRecord(course.Department, course.Program, course.Title) {
+			courses = append(courses, course)
+		}
+	}
+
 	years := h.store.AcademicYears()
 	settings := h.store.AdmissionSettings()
 	content := h.store.PublicContent()

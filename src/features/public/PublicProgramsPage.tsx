@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react'
-import { RotateCcw, Search } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, RotateCcw, Search } from 'lucide-react'
 import { DataTable } from '../../components/ui/DataTable'
 import { Button } from '../../components/ui/Button'
 import { PublicLayout } from './PublicLayout'
+import { AcademicUnitsSection } from './AcademicUnitsSection'
+import { toProgramSlug } from './publicHelpers'
 import { usePublicOverview } from './usePublicOverview'
 
 export function PublicProgramsPage() {
@@ -102,22 +105,31 @@ export function PublicProgramsPage() {
         <div className="public-band-head">
           <div>
             <h2>Degree Programs &amp; Entrance Cutoffs</h2>
-            <p>{filteredPrograms.length} program(s) matching current filters</p>
+            <p>{filteredPrograms.length} program(s) matching current filters · Select any degree to inspect full curriculum &amp; outcomes.</p>
           </div>
         </div>
         <DataTable
-          headers={['Department', 'Degree Program', 'Intake Capacity', 'Minimum Cutoff Score']}
-          rows={filteredPrograms.map((p) => [
-            p.department,
-            p.program,
-            `${p.capacity} seats`,
-            `${p.minimum} / 100`,
-          ])}
+          headers={['Department', 'Degree Program', 'Intake Capacity', 'Minimum Cutoff Score', 'Curriculum']}
+          rows={filteredPrograms.map((p) => {
+            const slug = toProgramSlug(p.program)
+            return [
+              p.department,
+              <Link key={`${slug}-name`} to={`/programs/${slug}`} className="public-table-link">
+                {p.program}
+              </Link>,
+              `${p.capacity} seats`,
+              `${p.minimum} / 100`,
+              <Link key={`${slug}-cta`} to={`/programs/${slug}`} className="public-inline-cta">
+                <span>View Program</span>
+                <ArrowRight size={13} />
+              </Link>,
+            ]
+          })}
           emptyMessage="No programs match the current search filter."
         />
       </section>
 
-      <section className="public-band public-band-alt">
+      <section className="public-band public-band-alt" id="catalog">
         <div className="public-band-head">
           <div>
             <h2>Published Course Catalog</h2>
@@ -139,27 +151,9 @@ export function PublicProgramsPage() {
         />
       </section>
 
-      <section className="public-band">
-        <div className="public-band-head">
-          <div>
-            <h2>Colleges, Schools &amp; Institutes</h2>
-            <p>Institutional academic hierarchy</p>
-          </div>
-        </div>
-        <div className="public-flat-list">
-          {data.academicUnits.map((unit) => (
-            <div className="public-flat-row" key={unit.name}>
-              <div className="public-flat-row-main">
-                <strong>{unit.name}</strong>
-                <p>{unit.type} · {unit.departments} department(s) · {unit.programs} program(s)</p>
-              </div>
-              <div className="public-flat-row-meta">
-                <span className="status-pill good">{unit.status}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+      <div id="units">
+        <AcademicUnitsSection units={data.academicUnits} />
+      </div>
     </PublicLayout>
   )
 }

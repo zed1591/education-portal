@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { CheckCircle2, Send } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
@@ -9,17 +10,23 @@ import { usePublicOverview } from './usePublicOverview'
 
 export function PublicAdmissionsPage() {
   const { data } = usePublicOverview()
+  const [searchParams] = useSearchParams()
+  const queryProgram = searchParams.get('program') || ''
+  const queryOpen = searchParams.get('inquiry') === 'open'
 
   const programChoices = data.placementOptions.map((o) => o.program)
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
-  const [preferredProgram, setPreferredProgram] = useState(programChoices[0] || 'BSc Software Engineering')
+  const [preferredProgram, setPreferredProgram] = useState(
+    queryProgram || programChoices[0] || 'BSc Software Engineering',
+  )
   const [admissionType, setAdmissionType] = useState('Regular undergraduate')
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [receipt, setReceipt] = useState<ApiPublicInquiryResponse | null>(null)
+  const [showInquiryForm, setShowInquiryForm] = useState(queryOpen)
 
   const steps = [
     {
@@ -78,6 +85,7 @@ export function PublicAdmissionsPage() {
 
   return (
     <PublicLayout>
+      <div className="public-admissions-page">
       <section className="public-band public-band-tint">
         <div className="public-band-head">
           <div>
@@ -108,76 +116,86 @@ export function PublicAdmissionsPage() {
         </div>
       </section>
 
-      {/* Public Admission Inquiry / Pre-Application Form */}
+      {/* Admission Inquiry / Pre-Application Form */}
       <section className="public-band" aria-label="Online admission inquiry form">
         <div className="public-band-head">
           <div>
             <h2>Online Admission Inquiry</h2>
           </div>
+          <Button
+            variant={showInquiryForm ? 'secondary' : 'primary'}
+            size="sm"
+            onClick={() => setShowInquiryForm((prev) => !prev)}
+            aria-expanded={showInquiryForm}
+          >
+            {showInquiryForm ? 'Hide Inquiry Form' : 'Open Inquiry Form'}
+          </Button>
         </div>
 
-        <form className="public-inquiry-form" onSubmit={handleInquirySubmit}>
-          <div className="public-form-grid">
-            <Input
-              label="Full Name"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Abebe Bikila"
-              required
-            />
-            <Input
-              label="Email Address"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g. abebe@example.com"
-              required
-            />
-            <Input
-              label="Phone Number"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+251 911 000 000"
-            />
-            <Select
-              label="Preferred Program"
-              value={preferredProgram}
-              options={programChoices.length > 0 ? programChoices : ['BSc Software Engineering']}
-              onChange={(e) => setPreferredProgram(e.target.value)}
-            />
-            <Select
-              label="Admission Track"
-              value={admissionType}
-              options={['Regular undergraduate', 'Postgraduate (NGAT)', 'Transfer', 'Continuing & Distance']}
-              onChange={(e) => setAdmissionType(e.target.value)}
-            />
-            <Input
-              label="Questions or Academic Background (Optional)"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="ESLCE score, previous institution, or questions"
-            />
-          </div>
-
-          {submitError && (
-            <div className="public-form-alert public-form-error" role="alert">
-              {submitError}
+        {showInquiryForm && (
+          <form className="public-inquiry-form" onSubmit={handleInquirySubmit}>
+            <div className="public-form-grid">
+              <Input
+                label="Full Name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Abebe Bikila"
+                required
+              />
+              <Input
+                label="Email Address"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="e.g. abebe@example.com"
+                required
+              />
+              <Input
+                label="Phone Number"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+251 911 000 000"
+              />
+              <Select
+                label="Preferred Program"
+                value={preferredProgram}
+                options={programChoices.length > 0 ? programChoices : ['BSc Software Engineering']}
+                onChange={(e) => setPreferredProgram(e.target.value)}
+              />
+              <Select
+                label="Admission Track"
+                value={admissionType}
+                options={['Regular undergraduate', 'Postgraduate (NGAT)', 'Transfer', 'Continuing & Distance']}
+                onChange={(e) => setAdmissionType(e.target.value)}
+              />
+              <Input
+                label="Questions or Academic Background (Optional)"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="ESLCE score, previous institution, or questions"
+              />
             </div>
-          )}
 
-          {receipt && (
-            <div className="public-form-alert public-form-success" role="status">
-              <strong>Inquiry Received · Reference {receipt.inquiryId}</strong>
-              <span>{receipt.message} Submitted on {receipt.submittedAt}.</span>
+            {submitError && (
+              <div className="public-form-alert public-form-error" role="alert">
+                {submitError}
+              </div>
+            )}
+
+            {receipt && (
+              <div className="public-form-alert public-form-success" role="status">
+                <strong>Inquiry Received · Reference {receipt.inquiryId}</strong>
+                <span>{receipt.message} Submitted on {receipt.submittedAt}.</span>
+              </div>
+            )}
+
+            <div className="button-row">
+              <Button type="submit" variant="primary" icon={<Send size={15} />} loading={submitting}>
+                Submit Admission Inquiry
+              </Button>
             </div>
-          )}
-
-          <div className="button-row">
-            <Button type="submit" variant="primary" icon={<Send size={15} />} loading={submitting}>
-              Submit Admission Inquiry
-            </Button>
-          </div>
-        </form>
+          </form>
+        )}
       </section>
 
       <section className="public-band public-band-alt">
@@ -224,6 +242,7 @@ export function PublicAdmissionsPage() {
           ))}
         </div>
       </section>
+      </div>
     </PublicLayout>
   )
 }

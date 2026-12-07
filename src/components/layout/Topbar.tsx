@@ -14,7 +14,6 @@ import {
 import { getNavLabelKey, getSubItemsForRole, navItems } from '../../app/navigation'
 import { usePortal } from '../../context/usePortal'
 import { useTranslation } from '../../lib/i18n'
-import { LanguageSelector } from '../ui/LanguageSelector'
 import type { Role, View } from '../../types'
 
 function getNotificationAction(title: string, role: Role): { label: string; path: string } | null {
@@ -99,8 +98,6 @@ export function Topbar() {
 
       <div className="topbar-right-section">
         <div className="topbar-control-group" aria-label="Portal utilities">
-          <LanguageSelector variant="dropdown" showLabel={false} className="topbar-language" />
-
           <div className="notification-center">
             <button
               className="notification-button"

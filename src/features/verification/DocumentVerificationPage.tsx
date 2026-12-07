@@ -243,7 +243,7 @@ export function DocumentVerificationPage() {
                       <p className="font-semibold text-slate-800 flex items-center gap-1">
                         <span>Tamper-Proof QR Seal</span>
                       </p>
-                      <p>Scan with any camera to verify this record directly on the university public portal.</p>
+                      <p>Scan with any camera to verify this record directly on the university verification portal.</p>
                       <a
                         href={currentVerifyUrl}
                         target="_blank"
