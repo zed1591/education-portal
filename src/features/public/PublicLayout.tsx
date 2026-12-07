@@ -13,7 +13,6 @@ import {
   Menu,
   Receipt,
   ShieldCheck,
-  UserRound,
   X,
 } from 'lucide-react'
 import './public-pages.css'
@@ -31,6 +30,7 @@ const PUBLIC_NAV_ITEMS = [
 
 function resolvePublicPageTitle(pathname: string): string {
   if (pathname === '/' || pathname === '/public') return 'University Home'
+  if (pathname === '/login') return 'Portal Sign In'
   if (pathname.startsWith('/programs/')) return 'Program Details'
   if (pathname.startsWith('/news/')) return 'Official Announcement'
   const matched = PUBLIC_NAV_ITEMS.find(
@@ -53,121 +53,6 @@ function UniversityCrestIcon() {
 }
 
 /**
- * Navigation sidebar retained for the Portal Sign-In shell (/login).
- */
-export function PublicSidebar({
-  showSignInActive = false,
-  topSlot,
-}: {
-  showSignInActive?: boolean
-  topSlot?: ReactNode
-}) {
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-
-  return (
-    <>
-      <button
-        className="sidebar-toggle"
-        onClick={() => setSidebarOpen((open) => !open)}
-        aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
-        aria-expanded={sidebarOpen}
-        type="button"
-      >
-        {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
-      </button>
-
-      <div
-        className={`sidebar-backdrop ${sidebarOpen ? 'visible' : ''}`}
-        onClick={() => setSidebarOpen(false)}
-        aria-hidden="true"
-      />
-
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="University portal navigation">
-        <button
-          className="brand-block brand-button"
-          type="button"
-          aria-label="Open MudayHub University home"
-          onClick={() => {
-            setSidebarOpen(false)
-            navigate('/')
-          }}
-        >
-          <div className="brand-mark">
-            <UniversityCrestIcon />
-          </div>
-          <div className="brand-text">
-            <strong>
-              <span className="brand-name-main">MudayHub</span>{' '}
-              <span className="brand-name-accent">University</span>
-            </strong>
-            <span>University Portal</span>
-          </div>
-        </button>
-
-        <button
-          className="profile-card profile-card-button"
-          type="button"
-          onClick={() => {
-            setSidebarOpen(false)
-            navigate('/login')
-          }}
-        >
-          <div className="avatar">
-            <UserRound size={20} />
-          </div>
-          <div className="profile-info">
-            <span className="eyebrow">University Visitor</span>
-            <strong>Founded 2012 · Addis Ababa</strong>
-          </div>
-        </button>
-
-        <nav className="nav-list" aria-label="University pages">
-          {PUBLIC_NAV_ITEMS.map((item) => {
-            const Icon = item.icon
-            const isActive =
-              item.to === '/'
-                ? (pathname === '/' || pathname === '/public') && !showSignInActive
-                : pathname === item.to || pathname.startsWith(`${item.to}/`)
-            return (
-              <div className={isActive ? 'nav-group active' : 'nav-group'} key={item.to}>
-                <button
-                  type="button"
-                  className={isActive ? 'nav-button active' : 'nav-button'}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => {
-                    setSidebarOpen(false)
-                    navigate(item.to)
-                  }}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </button>
-              </div>
-            )
-          })}
-        </nav>
-
-        {topSlot && <div className="public-sidebar-slot">{topSlot}</div>}
-
-        <button
-          className={`btn btn-secondary logout-button ${showSignInActive ? 'is-active-signin' : ''}`}
-          type="button"
-          onClick={() => {
-            setSidebarOpen(false)
-            navigate('/login')
-          }}
-        >
-          <Lock size={18} />
-          Portal Sign In
-        </button>
-      </aside>
-    </>
-  )
-}
-
-/**
  * International higher-education editorial layout with sticky primary navigation,
  * full-bleed showcase bands, and 4-column footer.
  */
@@ -180,6 +65,7 @@ export function PublicLayout({
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const pageTitle = resolvePublicPageTitle(pathname)
+  const isLoginRoute = pathname === '/login'
 
   useEffect(() => {
     document.title = `MudayHub University · ${pageTitle}`
@@ -246,7 +132,8 @@ export function PublicLayout({
             </button>
             <button
               type="button"
-              className="public-header-cta-primary"
+              className={`public-header-cta-primary ${isLoginRoute ? 'is-active' : ''}`}
+              aria-current={isLoginRoute ? 'page' : undefined}
               onClick={() => navigate('/login')}
             >
               <Lock size={14} />

@@ -12,7 +12,7 @@ import { usePortal } from '../../context/usePortal'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { LanguageSelector } from '../../components/ui/LanguageSelector'
-import { PublicSidebar } from '../public/PublicLayout'
+import { PublicLayout } from '../public/PublicLayout'
 import { useTranslation } from '../../lib/i18n'
 import './login-page.css'
 
@@ -76,17 +76,8 @@ export function LoginPage() {
   const isFormValid = username.trim().length >= 3 && password.length >= 6
 
   return (
-    <div className="public-layout-shell">
-      <PublicSidebar
-        showSignInActive
-        topSlot={
-          <div className="login-language-selector">
-            <LanguageSelector variant="dropdown" showLabel />
-          </div>
-        }
-      />
-
-      <main className="login-page">
+    <PublicLayout>
+      <div className="login-page">
         <a href="#login-form" className="skip-link">
           Skip to login form
         </a>
@@ -182,6 +173,9 @@ export function LoginPage() {
         </div>
 
         <div className="login-card-footer">
+          <div className="login-language-selector mb-3 pb-3 border-b border-slate-100">
+            <LanguageSelector variant="dropdown" showLabel />
+          </div>
           <div className="login-verify-link-row mb-3 pb-3 border-b border-slate-100 flex items-center justify-between text-xs">
             <span className="text-muted">Third-party verifier?</span>
             <button
@@ -197,7 +191,7 @@ export function LoginPage() {
           <p className="login-footer-meta">{t('auth.authorizedAccess', 'Authorized access only')} &middot; <a href="#help">{t('common.help', 'Need help?')}</a></p>
         </div>
       </section>
-      </main>
-    </div>
+      </div>
+    </PublicLayout>
   )
 }

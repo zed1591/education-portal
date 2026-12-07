@@ -1,27 +1,3 @@
-/* Retained sidebar shell for /login */
-.public-layout-shell {
-  height: 100vh;
-  width: 100%;
-  display: flex;
-  background: var(--surface-page);
-  color: var(--ink);
-  overflow: hidden;
-}
-
-.public-layout-shell strong {
-  font-weight: 500;
-}
-
-.public-sidebar-slot {
-  padding: 0 var(--space-4) var(--space-2);
-}
-
-.logout-button.is-active-signin {
-  background: var(--color-primary-600);
-  border-color: var(--color-primary-600);
-  color: var(--color-neutral-0);
-}
-
 /* Flagship International Higher-Education Public Design System */
 .public-site-shell {
   --font-display: 'Source Serif 4', Georgia, 'Times New Roman', serif;
@@ -203,9 +179,10 @@
   color: #ffffff;
 }
 
-.public-header-cta-primary:hover {
-  background: #162b52;
-  border-color: #162b52;
+.public-header-cta-primary:hover,
+.public-header-cta-primary.is-active {
+  background: var(--pub-royal);
+  border-color: var(--pub-royal);
 }
 
 .public-mobile-toggle {
