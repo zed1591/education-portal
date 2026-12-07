@@ -1,34 +1,36 @@
 /* Shared Kibana-inspired workspace styling for all authenticated portal tabs (.portal-shell) */
 
 .portal-shell .view-content {
-  padding: 18px 24px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  padding: 20px 24px 28px;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   background: #f8fafc;
 }
 
-.portal-shell .view-content > section:not(.telemetry-workspace-bar),
-.portal-shell .view-content > div:not(.telemetry-workspace-bar),
-.portal-shell .page-stack,
-.portal-shell .stack-grid {
+.portal-shell .view-stack {
+  width: 100%;
+  max-width: none;
+  margin: 0;
   display: grid;
   gap: 16px;
   min-width: 0;
   align-content: start;
 }
 
-/* Workspace Bar Parity on Sub-Tabs */
-.portal-shell .telemetry-workspace-bar {
-  flex-shrink: 0;
+.portal-shell .view-stack > .panel {
+  width: 100%;
+  max-width: none;
 }
 
-.portal-shell .telemetry-pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+.portal-shell .page-stack,
+.portal-shell .stack-grid {
+  width: 100%;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
 }
 
 /* Kibana Viz Card Panels */
