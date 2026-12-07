@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
+  Award,
   BookOpen,
+  Building2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Download,
   FileText,
   GraduationCap,
@@ -12,11 +15,11 @@ import {
   Megaphone,
   Pause,
   Play,
+  Scale,
   ShieldCheck,
   Video,
 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
-import { DataTable } from '../../components/ui/DataTable'
 import { resolveApiAssetUrl } from '../../lib/api/client'
 import { PublicLayout } from './PublicLayout'
 import { toProgramSlug } from './publicHelpers'
@@ -42,6 +45,62 @@ export function PublicHomePage() {
   const graduatedStudents = data.graduatedStudents ?? 14850
   const historyDocUrl = resolveApiAssetUrl(data.historyDocumentUrl || '/docs/mudayhub-university-history.pdf')
   const videoUrl = resolveApiAssetUrl(data.videoUrl || '/media/campus-tour.webm')
+
+  const pillars = [
+    {
+      icon: Building2,
+      title: 'Applied Computing & Labs',
+      detail: 'Software engineering, cloud architecture, and cybersecurity studios.',
+    },
+    {
+      icon: Award,
+      title: 'Business & Economics',
+      detail: 'Quantitative accounting, finance, and enterprise leadership tracks.',
+    },
+    {
+      icon: Scale,
+      title: 'Chartered School of Law',
+      detail: 'Constitutional, commercial, and technology governance scholarship.',
+    },
+    {
+      icon: ShieldCheck,
+      title: 'Verified Global Credentials',
+      detail: '24/7 cryptographic QR and PDF transcript authentication.',
+    },
+  ]
+
+  const milestones = [
+    {
+      year: '2012',
+      subtitle: '2004 E.C.',
+      title: 'Founding Charter in Addis Ababa',
+      detail: 'Established the College of Computing and Informatics with an inaugural cohort of 180 students.',
+    },
+    {
+      year: '2015',
+      subtitle: 'Expansion',
+      title: 'First Graduating Class & Business College',
+      detail: 'Conferred degrees to the pioneer graduating class and inaugurated the College of Business and Economics.',
+    },
+    {
+      year: '2019',
+      subtitle: 'Scholarship',
+      title: 'School of Law & Research Library Expansion',
+      detail: 'Opened the School of Law and expanded the 24/7 digital & physical library to 180,000+ volumes.',
+    },
+    {
+      year: '2022',
+      subtitle: 'Digital Trust',
+      title: 'Digital Registrar & QR Verification Ledger',
+      detail: 'Launched cryptographic verification seals and Code-128 student ID cards for instant global verification.',
+    },
+    {
+      year: '2026',
+      subtitle: 'Milestone',
+      title: `${graduatedStudents.toLocaleString()}+ Graduated Alumni Milestone`,
+      detail: 'Surpassed 14,850 graduates with integrated course registration, multi-office clearance, and live telemetry.',
+    },
+  ]
 
   useEffect(() => {
     if (!autoPlay || slides.length <= 1) return undefined
@@ -107,22 +166,27 @@ export function PublicHomePage() {
 
       {/* Editorial Caption Band Below Slideshow (Detached from Image) */}
       <section className="public-band public-slide-caption-bar" aria-label="Active slide description">
-        <div className="public-band-head">
-          <div>
+        <div className="public-hero-split">
+          <div className="public-hero-copy">
             <span className="public-eyebrow">
-              <GraduationCap size={13} />
-              {slide.eyebrow} · {activeYear?.name || '2026/2027'}
+              <GraduationCap size={14} />
+              {slide.eyebrow} · {activeYear?.name || '2026/2027'} · {String(safeSlideIndex + 1).padStart(2, '0')}/{String(slides.length).padStart(2, '0')}
             </span>
             <h1>{slide.title}</h1>
             <p>{slide.description}</p>
           </div>
-          <Button variant="primary" icon={<BookOpen size={16} />} onClick={() => navigate('/programs')}>
-            Explore Programs
-          </Button>
+          <div className="public-hero-cta-group">
+            <Button variant="primary" icon={<BookOpen size={16} />} onClick={() => navigate('/programs')}>
+              Explore Programs
+            </Button>
+            <Button variant="secondary" icon={<ClipboardCheck size={16} />} onClick={() => navigate('/admissions-guide')}>
+              Admissions &amp; Inquiry
+            </Button>
+          </div>
         </div>
       </section>
 
-      {/* Full-Width Key Institutional Figures (Flat Strip, No Cards) */}
+      {/* Midnight Navy Institutional Figures Ribbon */}
       <section className="public-metrics-bar" aria-label="University overview statistics">
         <div className="public-metric-cell">
           <span>Founded</span>
@@ -156,59 +220,141 @@ export function PublicHomePage() {
         </div>
       </section>
 
-      {/* Full-Width About the University Narrative */}
+      {/* Editorial Mission + University Dossier */}
       <section className="public-band">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow">
+              <Award size={13} />
+              Academic Charter &amp; Governance
+            </span>
             <h2>Founded in {foundedYear} ({foundedEthiopian}) · Over {graduatedStudents.toLocaleString()} Graduates</h2>
           </div>
         </div>
 
         <div className="public-editorial-grid">
-          <div className="public-prose">
-            <p>
-              MudayHub University was founded in {foundedYear} ({foundedEthiopian}) in {data.campusLocation || 'Addis Ababa, Ethiopia'}, with a charter dedicated to applied computing, engineering, business leadership, and legal scholarship. Beginning with an inaugural cohort of 180 students, the university has grown into a four-division institution that has graduated more than {graduatedStudents.toLocaleString()} alumni serving across East Africa and worldwide.
-            </p>
-            <p>
-              Our academic governance operates through a transparent digital registrar ecosystem: from merit-based freshman department placement and interactive semester timetable registration to department-endorsed grading, multi-office graduation clearance, and cryptographically sealed official transcripts.
-            </p>
+          <div className="public-mission-column">
+            <div className="public-prose">
+              <p>
+                MudayHub University was founded in {foundedYear} ({foundedEthiopian}) in {data.campusLocation || 'Addis Ababa, Ethiopia'}, with a charter dedicated to applied computing, engineering, business leadership, and legal scholarship. Beginning with an inaugural cohort of 180 students, the university has grown into a four-division institution that has graduated more than {graduatedStudents.toLocaleString()} alumni serving across East Africa and worldwide.
+              </p>
+              <p>
+                Our academic governance operates through a transparent digital registrar ecosystem: from merit-based freshman department placement and interactive semester timetable registration to department-endorsed grading, multi-office graduation clearance, and cryptographically sealed official transcripts.
+              </p>
+            </div>
+
+            <div className="public-pillar-grid">
+              {pillars.map((pillar) => {
+                const Icon = pillar.icon
+                return (
+                  <div className="public-pillar-card" key={pillar.title}>
+                    <div className="public-pillar-icon">
+                      <Icon size={18} />
+                    </div>
+                    <div>
+                      <strong>{pillar.title}</strong>
+                      <p>{pillar.detail}</p>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
 
-          <div className="public-fact-list">
-            <div className="public-fact-row">
-              <span>Year Founded</span>
-              <strong>{foundedYear} ({foundedEthiopian})</strong>
+          <aside className="public-dossier-card" aria-label="Institutional profile">
+            <div className="public-dossier-head">
+              <span>Institutional Dossier</span>
+              <span className="public-status-pill">{data.admissionSettings.registrationStatus} Intake</span>
             </div>
-            <div className="public-fact-row">
-              <span>Graduated Students</span>
-              <strong>{graduatedStudents.toLocaleString()}+ Alumni</strong>
+            <div className="public-fact-list">
+              <div className="public-fact-row">
+                <span>Year Founded</span>
+                <strong>{foundedYear} ({foundedEthiopian})</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Graduated Students</span>
+                <strong>{graduatedStudents.toLocaleString()}+ Alumni</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Active Academic Year</span>
+                <strong>{activeYear?.name || '2026/2027'}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Admissions Intake Status</span>
+                <strong>{data.admissionSettings.registrationStatus}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Application Deadline</span>
+                <strong>{data.admissionSettings.deadlineDate || '2026-10-30'}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Campus Location</span>
+                <strong>{data.campusLocation || 'Addis Ababa, Ethiopia'}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Credential Verification</span>
+                <strong>QR &amp; PDF Ledger (24/7)</strong>
+              </div>
             </div>
-            <div className="public-fact-row">
-              <span>Active Academic Year</span>
-              <strong>{activeYear?.name || '2026/2027'}</strong>
+            <div className="public-dossier-footer">
+              <Link to="/verify" className="public-inline-cta">
+                <ShieldCheck size={14} />
+                <span>Verify an Official Document</span>
+                <ArrowRight size={13} />
+              </Link>
             </div>
-            <div className="public-fact-row">
-              <span>Admissions Intake Status</span>
-              <strong>{data.admissionSettings.registrationStatus}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Application Deadline</span>
-              <strong>{data.admissionSettings.deadlineDate || '2026-10-30'}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Campus Location</span>
-              <strong>{data.campusLocation || 'Addis Ababa, Ethiopia'}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Credential Verification</span>
-              <strong>QR &amp; PDF Verification Ledger (24/7)</strong>
-            </div>
-          </div>
+          </aside>
         </div>
       </section>
 
-      {/* Full-Width University History & Official Charter Document */}
-      <section className="public-band public-band-alt" aria-label="University history and official document">
+      {/* Featured Degree Programs */}
+      <section className="public-band public-band-alt" aria-label="Featured degree programs">
+        <div className="public-band-head">
+          <div>
+            <span className="public-eyebrow">
+              <BookOpen size={13} />
+              Academic Pathways
+            </span>
+            <h2>Featured Degree Programs</h2>
+            <p>Explore undergraduate tracks, minimum placement cutoffs, and full semester curricula.</p>
+          </div>
+          <Link to="/programs" className="public-doc-link">
+            <span>All Programs &amp; Courses</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+
+        <div className="public-program-showcase">
+          {data.placementOptions.slice(0, 4).map((opt) => {
+            const slug = toProgramSlug(opt.program)
+            return (
+              <Link
+                key={opt.program}
+                to={`/programs/${slug}`}
+                className="public-showcase-item"
+              >
+                <div className="public-showcase-top">
+                  <span className="public-showcase-meta">{opt.department}</span>
+                  <strong>{opt.program}</strong>
+                </div>
+                <div className="public-showcase-bottom">
+                  <div className="public-showcase-stats">
+                    <span>{opt.capacity} Intake Seats</span>
+                    <span>Cutoff: {opt.minimum}/100</span>
+                  </div>
+                  <span className="public-inline-cta">
+                    <span>View Curriculum</span>
+                    <ArrowRight size={13} />
+                  </span>
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* Institutional Heritage Visual Timeline & Official Charter Document */}
+      <section className="public-band" aria-label="University history and official document">
         <div className="public-band-head">
           <div>
             <span className="public-eyebrow">
@@ -216,6 +362,7 @@ export function PublicHomePage() {
               History &amp; Charter
             </span>
             <h2>Institutional History ({foundedYear} – 2026)</h2>
+            <p>Fourteen years of academic expansion from an inaugural computing cohort to 14,850+ alumni.</p>
           </div>
           <div className="button-row">
             <Button
@@ -237,16 +384,20 @@ export function PublicHomePage() {
           </div>
         </div>
 
-        <DataTable
-          headers={['Year', 'Historical Milestone', 'Institutional Impact']}
-          rows={[
-            ['2012 (2004 E.C.)', 'Founding Charter in Addis Ababa', 'Established the College of Computing and Informatics with an inaugural cohort of 180 students.'],
-            ['2015', 'First Graduating Class & Business College', 'Conferred degrees to the pioneer graduating class and inaugurated the College of Business and Economics.'],
-            ['2019', 'School of Law & Research Library Expansion', 'Opened the School of Law and expanded the 24/7 digital & physical library to 180,000+ volumes.'],
-            ['2022', 'Digital Registrar & QR Verification Ledger', 'Launched cryptographic verification seals and Code-128 student ID cards for instant global verification.'],
-            ['2026', `${graduatedStudents.toLocaleString()}+ Graduated Alumni Milestone`, 'Surpassed 14,850 graduates with integrated course registration, multi-office clearance, and live telemetry.'],
-          ]}
-        />
+        <div className="public-timeline-grid">
+          {milestones.map((item) => (
+            <article className="public-timeline-card" key={item.year}>
+              <div className="public-timeline-year">
+                <span>{item.year}</span>
+                <small>{item.subtitle}</small>
+              </div>
+              <div className="public-timeline-body">
+                <strong>{item.title}</strong>
+                <p>{item.detail}</p>
+              </div>
+            </article>
+          ))}
+        </div>
 
         {showHistoryPdf && (
           <iframe
@@ -257,11 +408,16 @@ export function PublicHomePage() {
         )}
       </section>
 
-      {/* Full-Width Campus Gallery Strip */}
-      <section className="public-band">
+      {/* Framed Campus Gallery Mosaic */}
+      <section className="public-band public-band-alt">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow">
+              <GraduationCap size={13} />
+              Campus Life &amp; Facilities
+            </span>
             <h2>Campus Gallery</h2>
+            <p>Select any facility highlight to feature it in the campus showcase above.</p>
           </div>
         </div>
 
@@ -276,23 +432,28 @@ export function PublicHomePage() {
                 setAutoPlay(false)
               }}
             >
-              <img src={resolveApiAssetUrl(item.image)} alt={item.alt || item.title} className="public-gallery-thumb" />
-              <strong>{item.eyebrow}</strong>
-              <small>{item.title}</small>
+              <div className="public-gallery-frame">
+                <img src={resolveApiAssetUrl(item.image)} alt={item.alt || item.title} className="public-gallery-thumb" />
+              </div>
+              <div className="public-gallery-meta">
+                <strong>{item.eyebrow}</strong>
+                <small>{item.title}</small>
+              </div>
             </button>
           ))}
         </div>
       </section>
 
-      {/* Full-Width Video Tour & Highlights */}
-      <section className="public-band public-band-alt">
+      {/* Dark Cinema Virtual Campus Tour Band */}
+      <section className="public-band public-band-cinema">
         <div className="public-band-head">
           <div>
-            <span className="public-eyebrow">
+            <span className="public-eyebrow public-eyebrow-gold">
               <Video size={13} />
               Campus Tour
             </span>
             <h2>Virtual Campus Tour</h2>
+            <p>Jump directly to any campus chapter to explore laboratories, libraries, and commencement.</p>
           </div>
         </div>
 
@@ -325,58 +486,19 @@ export function PublicHomePage() {
                   }
                 }}
               >
-                <strong>{chap.title} ({chap.duration})</strong>
-                <span>{chap.summary}</span>
+                <div className="public-chapter-head">
+                  <strong>{chap.title}</strong>
+                  <span>{chap.duration}</span>
+                </div>
+                <p>{chap.summary}</p>
               </button>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Featured Degree Programs */}
-      <section className="public-band" aria-label="Featured degree programs">
-        <div className="public-band-head">
-          <div>
-            <span className="public-eyebrow">
-              <BookOpen size={13} />
-              Academic Pathways
-            </span>
-            <h2>Featured Degree Programs</h2>
-            <p>Explore undergraduate tracks, minimum placement cutoffs, and full semester curricula.</p>
-          </div>
-          <Link to="/programs" className="public-doc-link">
-            <span>All Programs &amp; Courses</span>
-            <ArrowRight size={14} />
-          </Link>
-        </div>
-
-        <div className="public-program-showcase">
-          {data.placementOptions.slice(0, 4).map((opt) => {
-            const slug = toProgramSlug(opt.program)
-            return (
-              <Link
-                key={opt.program}
-                to={`/programs/${slug}`}
-                className="public-showcase-item"
-              >
-                <span className="public-showcase-meta">{opt.department}</span>
-                <strong>{opt.program}</strong>
-                <div className="public-showcase-stats">
-                  <span>{opt.capacity} Intake Seats</span>
-                  <span>Min Cutoff: {opt.minimum}/100</span>
-                </div>
-                <span className="public-inline-cta">
-                  <span>View Curriculum</span>
-                  <ArrowRight size={13} />
-                </span>
-              </Link>
-            )
-          })}
-        </div>
-      </section>
-
-      {/* Latest News & Registrar Highlights */}
-      <section className="public-band public-band-alt" aria-label="Latest university announcements">
+      {/* Latest News & Registrar Highlights Magazine Grid */}
+      <section className="public-band" aria-label="Latest university announcements">
         <div className="public-band-head">
           <div>
             <span className="public-eyebrow">
@@ -398,27 +520,23 @@ export function PublicHomePage() {
           </div>
         </div>
 
-        <div className="public-flat-list">
+        <div className="public-news-grid">
           {(data.announcements ?? []).slice(0, 4).map((item) => (
             <Link
               key={item.id}
               to={`/news/${encodeURIComponent(item.id)}`}
-              className="public-flat-row public-flat-row-link"
+              className="public-news-card"
             >
-              <div className="public-flat-row-main">
-                <div className="flex items-center gap-2">
-                  <span className="badge">{item.category}</span>
-                  <span className="text-xs text-muted">{item.date}</span>
-                </div>
-                <strong>{item.title}</strong>
-                <p>{item.summary}</p>
+              <div className="public-news-card-meta">
+                <span className="public-category-pill">{item.category}</span>
+                <span className="public-news-date">{item.date}</span>
               </div>
-              <div className="public-flat-row-meta">
-                <span className="public-inline-cta">
-                  <span>Read Notice</span>
-                  <ArrowRight size={14} />
-                </span>
-              </div>
+              <strong>{item.title}</strong>
+              <p>{item.summary}</p>
+              <span className="public-inline-cta">
+                <span>Read Notice</span>
+                <ArrowRight size={14} />
+              </span>
             </Link>
           ))}
         </div>

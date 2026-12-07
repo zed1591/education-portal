@@ -61,10 +61,12 @@ export function PublicContactPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow public-eyebrow-gold">Campus Directory</span>
             <h1>University Offices, Contact Directory &amp; Frequently Asked Questions</h1>
+            <p>Connect directly with the Office of the Registrar, Admissions Division, Student Accounts, and ICT Support Desk.</p>
           </div>
         </div>
       </section>
@@ -76,9 +78,9 @@ export function PublicContactPage() {
           </div>
         </div>
 
-        <div className="public-flat-list">
+        <div className="public-card-grid-2">
           {OFFICES.map((item) => (
-            <div className="public-flat-row" key={item.office}>
+            <div className="public-office-card" key={item.office}>
               <div className="public-flat-row-main">
                 <strong>{item.office}</strong>
                 <p>{item.scope}</p>
@@ -86,7 +88,7 @@ export function PublicContactPage() {
                   {item.location} · {item.hours}
                 </p>
               </div>
-              <div className="public-flat-row-meta">
+              <div className="public-office-actions">
                 <a href={`mailto:${item.email}`} className="public-doc-link">
                   <Mail size={14} />
                   <span>{item.email}</span>

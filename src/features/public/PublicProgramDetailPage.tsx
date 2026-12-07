@@ -44,7 +44,7 @@ export function PublicProgramDetailPage() {
   if (!program || !profile) {
     return (
       <PublicLayout>
-        <section className="public-band public-band-tint">
+        <section className="public-band public-band-hero">
           <div className="public-band-head">
             <div>
               <Link to="/programs" className="public-breadcrumb-link">
@@ -65,7 +65,7 @@ export function PublicProgramDetailPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
             <nav className="public-breadcrumb" aria-label="Breadcrumb">
@@ -75,7 +75,7 @@ export function PublicProgramDetailPage() {
               <span>/</span>
               <span>{program.program}</span>
             </nav>
-            <span className="public-eyebrow">
+            <span className="public-eyebrow public-eyebrow-gold">
               <GraduationCap size={13} />
               {profile.collegeHint} · {program.department}
             </span>

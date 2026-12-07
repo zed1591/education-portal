@@ -73,14 +73,14 @@ export function AcademicUnitsSection({ units }: { units: ApiAcademicUnit[] }) {
       {filteredUnits.length === 0 ? (
         <p className="text-sm text-slate-600 py-2">No academic units match your filter.</p>
       ) : (
-        <div className="public-flat-list">
+        <div className="public-units-grid">
           {filteredUnits.map((unit) => (
-            <div className="public-flat-row" key={`${unit.type}-${unit.name}`}>
+            <div className="public-unit-card" key={`${unit.type}-${unit.name}`}>
               <div className="public-flat-row-main">
                 <span>{unit.name}</span>
               </div>
               <div className="public-flat-row-meta">
-                <span>{unit.type}</span>
+                <span className="public-unit-type-pill">{unit.type}</span>
               </div>
             </div>
           ))}

@@ -8,13 +8,22 @@ export function PublicCalendarPage() {
 
   return (
     <PublicLayout>
+      <section className="public-band public-band-hero">
+        <div className="public-band-head">
+          <div>
+            <span className="public-eyebrow public-eyebrow-gold">Academic Governance</span>
+            <h1>Academic Year {activeYear?.name || '2026/2027'} Schedule &amp; Service Standards</h1>
+            <p>Published academic calendar milestones, registration windows, and Registrar turnaround guarantees.</p>
+          </div>
+        </div>
+      </section>
+
       <section className="public-band public-band-tint">
         <div className="public-band-head">
           <div>
-            <h1>Academic Year {activeYear?.name || '2026/2027'} Schedule &amp; Service Standards</h1>
+            <h2>Published Academic Sessions</h2>
           </div>
         </div>
-
         <DataTable
           headers={['Academic Year', 'Starts On', 'Ends On', 'Status']}
           rows={data.academicYears.map((ay) => [
@@ -51,23 +60,23 @@ export function PublicCalendarPage() {
             <h2>Registrar Office Service Standards</h2>
           </div>
         </div>
-        <div className="public-flat-list">
-          <div className="public-flat-row">
+        <div className="public-card-grid-2">
+          <div className="public-info-card">
             <div className="public-flat-row-main">
               <strong>Official Transcript Turnaround</strong>
               <p>Verified requests are reviewed by Records Officers and issued with a cryptographic QR verification code within 48 business hours.</p>
             </div>
             <div className="public-flat-row-meta">
-              <strong>Under 48 Hours</strong>
+              <span className="public-category-pill">Under 48 Hours</span>
             </div>
           </div>
-          <div className="public-flat-row">
+          <div className="public-info-card">
             <div className="public-flat-row-main">
               <strong>Digital Student ID Issuance</strong>
               <p>Students request initial or replacement IDs in the portal; cards include Code 128 barcodes and QR verification.</p>
             </div>
             <div className="public-flat-row-meta">
-              <strong>Barcode + QR</strong>
+              <span className="public-category-pill">Barcode + QR</span>
             </div>
           </div>
         </div>

@@ -31,15 +31,16 @@ export function PublicNewsPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow public-eyebrow-gold">Campus Communications</span>
             <h1>News, Announcements &amp; Campus Events</h1>
             <p>Official university bulletins, registration notices, academic symposia, and registrar updates.</p>
           </div>
         </div>
 
-        <div className="public-toolbar">
+        <div className="public-toolbar public-toolbar-hero">
           <div className="public-search-input">
             <Search size={16} />
             <input
@@ -88,28 +89,23 @@ export function PublicNewsPage() {
         {filtered.length === 0 ? (
           <p className="text-muted py-4">No announcements match your current search.</p>
         ) : (
-          <div className="public-flat-list">
+          <div className="public-news-grid">
             {filtered.map((item) => (
               <Link
                 to={`/news/${encodeURIComponent(item.id)}`}
-                className="public-flat-row public-flat-row-link"
+                className="public-news-card"
                 key={item.id}
               >
-                <div className="public-flat-row-main">
-                  <div className="flex items-center gap-2">
-                    <span className="badge">{item.category}</span>
-                    <span className="text-xs text-muted">{item.date}</span>
-                    <span className="text-xs font-mono text-muted">{item.id}</span>
-                  </div>
-                  <strong>{item.title}</strong>
-                  <p>{item.summary}</p>
+                <div className="public-news-card-meta">
+                  <span className="public-category-pill">{item.category}</span>
+                  <span className="public-news-date">{item.date}</span>
                 </div>
-                <div className="public-flat-row-meta">
-                  <span className="public-inline-cta">
-                    <span>Read Notice</span>
-                    <ArrowRight size={14} />
-                  </span>
-                </div>
+                <strong>{item.title}</strong>
+                <p>{item.summary}</p>
+                <span className="public-inline-cta">
+                  <span>Read Notice</span>
+                  <ArrowRight size={14} />
+                </span>
               </Link>
             ))}
           </div>

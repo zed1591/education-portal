@@ -86,17 +86,20 @@ export function PublicAdmissionsPage() {
   return (
     <PublicLayout>
       <div className="public-admissions-page">
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow public-eyebrow-gold">Admissions Division</span>
             <h1>Admissions, Requirements &amp; Online Inquiry</h1>
             <p>
               Eligibility requirements, verification documents, intake schedule, and admission inquiries.
             </p>
           </div>
         </div>
+      </section>
 
-        <div className="public-fact-list">
+      <section className="public-band public-band-tint" aria-label="Admissions intake highlights">
+        <div className="public-fact-list public-admissions-facts">
           <div className="public-fact-row">
             <span>Registration Window</span>
             <strong>{data.admissionSettings.registrationStatus}</strong>
@@ -205,9 +208,9 @@ export function PublicAdmissionsPage() {
             <p>All applicants must provide clear digital copies for Admission Officer review.</p>
           </div>
         </div>
-        <div className="public-flat-list">
+        <div className="public-card-grid-2">
           {data.requiredDocuments.map((docName) => (
-            <div className="public-flat-row" key={docName}>
+            <div className="public-info-card" key={docName}>
               <div className="public-flat-row-main">
                 <strong>{docName}</strong>
                 <p>Accepted formats: PDF, PNG, or JPG. Verified digitally by the Admissions Division before enrollment.</p>
@@ -228,12 +231,10 @@ export function PublicAdmissionsPage() {
             <p>Four stages from initial intake to official student matriculation.</p>
           </div>
         </div>
-        <div className="public-flat-list">
+        <div className="public-card-grid-2">
           {steps.map((item) => (
-            <div className="public-flat-row" key={item.step}>
-              <div className="public-flat-row-meta">
-                <span className="public-step-num">{item.step}</span>
-              </div>
+            <div className="public-step-card" key={item.step}>
+              <span className="public-step-num">{item.step}</span>
               <div className="public-flat-row-main">
                 <strong>{item.title}</strong>
                 <p>{item.detail}</p>

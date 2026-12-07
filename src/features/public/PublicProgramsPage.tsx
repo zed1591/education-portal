@@ -54,15 +54,16 @@ export function PublicProgramsPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow public-eyebrow-gold">Academic Directory</span>
             <h1>Accredited Programs &amp; Course Directory</h1>
             <p>Degree offerings, minimum entrance cutoffs, intake capacities, and curriculum modules.</p>
           </div>
         </div>
 
-        <div className="public-toolbar">
+        <div className="public-toolbar public-toolbar-hero">
           <div className="public-search-input">
             <Search size={16} />
             <input

@@ -25,9 +25,10 @@ export function PublicTuitionPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
+            <span className="public-eyebrow public-eyebrow-gold">Student Accounts &amp; Aid</span>
             <h1>Tuition Schedule, Fee Estimator &amp; Scholarships</h1>
             <p>Per-credit tuition rates, mandatory semester registration fees, and merit scholarship tiers.</p>
           </div>
@@ -108,26 +109,32 @@ export function PublicTuitionPage() {
             </p>
           </div>
 
-          <div className="public-fact-list">
-            <div className="public-fact-row">
-              <span>Selected Program</span>
-              <strong>{selectedProgram}</strong>
+          <div className="public-dossier-card">
+            <div className="public-dossier-head">
+              <span>Estimated Semester Summary</span>
+              <span className="public-status-pill">{creditLoad} Credits</span>
             </div>
-            <div className="public-fact-row">
-              <span>Tuition ({creditLoad} credits at {schedule.ratePerCredit} {schedule.currency})</span>
-              <strong>{tuitionSubtotal.toLocaleString()}.00 {schedule.currency}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Semester Registration Fee</span>
-              <strong>{schedule.registrationFee.toLocaleString()}.00 {schedule.currency}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Campus Technology &amp; Library Fee</span>
-              <strong>{schedule.techFee.toLocaleString()}.00 {schedule.currency}</strong>
-            </div>
-            <div className="public-fact-row">
-              <span>Estimated Semester Total</span>
-              <strong>{totalEstimated.toLocaleString()}.00 {schedule.currency}</strong>
+            <div className="public-fact-list">
+              <div className="public-fact-row">
+                <span>Selected Program</span>
+                <strong>{selectedProgram}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Tuition ({creditLoad} credits at {schedule.ratePerCredit} {schedule.currency})</span>
+                <strong>{tuitionSubtotal.toLocaleString()}.00 {schedule.currency}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Semester Registration Fee</span>
+                <strong>{schedule.registrationFee.toLocaleString()}.00 {schedule.currency}</strong>
+              </div>
+              <div className="public-fact-row">
+                <span>Campus Technology &amp; Library Fee</span>
+                <strong>{schedule.techFee.toLocaleString()}.00 {schedule.currency}</strong>
+              </div>
+              <div className="public-fact-row public-fact-row-total">
+                <span>Estimated Semester Total</span>
+                <strong>{totalEstimated.toLocaleString()}.00 {schedule.currency}</strong>
+              </div>
             </div>
           </div>
         </div>

@@ -22,7 +22,7 @@ export function PublicNewsDetailPage() {
   if (!announcement) {
     return (
       <PublicLayout>
-        <section className="public-band public-band-tint">
+        <section className="public-band public-band-hero">
           <div className="public-band-head">
             <div>
               <Link to="/news" className="public-breadcrumb-link">
@@ -45,7 +45,7 @@ export function PublicNewsDetailPage() {
 
   return (
     <PublicLayout>
-      <section className="public-band public-band-tint">
+      <section className="public-band public-band-hero">
         <div className="public-band-head">
           <div>
             <nav className="public-breadcrumb" aria-label="Breadcrumb">
