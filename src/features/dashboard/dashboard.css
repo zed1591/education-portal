@@ -45,7 +45,7 @@
   background: transparent;
   color: var(--t-ink-secondary);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   cursor: pointer;
   transition: all 140ms ease;
 }
@@ -75,7 +75,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   border: 1px solid var(--t-border);
   background: var(--t-surface);
   color: var(--t-ink-secondary);
@@ -141,7 +141,7 @@
   color: #2563eb;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: 0.04em;
 }
 
@@ -182,7 +182,7 @@
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--t-ink-muted);
   padding: 0 6px;
   font-variant-numeric: tabular-nums;
@@ -210,7 +210,7 @@
   background: var(--t-surface);
   color: var(--t-ink-secondary);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   cursor: pointer;
   transition: all 140ms ease;
 }
@@ -253,7 +253,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--t-ink-muted);
@@ -266,7 +266,7 @@
   background: var(--t-surface);
   color: var(--t-ink);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .telemetry-reset-btn {
@@ -279,7 +279,7 @@
   background: rgba(220, 38, 38, 0.08);
   color: #dc2626;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -331,7 +331,7 @@
 
 .telemetry-kpi-label {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--t-ink-muted);
@@ -344,7 +344,7 @@
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   background: var(--t-surface);
   color: var(--t-ink-secondary);
 }
@@ -369,7 +369,7 @@
 .telemetry-kpi-value {
   font-size: 28px;
   line-height: 1.05;
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: -0.02em;
   color: var(--t-ink);
   font-variant-numeric: tabular-nums;
@@ -403,7 +403,7 @@
   background: transparent;
   color: #2563eb;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
   cursor: pointer;
   padding: 0;
 }
@@ -458,7 +458,7 @@
 .viz-card-title h3 {
   margin: 0;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--t-ink);
 }
 
@@ -490,7 +490,7 @@
   background: var(--t-surface);
   color: var(--t-ink-secondary);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -557,7 +557,7 @@
 
 .telemetry-hist-count {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--t-ink-secondary);
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -639,7 +639,7 @@
 
 .telemetry-donut-center span {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 400;
   text-transform: uppercase;
   color: var(--t-ink-muted);
   max-width: 86px;
@@ -688,7 +688,7 @@
 
 .telemetry-donut-legend-row .legend-val em {
   font-style: normal;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--t-ink-muted);
 }
 
@@ -717,7 +717,7 @@
 
 .telemetry-hbar-label {
   color: var(--t-ink);
-  font-weight: 600;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -763,7 +763,7 @@
 .telemetry-gauge-num {
   fill: var(--t-ink);
   font-size: 20px;
-  font-weight: 800;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -808,7 +808,7 @@
 }
 
 .heatmap-module-name {
-  font-weight: 600;
+  font-weight: 400;
   color: var(--t-ink);
 }
 
@@ -819,14 +819,14 @@
   border: 1px solid var(--t-border);
   border-radius: 6px;
   color: var(--t-ink);
-  font-weight: 700;
+  font-weight: 400;
   font-size: 12px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 
 .heatmap-total {
-  font-weight: 800;
+  font-weight: 400;
   color: var(--t-ink);
   font-variant-numeric: tabular-nums;
 }
@@ -902,7 +902,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .sev-critical { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
@@ -918,7 +918,7 @@
   background: var(--t-surface);
   color: var(--t-ink);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -944,7 +944,7 @@
 }
 
 .discover-status-text {
-  font-weight: 600;
+  font-weight: 400;
   color: var(--t-ink);
 }
 
@@ -1001,7 +1001,7 @@
 
 .doc-field-key {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--t-ink-muted);
 }
 

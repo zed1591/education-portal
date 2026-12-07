@@ -107,10 +107,10 @@
   --letter-tighter: -0.02em;
 
   --weight-normal:   400;
-  --weight-medium:   500;
-  --weight-semibold: 600;
-  --weight-bold:     700;
-  --weight-extrabold: 800;
+  --weight-medium:   400;
+  --weight-semibold: 400;
+  --weight-bold:     400;
+  --weight-extrabold: 400;
 
   --radius-sm:   6px;
   --radius-md:   8px;

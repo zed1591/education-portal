@@ -140,7 +140,7 @@ export function ChangePasswordPage() {
                 <p style={{ 
                   margin: 0, 
                   fontSize: '14px', 
-                  fontWeight: 500, 
+                  fontWeight: 400, 
                   color: 'var(--color-warning-900)',
                   marginBottom: '4px'
                 }}>
