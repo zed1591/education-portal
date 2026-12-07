@@ -3,6 +3,7 @@ import {
   apiBaseURL,
   authenticatedApi,
   ensureBaseAccounts,
+  ensurePostedCreditResultForStudent,
   type ApiAcademicUnit,
   type ApiAdmissionApplication,
   type ApiCourseCatalogItem,
@@ -255,6 +256,7 @@ test('graduation approval requires finance clearance before registrar approval',
 })
 
 test('placement results are published from submitted student applications', async () => {
+  await ensurePostedCreditResultForStudent('TNU-ST-1201')
   const blocked = await departmentApi.post('department/placement/publish')
   expect(blocked.status()).toBe(403)
 

@@ -85,8 +85,8 @@ test.describe('Official Document Issuance Workflow', () => {
     const verificationCode = await verificationCodeCell.textContent()
     expect(verificationCode).toMatch(/^TNU-/)
 
-    // Step 4: Student can now see the issued document and download it
-    await studentPage.reload()
+    // Step 4: Student refreshes transcripts in-app (without browser hard refresh, which terminates session) and downloads PDF
+    await studentPage.getByRole('button', { name: /^Refresh$/ }).click()
     await expect(studentPage.locator('text=Issued Official Documents')).toBeVisible()
     
     // Document should be available for download

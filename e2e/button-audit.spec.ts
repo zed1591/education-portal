@@ -51,11 +51,11 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
     await expect(page).toHaveURL(/\/verify/)
     await expect(page.getByRole('button', { name: /verify credential/i })).toBeVisible()
 
-    // 5. Back to portal button on /verify
-    const backBtn = page.getByRole('button', { name: /portal login/i })
-    await expect(backBtn).toBeVisible()
-    await backBtn.click()
-    await expect(page).toHaveURL(/\/(?:\?tab=.*)?$/)
+    // 5. Back to public home / portal sign-in from /verify header
+    const signInLink = page.getByRole('button', { name: /sign in/i }).first()
+    await expect(signInLink).toBeVisible()
+    await signInLink.click()
+    await expect(page).toHaveURL(/\/login$/)
 
     expect(errors).toHaveLength(0)
   })

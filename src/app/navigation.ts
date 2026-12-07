@@ -95,8 +95,8 @@ export const navItems: NavItem[] = [
     subItems: [
       { id: 'assignments', label: 'Sections & Enrollment', roles: ['Department Head', 'Registrar Manager', 'Registration Officer'] },
       { id: 'registration', label: 'Course Registration', roles: ['Student', 'Registration Officer', 'Registrar Manager', 'Department Head'] },
-      { id: 'timetable', label: 'Schedule & Timetable', roles: ['Student', 'Instructor', 'Department Head', 'Registrar Manager', 'Registration Officer'] },
       { id: 'entry', label: 'Grade Entry', roles: ['Instructor'] },
+      { id: 'timetable', label: 'Schedule & Timetable', roles: ['Student', 'Instructor', 'Department Head', 'Registrar Manager', 'Registration Officer'] },
       { id: 'approval', label: 'Approval Queue', roles: ['Department Head', 'Registrar Manager', 'Records Officer'] },
       { id: 'posting', label: 'Registrar Posting', roles: ['Registrar Manager', 'Records Officer'] },
       { id: 'mine', label: 'My Results', roles: ['Student'] },

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { CheckCircle2, Download, ExternalLink, FileCheck2, Printer, ShieldCheck } from 'lucide-react'
+import { CheckCircle2, Download, ExternalLink, FileCheck2, Printer, RefreshCw, ShieldCheck } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
 import { DataTable } from '../../components/ui/DataTable'
 import { Button } from '../../components/ui/Button'
@@ -23,6 +23,7 @@ export function TranscriptPage() {
     issueTranscriptDocument,
     downloadIssuedDocument,
     requestTranscript,
+    refreshPortalData,
     show,
     apiConnected,
     loading,
@@ -306,6 +307,16 @@ export function TranscriptPage() {
           <div className="section-head">
             <PanelTitle icon={ShieldCheck} title="Issued Official Documents" />
             <div className="button-row">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                icon={<RefreshCw size={14} />}
+                onClick={() => void refreshPortalData()}
+                disabled={loading}
+              >
+                Refresh
+              </Button>
               {issuedDocumentsData.length > 0 && (
                 <label className="compact-select-label">
                   Document

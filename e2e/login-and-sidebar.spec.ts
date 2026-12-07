@@ -91,6 +91,17 @@ test('auth session can refresh from HTTP-only cookie and logout clears it', asyn
   }
 })
 
+test('authenticated portal session survives a browser reload', async ({ page }) => {
+  await signIn(page, adminCredential)
+  await page.reload()
+
+  await expect(page.locator('.portal-shell')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', {
+    name: 'System Administration',
+    exact: true,
+  })).toBeVisible()
+})
+
 for (const role of sidebarRoleOrder) {
   test(`${role} sees only the allowed main sidebar items`, async ({ page }) => {
     const credential = credentialsByRole.get(role)

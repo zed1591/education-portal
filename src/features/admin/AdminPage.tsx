@@ -12,18 +12,12 @@ import { roles } from '../../app/navigation'
 import type { Role } from '../../types'
 import { useSearchParams } from 'react-router-dom'
 import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
+import { isPortalEmailValid, PORTAL_EMAIL_HINT } from '../../lib/validation'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
-const validEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const allowedEmailDomains = ['@mudayhub.edu', '@mudayhub.et', '@trustnil.edu', '@trustnil.local', '@student.trustnil.edu']
-
-function isPortalEmailValid(emailStr: string) {
-  const norm = emailStr.trim().toLowerCase()
-  return validEmailPattern.test(norm) && allowedEmailDomains.some((domain) => norm.endsWith(domain))
-}
 
 const adminCreatableRoles = roles.filter((item) => item !== 'Student')
 
@@ -134,7 +128,7 @@ export function AdminPage() {
       nextErrors.fullName = 'Full name is required.'
     }
     if (!isPortalEmailValid(normalizedEmail)) {
-      nextErrors.email = 'Use a valid portal email ending with @mudayhub.et, @mudayhub.edu, or @trustnil.edu.'
+      nextErrors.email = PORTAL_EMAIL_HINT
     }
     if (role === 'Student') nextErrors.role = 'Student accounts are issued from admission or registrar workflows.'
     if ((role === 'Department Head' || role === 'Instructor') && !department) {
@@ -253,7 +247,7 @@ export function AdminPage() {
       nextErrors.fullName = 'Full name is required.'
     }
     if (!isPortalEmailValid(normalizedEmail)) {
-      nextErrors.email = 'Use a valid portal email ending with @mudayhub.et, @mudayhub.edu, or @trustnil.edu.'
+      nextErrors.email = PORTAL_EMAIL_HINT
     }
     if ((editRole === 'Department Head' || editRole === 'Instructor') && !editDepartment) {
       nextErrors.department = 'Department is required for academic staff accounts.'
@@ -322,12 +316,16 @@ export function AdminPage() {
 
   async function handleRoleUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selectedUserId) {
+    const formData = new FormData(event.currentTarget)
+    const userID = String(formData.get('userId') || selectedUserId)
+    const nextRole = String(formData.get('newRole') || assignedRole) as Role
+
+    if (!userID) {
       setPermissionErrors({ roleAssignment: 'Select a user before updating the role.' })
       return
     }
 
-    const ok = await updateUserRole(selectedUserId, assignedRole)
+    const ok = await updateUserRole(userID, nextRole)
     if (ok) {
       setPermissionErrors({})
       setSelectedUserId('')
@@ -978,6 +976,7 @@ export function AdminPage() {
                     </div>
                     <Select
                       label="User account"
+                      name="userId"
                       value={selectedUserId}
                       onChange={(event) => {
                         const nextUser = manageableUsers.find((user) => user.id === event.target.value)
@@ -993,6 +992,7 @@ export function AdminPage() {
                     />
                     <Select
                       label="New role"
+                      name="newRole"
                       options={adminCreatableRoles}
                       value={assignedRole}
                       onChange={(event) => setAssignedRole(event.target.value as Role)}

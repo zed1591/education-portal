@@ -3,6 +3,7 @@ import {
   apiBaseURL,
   authenticatedApi,
   ensureBaseAccounts,
+  ensurePostedCreditResultForStudent,
   expectJson,
   signIn,
   usernameInput,
@@ -321,6 +322,7 @@ async function seedInstructorGradeRow({
 }
 
 async function seedPlacementApplication() {
+  await ensurePostedCreditResultForStudent('TNU-ST-1201')
   const publicApi = await request.newContext({ baseURL: apiBaseURL })
   try {
     const studentApi = await authenticatedApi(publicApi, credentialFor('Student'))
@@ -409,5 +411,5 @@ ${fullName},${email},+251911999888,ETH-${ts},455,BSc Software Engineering,Regula
   // Verify student dashboard loads with student name and workspace
   await expect(page.locator('.portal-shell')).toBeVisible()
   await expect(page.getByText(fullName).first()).toBeVisible()
-  await expect(page.getByText('Student workspace')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Academic Actions' })).toBeVisible()
 })

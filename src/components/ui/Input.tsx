@@ -34,7 +34,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(({
     <div className="form-field">
       <label htmlFor={inputId}>
         {label}
-        {required && <span aria-label="required"> *</span>}
+        {required && <span aria-hidden="true"> *</span>}
       </label>
       <input
         ref={ref}

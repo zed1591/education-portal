@@ -288,6 +288,67 @@ export async function ensureBaseAccounts() {
   return credentialsByRole
 }
 
+export async function ensurePostedCreditResultForStudent(studentId: string) {
+  const publicApi = await request.newContext({ baseURL: apiBaseURL })
+  const credentials = Object.fromEntries(staffCredentials.map((credential) => [credential.role, credential])) as Record<string, TestCredential>
+  const registrationApi = await authenticatedApi(publicApi, credentials['Registration Officer'])
+  const instructorApi = await authenticatedApi(publicApi, credentials.Instructor)
+  const departmentApi = await authenticatedApi(publicApi, credentials['Department Head'])
+  const recordsApi = await authenticatedApi(publicApi, credentials['Records Officer'])
+
+  try {
+    const results = await expectJson<ApiCourseResult[]>(registrationApi.get('course-results'))
+    if (results.some((result) => result.studentId === studentId && result.status === 'Posted' && result.credit > 0)) return
+
+    const courses = await expectJson<ApiCourseCatalogItem[]>(registrationApi.get('courses'))
+    const course = courses.find((item) => item.code === 'COMP202' && item.department === 'Software Engineering')
+    expect(course, 'COMP202 should exist for placement prerequisites').toBeTruthy()
+    const section = await expectJson<ApiCourseSection>(registrationApi.post('department/course-sections', {
+      data: {
+        courseCode: course!.code,
+        department: course!.department,
+        sectionCode: `E2E-PLACEMENT-${Date.now()}`,
+        capacity: 8,
+      },
+    }))
+    const assigned = await expectJson<ApiCourseSection>(registrationApi.put(`department/course-sections/${section.id}/instructor`, {
+      data: { instructorUserId: credentials.Instructor.username },
+    }))
+    expect(assigned.instructorUserId).toBeTruthy()
+    const enrolled = await expectJson<ApiCourseResult>(registrationApi.post(`department/course-sections/${section.id}/enrollments`, {
+      data: { studentId },
+    }))
+    const graded = await expectJson<ApiCourseResult>(instructorApi.put(`instructor/course-results/${enrolled.id}/grade`, {
+      data: { grade: 'A' },
+    }))
+    expect(graded.gradePoint).toBe(4)
+    await expectOk(instructorApi.post(`instructor/course-results/${enrolled.id}/submit`))
+    await expectOk(departmentApi.post(`department/course-results/${enrolled.id}/approve`))
+    const posted = await expectJson<ApiCourseResult>(recordsApi.post(`registrar/course-results/${enrolled.id}/post`))
+    expect(posted.status).toBe('Posted')
+  } finally {
+    await Promise.all([registrationApi.dispose(), instructorApi.dispose(), departmentApi.dispose(), recordsApi.dispose(), publicApi.dispose()])
+  }
+}
+
+export async function unusedYearOneCourseForStudent(studentId: string) {
+  const publicApi = await request.newContext({ baseURL: apiBaseURL })
+  const registrationCredential = staffCredentials.find((credential) => credential.role === 'Registration Officer')!
+  const registrationApi = await authenticatedApi(publicApi, registrationCredential)
+  try {
+    const [courses, results] = await Promise.all([
+      expectJson<ApiCourseCatalogItem[]>(registrationApi.get('courses')),
+      expectJson<ApiCourseResult[]>(registrationApi.get('course-results')),
+    ])
+    const usedCodes = new Set(results.filter((result) => result.studentId === studentId && result.status !== 'Dropped').map((result) => result.courseCode))
+    const course = courses.find((item) => item.department === 'Software Engineering' && item.yearLevel === 'Year 1' && !usedCodes.has(item.code))
+    expect(course, `Expected an unused Year 1 course for ${studentId}`).toBeTruthy()
+    return course!.code
+  } finally {
+    await Promise.all([registrationApi.dispose(), publicApi.dispose()])
+  }
+}
+
 export async function readUsers(adminApi: APIRequestContext) {
   const usersResponse = await adminApi.get('admin/users')
   expect(usersResponse.ok(), 'Could not read admin users').toBe(true)

@@ -20,9 +20,9 @@ test.describe('Department Head & Frontline Officer Workbenches & Actionable Task
     await signIn(page, deptHead!)
 
     // Check Department Head metrics and title
-    await expect(page.getByText('Academic Cockpit Metrics')).toBeVisible()
-    await expect(page.getByText('Department Sections', { exact: true })).toBeVisible()
-    await expect(page.getByText('Pending Grades', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Academic Cockpit Telemetry Histogram/i)).toBeVisible()
+    await expect(page.getByText(/Sections$/)).toBeVisible()
+    await expect(page.getByLabel('Portal KPI summary').getByText('Grade Endorsements')).toBeVisible()
 
     // Priority Action Items widget
     const taskPanel = page.getByLabel('Actionable tasks')
@@ -42,9 +42,9 @@ test.describe('Department Head & Frontline Officer Workbenches & Actionable Task
     await signIn(page, admissionOfficer!)
 
     // Check Admissions & Intake Operations metrics
-    await expect(page.getByText('Admissions & Intake Operations Metrics')).toBeVisible()
-    await expect(page.getByText('Total Intake')).toBeVisible()
-    await expect(page.getByText('Files Approved')).toBeVisible()
+    await expect(page.getByText(/Admissions & Intake Operations Telemetry Histogram/i)).toBeVisible()
+    await expect(page.getByText('Total Applications')).toBeVisible()
+    await expect(page.getByText('Verified & Approved')).toBeVisible()
 
     // Priority Action Items widget
     const taskPanel = page.getByLabel('Actionable tasks')
@@ -60,9 +60,9 @@ test.describe('Department Head & Frontline Officer Workbenches & Actionable Task
     await signIn(page, recordsOfficer!)
 
     // Check Records & Archival Operations metrics
-    await expect(page.getByText('Academic Records & Archival Operations Metrics')).toBeVisible()
-    await expect(page.getByText('Active Students')).toBeVisible()
-    await expect(page.getByText('Transcripts Queued')).toBeVisible()
+    await expect(page.getByText(/Academic Records & Archival Operations Telemetry Histogram/i)).toBeVisible()
+    await expect(page.getByText('Student Registry')).toBeVisible()
+    await expect(page.getByLabel('Portal KPI summary').getByText('Transcript Queue')).toBeVisible()
 
     // Priority Action Items widget
     const taskPanel = page.getByLabel('Actionable tasks')
@@ -78,7 +78,7 @@ test.describe('Department Head & Frontline Officer Workbenches & Actionable Task
     await signIn(page, registrationOfficer!)
 
     // Check Curriculum & Registration Operations metrics
-    await expect(page.getByText('Curriculum & Registration Operations Metrics')).toBeVisible()
+    await expect(page.getByText(/Curriculum & Registration Operations Telemetry Histogram/i)).toBeVisible()
     await expect(page.getByText('Course Section Timetabling')).toBeVisible()
     await expect(page.getByText('Student Course Registration Rate')).toBeVisible()
 

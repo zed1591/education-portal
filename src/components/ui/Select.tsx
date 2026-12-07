@@ -36,7 +36,7 @@ export function Select({
     <div className="form-field">
       <label htmlFor={selectId}>
         {label}
-        {required && <span aria-label="required"> *</span>}
+        {required && <span aria-hidden="true"> *</span>}
       </label>
       <select
         id={selectId}

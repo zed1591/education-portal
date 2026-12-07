@@ -68,9 +68,7 @@ import {
   SESSION_ACTIVE_STORAGE_KEY,
   clearSessionLifecycleStorage,
   hasStoredActiveSession,
-  isBrowserReload,
   isIdleExpired,
-  isPublicRoutePath,
   markSessionActivity,
   readLastActivityTimestamp,
   shouldSlidingRefresh,
@@ -2027,22 +2025,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     const token = window.localStorage.getItem(legacyTokenStorageKey) ?? undefined
     const hadSession = hasStoredActiveSession() || Boolean(token)
     const lastActivity = readLastActivityTimestamp()
-    const currentPath = window.location.pathname
-    const onProtectedRoute = !isPublicRoutePath(currentPath)
-
-    if (isBrowserReload()) {
-      const timer = window.setTimeout(() => {
-        didInitLifecycleRef.current = true
-        if (hadSession || onProtectedRoute) {
-          endAuthenticatedSession('Session ended after page refresh. Sign in again.', hadSession || onProtectedRoute, hadSession)
-        } else {
-          clearSessionLifecycleStorage()
-          void createApiClient(() => null).logout().catch(() => undefined)
-        }
-      }, 0)
-      return () => window.clearTimeout(timer)
-    }
-
     if (hadSession && isIdleExpired(lastActivity, Date.now(), IDLE_TIMEOUT_MS)) {
       const timer = window.setTimeout(() => {
         didInitLifecycleRef.current = true
