@@ -139,7 +139,7 @@
   border-radius: 4px;
   background: rgba(37, 99, 235, 0.12);
   color: #2563eb;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-sans);
   font-size: 10px;
   font-weight: 400;
   letter-spacing: 0.04em;
@@ -254,8 +254,8 @@
   gap: 4px;
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--t-ink-muted);
 }
 
@@ -332,8 +332,8 @@
 .telemetry-kpi-label {
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--t-ink-muted);
 }
 
@@ -640,7 +640,7 @@
 .telemetry-donut-center span {
   font-size: 10px;
   font-weight: 400;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--t-ink-muted);
   max-width: 86px;
   overflow: hidden;
@@ -854,7 +854,7 @@
   background: var(--t-surface);
   color: var(--t-ink-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.04em;
   padding: 9px 10px;
   text-align: left;
@@ -891,7 +891,7 @@
 }
 
 .discover-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-sans);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -934,7 +934,7 @@
 
 .discover-actor small {
   color: var(--t-ink-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-sans);
   font-size: 10px;
 }
 
@@ -1000,7 +1000,7 @@
 }
 
 .doc-field-key {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-sans);
   font-weight: 400;
   color: var(--t-ink-muted);
 }

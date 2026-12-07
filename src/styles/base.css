@@ -40,7 +40,12 @@ strong, b {
 
 th {
   font-weight: 400;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+
+.font-mono {
+  font-family: var(--font-sans) !important;
 }
 
 .font-medium,

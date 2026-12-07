@@ -1,7 +1,7 @@
 /* Flagship International Higher-Education Public Design System */
 .public-site-shell {
-  --font-display: 'Source Serif 4', Georgia, 'Times New Roman', serif;
-  --font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Lora', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', 'Lato', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
   --pub-navy: #091428;
   --pub-navy-mid: #102447;
   --pub-ivory: #faf9f6;
@@ -418,8 +418,8 @@
 .public-metric-cell span {
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--pub-gold-bright);
 }
 
@@ -552,8 +552,8 @@
   border: 1px solid #bfdbfe;
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--pub-royal);
 }
 
@@ -683,7 +683,7 @@
   color: #166534;
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.04em;
 }
 
@@ -772,8 +772,8 @@
 .public-showcase-meta {
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--pub-royal);
 }
 
@@ -838,8 +838,8 @@
 .public-timeline-year small {
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--pub-gold);
 }
 
@@ -916,8 +916,8 @@
 .public-gallery-meta strong {
   font-size: 12px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: var(--pub-royal);
 }
 
@@ -1045,7 +1045,7 @@
   color: var(--pub-royal);
   font-size: 11px;
   font-weight: 400;
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.04em;
 }
 
@@ -1503,8 +1503,8 @@
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  text-transform: none;
+  letter-spacing: 0.01em;
   color: #ffffff;
 }
 

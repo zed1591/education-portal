@@ -84,8 +84,8 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Ethiopic", sans-serif;
-  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Ethiopic", sans-serif;
+  --font-sans: "Inter", "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, "Noto Sans Ethiopic", sans-serif;
+  --font-display: "Inter", "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, "Noto Sans Ethiopic", sans-serif;
 
   --text-xs:   0.75rem;     /* 12px */
   --text-sm:   0.875rem;    /* 14px */
