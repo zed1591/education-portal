@@ -27,6 +27,7 @@ import { usePortal } from '../../context/usePortal'
 import { downloadCsv, filterRows } from '../../lib/utils'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import { Input } from '../../components/ui/Input'
 import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { Select } from '../../components/ui/Select'
@@ -692,22 +693,43 @@ export function StudentRecordsPage() {
 
       {activeSubView === 'staff' && (
         <>
-          <section className="stat-grid">
-            <article className="stat-card">
-              <span>Staff Records</span>
-              <strong>{staffRowsData.length}</strong>
-              <small>Academic and operational staff accounts</small>
-            </article>
-            <article className="stat-card">
-              <span>Academic Units</span>
-              <strong>{new Set(staffRowsData.map((row) => row[4])).size}</strong>
-              <small>Departments or institutional offices represented</small>
-            </article>
-            <article className="stat-card">
-              <span>Active</span>
-              <strong>{staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length}</strong>
-              <small>Active staff profiles</small>
-            </article>
+          <section className="telemetry-kpi-grid" aria-label="Staff overview metrics">
+            <SparklineKpiCard
+              metric={{
+                id: 'staff-records',
+                label: 'Staff Records',
+                value: String(staffRowsData.length),
+                delta: 'Directory',
+                trend: staffRowsData.length > 0 ? 'up' : 'flat',
+                tone: 'primary',
+                helper: 'Academic and operational staff accounts',
+                sparkline: [2, 4, 6, Math.max(staffRowsData.length, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'staff-units',
+                label: 'Academic Units',
+                value: String(new Set(staffRowsData.map((row) => row[4])).size),
+                delta: 'Divisions',
+                trend: 'flat',
+                tone: 'purple',
+                helper: 'Departments or institutional offices represented',
+                sparkline: [1, 2, 3, Math.max(new Set(staffRowsData.map((row) => row[4])).size, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'staff-active',
+                label: 'Active',
+                value: String(staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length),
+                delta: 'Verified',
+                trend: 'up',
+                tone: 'success',
+                helper: 'Active staff profiles',
+                sparkline: [2, 4, 5, Math.max(staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length, 1)],
+              }}
+            />
           </section>
 
           <div className="toolbar">
@@ -1125,27 +1147,55 @@ export function StudentRecordsPage() {
             ))}
           </div>
 
-          <section className="stat-grid academic-summary-stats" aria-label="Academic summary metrics">
-            <article className="stat-card">
-              <span>CGPA</span>
-              <strong>{academicSummary.cgpa}</strong>
-              <small>Cumulative grade point average</small>
-            </article>
-            <article className="stat-card">
-              <span>Credits Earned</span>
-              <strong>{academicSummary.creditsEarned}</strong>
-              <small>Credits with official grades</small>
-            </article>
-            <article className="stat-card">
-              <span>Semesters</span>
-              <strong>{academicSummary.periods.length}</strong>
-              <small>Registered academic periods</small>
-            </article>
-            <article className="stat-card">
-              <span>Current Status</span>
-              <strong>{academicSummary.currentStatus}</strong>
-              <small>Latest academic standing</small>
-            </article>
+          <section className="telemetry-kpi-grid academic-summary-stats" aria-label="Academic summary metrics">
+            <SparklineKpiCard
+              metric={{
+                id: 'summary-cgpa',
+                label: 'CGPA',
+                value: String(academicSummary.cgpa),
+                delta: 'Cumulative',
+                trend: 'up',
+                tone: 'primary',
+                helper: 'Cumulative grade point average',
+                sparkline: academicSummary.periods.length > 1 ? academicSummary.periods.map((p) => Number(p.sgpa) || 3) : [3, 3.2, 3.4, Number(academicSummary.cgpa) || 3.5],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'summary-credits',
+                label: 'Credits Earned',
+                value: String(academicSummary.creditsEarned),
+                delta: 'Official',
+                trend: 'up',
+                tone: 'success',
+                helper: 'Credits with official grades',
+                sparkline: [12, 27, 42, Math.max(Number(academicSummary.creditsEarned) || 1, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'summary-semesters',
+                label: 'Semesters',
+                value: String(academicSummary.periods.length),
+                delta: 'Terms',
+                trend: 'flat',
+                tone: 'purple',
+                helper: 'Registered academic periods',
+                sparkline: [1, 2, 3, Math.max(academicSummary.periods.length, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'summary-status',
+                label: 'Current Status',
+                value: String(academicSummary.currentStatus),
+                delta: 'Standing',
+                trend: 'up',
+                tone: 'warning',
+                helper: 'Latest academic standing',
+                sparkline: [2, 3, 3, 4],
+              }}
+            />
           </section>
 
           <AcademicSummaryTrend periods={academicSummary.periods} />

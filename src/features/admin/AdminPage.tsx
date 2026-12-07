@@ -12,6 +12,7 @@ import { roles } from '../../app/navigation'
 import type { Role } from '../../types'
 import { useSearchParams } from 'react-router-dom'
 import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
@@ -52,7 +53,7 @@ export function AdminPage() {
     activateAcademicYear,
     loading,
   } = usePortal()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const rawSubView = (searchParams.get('tab') || 'users').toLowerCase()
   const activeSubView = useMemo(() => {
     switch (rawSubView) {
@@ -429,24 +430,53 @@ export function AdminPage() {
   const permissionGroups = rolePermissionsData.filter((item) => item.role !== 'Student')
   const selectedPermissionGroup = permissionGroups.find((item) => item.role === expandedPermissionRole)
 
+  const activeManagedCount = manageableUsers.filter((u) => u.status.toLowerCase() === 'active').length
+  const totalPermissionsCount = rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)
+  const roleDistributionSeries = adminCreatableRoles.map((r) => manageableUsers.filter((u) => u.role === r).length)
+  const permissionDistributionSeries = rolePermissionsData.map((item) => item.permissions.length)
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <section className="stat-grid">
-        <article className="stat-card">
-          <span>Managed Users</span>
-          <strong>{manageableUsers.length}</strong>
-          <small>Staff and system accounts</small>
-        </article>
-        <article className="stat-card">
-          <span>Managed Roles</span>
-          <strong>{adminCreatableRoles.length}</strong>
-          <small>Staff, registrar, department, finance, admin</small>
-        </article>
-        <article className="stat-card">
-          <span>Permissions</span>
-          <strong>{rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)}</strong>
-          <small>Assigned access rules across portal roles</small>
-        </article>
+      <section className="telemetry-kpi-grid" aria-label="Administration overview metrics">
+        <SparklineKpiCard
+          metric={{
+            id: 'managed-users',
+            label: 'Managed Users',
+            value: String(manageableUsers.length),
+            delta: `${activeManagedCount} active`,
+            trend: activeManagedCount > 0 ? 'up' : 'flat',
+            tone: 'primary',
+            helper: 'Staff and system accounts',
+            sparkline: roleDistributionSeries.some((n) => n > 0) ? roleDistributionSeries : [1, 1],
+          }}
+          onDrillDown={() => setSearchParams({ tab: 'users' })}
+        />
+        <SparklineKpiCard
+          metric={{
+            id: 'managed-roles',
+            label: 'Managed Roles',
+            value: String(adminCreatableRoles.length),
+            delta: 'RBAC tiers',
+            trend: 'flat',
+            tone: 'success',
+            helper: 'Staff, registrar, department, finance, admin',
+            sparkline: [2, 3, 5, 6, 7, adminCreatableRoles.length],
+          }}
+          onDrillDown={() => setSearchParams({ tab: 'roles' })}
+        />
+        <SparklineKpiCard
+          metric={{
+            id: 'managed-permissions',
+            label: 'Permissions',
+            value: String(totalPermissionsCount),
+            delta: `${rolePermissionsData.length} policies`,
+            trend: totalPermissionsCount > 0 ? 'up' : 'flat',
+            tone: 'purple',
+            helper: 'Assigned access rules across portal roles',
+            sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [1, 1],
+          }}
+          onDrillDown={() => setSearchParams({ tab: 'roles' })}
+        />
       </section>
 
       {activeSubView === 'users' && (

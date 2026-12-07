@@ -23,10 +23,11 @@ import (
 )
 
 type Handler struct {
-	store         store.Store
-	tokens        *auth.TokenService
-	secureCookies bool
-	projectRoot   string
+	store              store.Store
+	tokens             *auth.TokenService
+	secureCookies      bool
+	projectRoot        string
+	sessionIdleTimeout time.Duration
 }
 
 var (
@@ -48,6 +49,23 @@ func (h *Handler) SetProjectRoot(root string) {
 	if strings.TrimSpace(root) != "" {
 		h.projectRoot = root
 	}
+}
+
+func (h *Handler) SetSessionIdleTimeout(timeout time.Duration) {
+	if timeout > 0 {
+		h.sessionIdleTimeout = timeout
+	}
+}
+
+func (h *Handler) effectiveSessionExpiresAt() time.Time {
+	ttl := time.Duration(h.tokens.RefreshTTLSeconds()) * time.Second
+	if h.sessionIdleTimeout > 0 && (ttl <= 0 || h.sessionIdleTimeout < ttl) {
+		ttl = h.sessionIdleTimeout
+	}
+	if ttl <= 0 {
+		ttl = 15 * time.Minute
+	}
+	return time.Now().Add(ttl)
 }
 
 func (h *Handler) audit(c *gin.Context, action, entityType, entityID, status string) {
@@ -194,7 +212,7 @@ func (h *Handler) Login(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue session"})
 		return
 	}
-	if err := h.store.CreateAuthSession(user.ID, sessionID, hashToken(refreshToken), time.Now().Add(time.Duration(h.tokens.RefreshTTLSeconds())*time.Second)); err != nil {
+	if err := h.store.CreateAuthSession(user.ID, sessionID, hashToken(refreshToken), h.effectiveSessionExpiresAt()); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
 		return
 	}
@@ -245,7 +263,7 @@ func (h *Handler) RefreshSession(c *gin.Context) {
 		claims.SessionID,
 		hashToken(rawToken),
 		hashToken(nextRefreshToken),
-		time.Now().Add(time.Duration(h.tokens.RefreshTTLSeconds())*time.Second),
+		h.effectiveSessionExpiresAt(),
 	)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not validate session; retry shortly"})
@@ -337,7 +355,7 @@ func (h *Handler) setRefreshCookie(c *gin.Context, refreshToken string) {
 		Name:     refreshCookieName,
 		Value:    refreshToken,
 		Path:     "/api/auth",
-		MaxAge:   int(h.tokens.RefreshTTLSeconds()),
+		MaxAge:   0,
 		HttpOnly: true,
 		Secure:   h.secureCookies,
 		SameSite: sameSite,

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, type ReactNode } from 'react'
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import type {
   AcademicUnit,
   AcademicYear,
@@ -62,9 +62,21 @@ import {
 } from '../lib/api/client'
 import { PortalContext } from './portalContext'
 import { downloadBlob, downloadTextFile } from '../lib/utils'
+import {
+  ACTIVITY_HEARTBEAT_MS,
+  IDLE_TIMEOUT_MS,
+  SESSION_ACTIVE_STORAGE_KEY,
+  clearSessionLifecycleStorage,
+  hasStoredActiveSession,
+  isBrowserReload,
+  isIdleExpired,
+  isPublicRoutePath,
+  markSessionActivity,
+  readLastActivityTimestamp,
+  shouldSlidingRefresh,
+} from './sessionLifecycle'
 
 const legacyTokenStorageKey = 'mudayhub.accessToken'
-const sessionTimeoutMs = 30 * 60 * 1000
 const emptyData = createEmptyPortalData()
 
 export function PortalProvider({ children }: { children: ReactNode }) {
@@ -74,6 +86,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [apiConnected, setApiConnected] = useState(false)
   const [requiresPasswordChange, setRequiresPasswordChange] = useState(false)
   const [accessToken, setAccessToken] = useState<string | null>(null)
+  const accessTokenRef = useRef<string | null>(null)
+  const didInitLifecycleRef = useRef(false)
+  const lastSlidingRefreshRef = useRef<number>(0)
+  const lastActivityWriteRef = useRef<number>(0)
+
+  useEffect(() => {
+    accessTokenRef.current = accessToken
+  }, [accessToken])
   const [notice, setNotice] = useState('Sign in to access university records.')
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [capacityPublished, setCapacityPublished] = useState(emptyData.capacityPublished)
@@ -408,10 +428,13 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         show('Please change your temporary password to continue.', 'warning')
       }
       await hydrateRoleData(createApiClient(() => session.accessToken), session.user.role)
+      lastSlidingRefreshRef.current = Date.now()
+      markSessionActivity(Date.now())
       setApiConnected(true)
       setIsSignedIn(true)
       setNotice('Connected to live university records.')
     } catch {
+      clearSessionLifecycleStorage()
       window.localStorage.removeItem(legacyTokenStorageKey)
       setApiConnected(false)
       setAccessToken(null)
@@ -423,6 +446,27 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setLoading(false)
     }
   }, [hydrateRoleData, show])
+
+  const endAuthenticatedSession = useCallback((message: string, navigateToLogin: boolean, showToast = true) => {
+    const token = accessTokenRef.current
+    clearSessionLifecycleStorage()
+    window.localStorage.removeItem(legacyTokenStorageKey)
+    void createApiClient(() => token).logout().catch(() => undefined)
+    setIsSignedIn(false)
+    setAccessToken(null)
+    setCurrentUser(null)
+    setApiConnected(false)
+    setRequiresPasswordChange(false)
+    resetPortalData('Student')
+    if (navigateToLogin && window.location.pathname !== '/login') {
+      window.history.replaceState(null, '', '/login')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
+    setNotice(message)
+    if (showToast) {
+      show(message, 'warning')
+    }
+  }, [resetPortalData, show])
 
   const signIn = useCallback(async (username: string, password: string) => {
     setLoading(true)
@@ -444,11 +488,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
       const authedClient = createApiClient(() => session.accessToken)
       await hydrateRoleData(authedClient, session.user.role)
+      lastSlidingRefreshRef.current = Date.now()
+      markSessionActivity(Date.now())
       setApiConnected(true)
       setIsSignedIn(true)
       show('Signed in successfully.', 'success')
       return true
     } catch {
+      clearSessionLifecycleStorage()
       window.localStorage.removeItem(legacyTokenStorageKey)
       setAccessToken(null)
       setCurrentUser(null)
@@ -463,18 +510,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   }, [hydrateRoleData, show])
 
   const signOut = useCallback(() => {
-    void createApiClient(() => accessToken).logout().catch(() => undefined)
-    window.history.replaceState(null, '', '/login')
-    setIsSignedIn(false)
-    setAccessToken(null)
-    setCurrentUser(null)
-    setApiConnected(false)
-    setRequiresPasswordChange(false)
-    resetPortalData('Student')
-    window.localStorage.removeItem(legacyTokenStorageKey)
-    setNotice('Sign in to access university records.')
-    show('Session ended.', 'warning')
-  }, [accessToken, resetPortalData, show])
+    endAuthenticatedSession('Session ended.', true, true)
+  }, [endAuthenticatedSession])
 
   const updateStudentRecord = useCallback(async (profile: StudentProfile) => {
     setLoading(true)
@@ -1985,44 +2022,132 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   }, [accessToken, show])
 
   useEffect(() => {
+    if (didInitLifecycleRef.current) return
+
     const token = window.localStorage.getItem(legacyTokenStorageKey) ?? undefined
+    const hadSession = hasStoredActiveSession() || Boolean(token)
+    const lastActivity = readLastActivityTimestamp()
+    const currentPath = window.location.pathname
+    const onProtectedRoute = !isPublicRoutePath(currentPath)
+
+    if (isBrowserReload()) {
+      const timer = window.setTimeout(() => {
+        didInitLifecycleRef.current = true
+        if (hadSession || onProtectedRoute) {
+          endAuthenticatedSession('Session ended after page refresh. Sign in again.', hadSession || onProtectedRoute, hadSession)
+        } else {
+          clearSessionLifecycleStorage()
+          void createApiClient(() => null).logout().catch(() => undefined)
+        }
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
+
+    if (hadSession && isIdleExpired(lastActivity, Date.now(), IDLE_TIMEOUT_MS)) {
+      const timer = window.setTimeout(() => {
+        didInitLifecycleRef.current = true
+        endAuthenticatedSession('Session timed out due to inactivity. Sign in again.', true, true)
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
 
     const timer = window.setTimeout(() => {
+      didInitLifecycleRef.current = true
       void restoreSession(token)
     }, 0)
 
     return () => window.clearTimeout(timer)
-  }, [restoreSession])
+  }, [endAuthenticatedSession, restoreSession])
 
   useEffect(() => {
     if (!isSignedIn) return
 
     let timer = 0
+    let slidingRefreshInFlight = false
+
     const timeoutSession = () => {
-      setIsSignedIn(false)
-      setAccessToken(null)
-      setCurrentUser(null)
-      setApiConnected(false)
-      setRequiresPasswordChange(false)
-      resetPortalData('Student')
-      void createApiClient(() => accessToken).logout().catch(() => undefined)
-      window.localStorage.removeItem(legacyTokenStorageKey)
-      setNotice('Session timed out. Sign in again.')
-      show('Session timed out. Sign in again.', 'warning')
+      endAuthenticatedSession('Session timed out due to inactivity. Sign in again.', true, true)
     }
-    const resetTimer = () => {
+
+    const scheduleIdleTimer = (nowMs: number) => {
+      const last = readLastActivityTimestamp() ?? nowMs
+      const remaining = Math.max(0, IDLE_TIMEOUT_MS - (nowMs - last))
       window.clearTimeout(timer)
-      timer = window.setTimeout(timeoutSession, sessionTimeoutMs)
+      timer = window.setTimeout(timeoutSession, remaining)
     }
+
+    const handleUserActivity = () => {
+      const nowMs = Date.now()
+      const storedLast = readLastActivityTimestamp()
+      if (isIdleExpired(storedLast, nowMs, IDLE_TIMEOUT_MS)) {
+        timeoutSession()
+        return
+      }
+      if (nowMs - lastActivityWriteRef.current >= 2000) {
+        lastActivityWriteRef.current = nowMs
+        markSessionActivity(nowMs)
+      }
+      scheduleIdleTimer(nowMs)
+
+      if (lastSlidingRefreshRef.current === 0) {
+        lastSlidingRefreshRef.current = nowMs
+      }
+      if (!slidingRefreshInFlight && shouldSlidingRefresh(lastSlidingRefreshRef.current, nowMs)) {
+        slidingRefreshInFlight = true
+        lastSlidingRefreshRef.current = nowMs
+        void createApiClient(() => null)
+          .refreshSession()
+          .then((session) => {
+            setAccessToken(session.accessToken)
+          })
+          .catch(() => {
+            timeoutSession()
+          })
+          .finally(() => {
+            slidingRefreshInFlight = false
+          })
+      }
+    }
+
+    const checkInactivity = () => {
+      const nowMs = Date.now()
+      if (!hasStoredActiveSession() || isIdleExpired(readLastActivityTimestamp(), nowMs, IDLE_TIMEOUT_MS)) {
+        timeoutSession()
+        return
+      }
+      scheduleIdleTimer(nowMs)
+    }
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkInactivity()
+      }
+    }
+
+    const handleStorageSync = (event: StorageEvent) => {
+      if (event.key === SESSION_ACTIVE_STORAGE_KEY && event.newValue !== '1') {
+        endAuthenticatedSession('Signed out in another tab.', true, false)
+      }
+    }
+
     const events = ['click', 'keydown', 'mousemove', 'touchstart', 'scroll']
-    events.forEach((eventName) => window.addEventListener(eventName, resetTimer, { passive: true }))
-    resetTimer()
+    events.forEach((eventName) => window.addEventListener(eventName, handleUserActivity, { passive: true }))
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    window.addEventListener('storage', handleStorageSync)
+
+    const heartbeat = window.setInterval(checkInactivity, ACTIVITY_HEARTBEAT_MS)
+    scheduleIdleTimer(Date.now())
 
     return () => {
       window.clearTimeout(timer)
-      events.forEach((eventName) => window.removeEventListener(eventName, resetTimer))
+      window.clearInterval(heartbeat)
+      events.forEach((eventName) => window.removeEventListener(eventName, handleUserActivity))
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+      window.removeEventListener('storage', handleStorageSync)
     }
-  }, [accessToken, isSignedIn, resetPortalData, show])
+  }, [endAuthenticatedSession, isSignedIn])
 
   return (
     <PortalContext.Provider

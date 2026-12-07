@@ -19,6 +19,7 @@ func main() {
 	tokenService := auth.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	handlers := handler.New(appStore, tokenService, cfg.AuthCookieSecure)
 	handlers.SetProjectRoot(cfg.ProjectRoot)
+	handlers.SetSessionIdleTimeout(cfg.SessionIdleTimeout)
 
 	router := routes.NewRouter(cfg, handlers, tokenService, appStore)
 

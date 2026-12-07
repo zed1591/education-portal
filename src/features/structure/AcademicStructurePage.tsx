@@ -10,6 +10,7 @@ import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PublicContentManager } from './PublicContentManager'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { AcademicUnit } from '../../types'
 
 export function AcademicStructurePage() {
@@ -333,27 +334,55 @@ export function AcademicStructurePage() {
 
       {activeSubView === 'curriculum' && (
         <>
-          <section className="stat-grid">
-            <article className="stat-card">
-              <span>Courses</span>
-              <strong>{courseCatalogData.length}</strong>
-              <small>Live catalog records</small>
-            </article>
-            <article className="stat-card">
-              <span>Programs</span>
-              <strong>{curriculumPrograms}</strong>
-              <small>Programs represented in catalog</small>
-            </article>
-            <article className="stat-card">
-              <span>Credits</span>
-              <strong>{curriculumCredits}</strong>
-              <small>Total registered course credits</small>
-            </article>
-            <article className="stat-card">
-              <span>Departments</span>
-              <strong>{curriculumDepartments}</strong>
-              <small>Academic departments with catalog records</small>
-            </article>
+          <section className="telemetry-kpi-grid" aria-label="Curriculum overview metrics">
+            <SparklineKpiCard
+              metric={{
+                id: 'curriculum-courses',
+                label: 'Courses',
+                value: String(courseCatalogData.length),
+                delta: 'Catalog',
+                trend: courseCatalogData.length > 0 ? 'up' : 'flat',
+                tone: 'primary',
+                helper: 'Live catalog records',
+                sparkline: [3, 6, 9, Math.max(courseCatalogData.length, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'curriculum-programs',
+                label: 'Programs',
+                value: String(curriculumPrograms),
+                delta: 'Degree Tracks',
+                trend: 'flat',
+                tone: 'success',
+                helper: 'Programs represented in catalog',
+                sparkline: [1, 2, 3, Math.max(curriculumPrograms, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'curriculum-credits',
+                label: 'Credits',
+                value: String(curriculumCredits),
+                delta: 'Total Load',
+                trend: 'up',
+                tone: 'purple',
+                helper: 'Total registered course credits',
+                sparkline: [12, 24, 36, Math.max(curriculumCredits, 1)],
+              }}
+            />
+            <SparklineKpiCard
+              metric={{
+                id: 'curriculum-depts',
+                label: 'Departments',
+                value: String(curriculumDepartments),
+                delta: 'Active',
+                trend: 'flat',
+                tone: 'warning',
+                helper: 'Academic departments with catalog records',
+                sparkline: [1, 2, 3, Math.max(curriculumDepartments, 1)],
+              }}
+            />
           </section>
 
           <div className="panel">

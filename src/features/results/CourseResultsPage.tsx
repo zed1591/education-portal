@@ -12,6 +12,7 @@ import { filterRows } from '../../lib/utils'
 import type { CourseResult, CourseSection } from '../../types'
 import { TimetableSchedule } from '../../components/timetable/TimetableSchedule'
 import { CourseRegistrationWorkbench } from '../../components/registration/CourseRegistrationWorkbench'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 
 const gradeOptions = ['', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F']
 
@@ -282,28 +283,56 @@ export function CourseResultsPage() {
         />
       )}
 
-      <section className="stat-grid">
-        <article className="stat-card">
-          <span>Total Results</span>
-          <strong>{courseResultsData.length}</strong>
-          <small>Visible to your role</small>
-        </article>
-        <article className="stat-card">
-          <span>Department Review</span>
-          <strong>{submittedCount}</strong>
-          <small>Submitted by instructors</small>
-        </article>
-        <article className="stat-card">
-          <span>Official Records</span>
-          <strong>{postedCount}</strong>
-          <small>Posted to transcript records</small>
-        </article>
+      <section className="telemetry-kpi-grid" aria-label="Course results overview metrics">
+        <SparklineKpiCard
+          metric={{
+            id: 'results-total',
+            label: 'Total Results',
+            value: String(courseResultsData.length),
+            delta: 'Ledger',
+            trend: courseResultsData.length > 0 ? 'up' : 'flat',
+            tone: 'primary',
+            helper: 'Visible to your role',
+            sparkline: [2, 5, 8, Math.max(courseResultsData.length, 1)],
+          }}
+        />
+        <SparklineKpiCard
+          metric={{
+            id: 'results-review',
+            label: 'Department Review',
+            value: String(submittedCount),
+            delta: submittedCount > 0 ? 'Pending' : 'Clear',
+            trend: submittedCount > 0 ? 'down' : 'flat',
+            tone: 'warning',
+            helper: 'Submitted by instructors',
+            sparkline: [1, 2, Math.max(submittedCount, 1), submittedCount],
+          }}
+        />
+        <SparklineKpiCard
+          metric={{
+            id: 'results-posted',
+            label: 'Official Records',
+            value: String(postedCount),
+            delta: 'Posted',
+            trend: postedCount > 0 ? 'up' : 'flat',
+            tone: 'success',
+            helper: 'Posted to transcript records',
+            sparkline: [1, 3, 5, Math.max(postedCount, 1)],
+          }}
+        />
         {role === 'Instructor' && (
-          <article className="stat-card">
-            <span>Returned</span>
-            <strong>{returnedCount}</strong>
-            <small>Needs correction before resubmission</small>
-          </article>
+          <SparklineKpiCard
+            metric={{
+              id: 'results-returned',
+              label: 'Returned',
+              value: String(returnedCount),
+              delta: 'Action',
+              trend: returnedCount > 0 ? 'down' : 'flat',
+              tone: 'danger',
+              helper: 'Needs correction before resubmission',
+              sparkline: [returnedCount, 1, returnedCount, returnedCount],
+            }}
+          />
         )}
       </section>
 

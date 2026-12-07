@@ -25,6 +25,7 @@ type Config struct {
 	ProjectRoot              string
 	AccessTokenTTL           time.Duration
 	RefreshTokenTTL          time.Duration
+	SessionIdleTimeout       time.Duration
 	LoginRateLimit           int
 	AuthCookieSecure         bool
 	HTTPSEnforced            bool
@@ -52,6 +53,7 @@ func Load() Config {
 		ProjectRoot:              env("TRUSTNIL_ROOT", "."),
 		AccessTokenTTL:           time.Duration(envInt("ACCESS_TOKEN_TTL_MINUTES", 15)) * time.Minute,
 		RefreshTokenTTL:          time.Duration(envInt("REFRESH_TOKEN_TTL_DAYS", 7)) * 24 * time.Hour,
+		SessionIdleTimeout:       time.Duration(envInt("SESSION_IDLE_TIMEOUT_MINUTES", 15)) * time.Minute,
 		LoginRateLimit:           envInt("LOGIN_RATE_LIMIT_PER_MINUTE", 20),
 		HTTPSEnforced:            envBool("HTTPS_ENFORCED", environment == "production"),
 		TrustedProxies:           envList("TRUSTED_PROXIES"),
