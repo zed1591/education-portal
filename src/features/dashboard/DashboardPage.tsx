@@ -8,13 +8,16 @@ import {
   Briefcase,
   ClipboardCheck,
   Database,
+  Download,
   FileCheck2,
   FileText,
+  Filter,
   Gauge,
   GraduationCap,
   Grid3X3,
   Layers,
   PieChart,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -30,7 +33,6 @@ import { useFocusMain } from '../../hooks/useFocusManagement'
 import { downloadCsv, downloadTextFile } from '../../lib/utils'
 import {
   clearanceProgress,
-  displaySessionId,
   financeQueueStats,
   studentPlacementRank,
 } from './dashboardUtils'
@@ -111,6 +113,7 @@ export function DashboardPage() {
 
   const [managerMode, setManagerMode] = useState<'executive' | 'operational'>('executive')
   const [filters, setFilters] = useState<TelemetryFilterState>(INITIAL_FILTERS)
+  const [showFilters, setShowFilters] = useState(false)
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(() =>
@@ -424,14 +427,18 @@ export function DashboardPage() {
 
   const resetFilters = () => setFilters(INITIAL_FILTERS)
 
-  const sessionId = displaySessionId(role, currentUser)
+  const hasDeptUtilization = departmentTelemetry.some(
+    (d) => d.students > 0 || d.sections > 0,
+  )
+  const hasAcademicReadiness =
+    clearanceRowsData.length > 0 ||
+    courseSectionsData.length > 0 ||
+    transcriptRequestsData.length > 0
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <DashboardHero role={role} currentUser={currentUser} sessionId={sessionId} />
-
       <div className="telemetry-shell">
-        {/* Workspace Switcher */}
+        {/* Compact Workspace Bar */}
         <div className="telemetry-workspace-bar">
           <div className="telemetry-tabs" role="tablist" aria-label="Dashboard workspaces">
             <button
@@ -465,24 +472,60 @@ export function DashboardPage() {
               Activity Log ({filteredEvents.length})
             </button>
           </div>
+
+          <div className="telemetry-live-controls">
+            {activeWorkspace === 'analytics' && (
+              <button
+                type="button"
+                className={`telemetry-ctrl-btn ${showFilters ? 'is-active' : ''}`}
+                onClick={() => setShowFilters((v) => !v)}
+              >
+                <Filter size={13} />
+                <span>Filters</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="telemetry-ctrl-btn"
+              onClick={() => void handleManualRefresh()}
+              disabled={isRefreshing}
+              title="Refresh dashboard data"
+            >
+              <RefreshCw size={13} className={isRefreshing ? 'spin-icon' : ''} />
+              <span>Refresh</span>
+            </button>
+            {activeWorkspace !== 'summary' && (
+              <button
+                type="button"
+                className="telemetry-ctrl-btn"
+                onClick={exportTelemetryCsv}
+                title="Export filtered records to CSV"
+              >
+                <Download size={13} />
+                <span>Export</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Search & Filter Bar */}
-        <DashboardFilterBar
-          filters={filters}
-          departments={availableDepartments}
-          modules={availableModules}
-          totalCount={allEvents.length}
-          filteredCount={filteredEvents.length}
-          autoRefresh={autoRefresh}
-          isRefreshing={isRefreshing}
-          lastUpdated={lastUpdated}
-          onChange={updateFilters}
-          onReset={resetFilters}
-          onRefresh={() => void handleManualRefresh()}
-          onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-          onExportCsv={exportTelemetryCsv}
-        />
+        {/* Search & Filter Bar (shown on Activity Log or when Filters toggled on Analytics) */}
+        {(activeWorkspace === 'discover' || (activeWorkspace === 'analytics' && showFilters)) && (
+          <DashboardFilterBar
+            filters={filters}
+            departments={availableDepartments}
+            modules={availableModules}
+            totalCount={allEvents.length}
+            filteredCount={filteredEvents.length}
+            autoRefresh={autoRefresh}
+            isRefreshing={isRefreshing}
+            lastUpdated={lastUpdated}
+            onChange={updateFilters}
+            onReset={resetFilters}
+            onRefresh={() => void handleManualRefresh()}
+            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+            onExportCsv={exportTelemetryCsv}
+          />
+        )}
 
         {/* KPI Strip */}
         <section className="telemetry-kpi-grid" aria-label="Portal KPI summary">
@@ -506,7 +549,7 @@ export function DashboardPage() {
                   <BarChart3 size={16} />
                   <h3>Module Activity Volume</h3>
                 </div>
-                <span className="viz-card-subtitle">Click a module column to filter</span>
+                <span className="viz-card-subtitle">Click a column to filter</span>
               </div>
               <TelemetryHistogram
                 buckets={histogramBuckets}
@@ -539,95 +582,114 @@ export function DashboardPage() {
                   <Grid3X3 size={16} />
                   <h3>Module × Status Matrix</h3>
                 </div>
-                <span className="viz-card-subtitle">Activity counts across academic modules</span>
+                <span className="viz-card-subtitle">Activity counts by module</span>
               </div>
               <HeatmapMatrix rows={heatmapRows} />
             </div>
 
-            <div className="viz-card col-span-6">
-              <div className="viz-card-head">
-                <div className="viz-card-title">
-                  <Database size={16} />
-                  <h3>Department Utilization &amp; Capacity</h3>
+            {hasDeptUtilization ? (
+              <div className="viz-card col-span-6">
+                <div className="viz-card-head">
+                  <div className="viz-card-title">
+                    <Database size={16} />
+                    <h3>Department Utilization &amp; Capacity</h3>
+                  </div>
+                  <span className="viz-card-subtitle">Click department to filter</span>
                 </div>
-                <span className="viz-card-subtitle">Click department to filter</span>
-              </div>
-              <HorizontalBarPanel
-                unit="%"
-                items={departmentTelemetry.map((d) => ({
-                  label: d.department,
-                  value: d.utilizationPct,
-                  max: 100,
-                  meta: `${d.students} students · ${d.sections} sections`,
-                  tone:
-                    d.unassignedSections > 0
-                      ? 'warning'
-                      : d.utilizationPct >= 85
-                        ? 'success'
-                        : 'primary',
-                }))}
-                onSelect={(dept) =>
-                  updateFilters({ department: filters.department === dept ? 'all' : dept })
-                }
-              />
-            </div>
-
-            <div className="viz-card col-span-5">
-              <div className="viz-card-head">
-                <div className="viz-card-title">
-                  <BookOpen size={16} />
-                  <h3>{secondaryDonutChart.title}</h3>
-                </div>
-                <span className="viz-card-subtitle">{secondaryDonutChart.subtitle}</span>
-              </div>
-              <DonutRingChart centerLabel={secondaryDonutChart.centerLabel} data={secondaryDonutChart.data} />
-            </div>
-
-            <div className="viz-card col-span-7">
-              <div className="viz-card-head">
-                <div className="viz-card-title">
-                  <Gauge size={16} />
-                  <h3>Institutional Readiness</h3>
-                </div>
-                <span className="viz-card-subtitle">Academic &amp; registrar progress</span>
-              </div>
-              <div className="telemetry-gauge-row">
-                <GaugeMeter
-                  value={clearance.percent}
-                  label="Clearance Readiness"
-                  detail={`${clearance.cleared} of ${clearance.total} offices cleared`}
-                />
-                <GaugeMeter
-                  value={
-                    courseSectionsData.length > 0
-                      ? Math.round(
-                          ((courseSectionsData.length -
-                            courseSectionsData.filter((s) => !s.instructor || !s.instructor.trim()).length) /
-                            courseSectionsData.length) *
-                            100,
-                        )
-                      : 100
+                <HorizontalBarPanel
+                  unit="%"
+                  items={departmentTelemetry.map((d) => ({
+                    label: d.department,
+                    value: d.utilizationPct,
+                    max: 100,
+                    meta: `${d.students} students · ${d.sections} sections`,
+                    tone:
+                      d.unassignedSections > 0
+                        ? 'warning'
+                        : d.utilizationPct >= 85
+                          ? 'success'
+                          : 'primary',
+                  }))}
+                  onSelect={(dept) =>
+                    updateFilters({ department: filters.department === dept ? 'all' : dept })
                   }
-                  label="Faculty Allocation"
-                  detail={`${courseSectionsData.length} active sections`}
-                />
-                <GaugeMeter
-                  value={
-                    transcriptRequestsData.length > 0
-                      ? Math.round(
-                          (transcriptRequestsData.filter((t) =>
-                            String(t.status).toLowerCase().includes('approved'),
-                          ).length /
-                            transcriptRequestsData.length) *
-                            100,
-                        )
-                      : 100
-                  }
-                  label="Transcript Turnaround"
-                  detail={`${transcriptRequestsData.length} requests tracked`}
                 />
               </div>
-            </div>
+            ) : (
+              secondaryDonutChart.data.length > 0 && (
+                <div className="viz-card col-span-6">
+                  <div className="viz-card-head">
+                    <div className="viz-card-title">
+                      <BookOpen size={16} />
+                      <h3>{secondaryDonutChart.title}</h3>
+                    </div>
+                    <span className="viz-card-subtitle">{secondaryDonutChart.subtitle}</span>
+                  </div>
+                  <DonutRingChart centerLabel={secondaryDonutChart.centerLabel} data={secondaryDonutChart.data} />
+                </div>
+              )
+            )}
+
+            {hasDeptUtilization && secondaryDonutChart.data.length > 0 && (
+              <div className="viz-card col-span-5">
+                <div className="viz-card-head">
+                  <div className="viz-card-title">
+                    <BookOpen size={16} />
+                    <h3>{secondaryDonutChart.title}</h3>
+                  </div>
+                  <span className="viz-card-subtitle">{secondaryDonutChart.subtitle}</span>
+                </div>
+                <DonutRingChart centerLabel={secondaryDonutChart.centerLabel} data={secondaryDonutChart.data} />
+              </div>
+            )}
+
+            {hasAcademicReadiness && (
+              <div className={`viz-card ${hasDeptUtilization && secondaryDonutChart.data.length > 0 ? 'col-span-7' : 'col-span-12'}`}>
+                <div className="viz-card-head">
+                  <div className="viz-card-title">
+                    <Gauge size={16} />
+                    <h3>Institutional Readiness</h3>
+                  </div>
+                  <span className="viz-card-subtitle">Academic &amp; registrar progress</span>
+                </div>
+                <div className="telemetry-gauge-row">
+                  <GaugeMeter
+                    value={clearance.percent}
+                    label="Clearance Readiness"
+                    detail={`${clearance.cleared} of ${clearance.total} offices cleared`}
+                  />
+                  <GaugeMeter
+                    value={
+                      courseSectionsData.length > 0
+                        ? Math.round(
+                            ((courseSectionsData.length -
+                              courseSectionsData.filter((s) => !s.instructor || !s.instructor.trim()).length) /
+                              courseSectionsData.length) *
+                              100,
+                          )
+                        : 100
+                    }
+                    label="Faculty Allocation"
+                    detail={`${courseSectionsData.length} active sections`}
+                  />
+                  <GaugeMeter
+                    value={
+                      transcriptRequestsData.length > 0
+                        ? Math.round(
+                            (transcriptRequestsData.filter((t) =>
+                              String(t.status).toLowerCase().includes('approved'),
+                            ).length /
+                              transcriptRequestsData.length) *
+                              100,
+                          )
+                        : 100
+                    }
+                    label="Transcript Turnaround"
+                    detail={`${transcriptRequestsData.length} requests tracked`}
+                  />
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -757,126 +819,10 @@ export function DashboardPage() {
                 onGo={handleGo}
               />
             )}
-
-            {/* Recent Portal Activity */}
-            <section className="viz-card" aria-label="Recent portal activity">
-              <div className="viz-card-head">
-                <div className="viz-card-title">
-                  <Terminal size={16} />
-                  <h3>Recent Portal Activity</h3>
-                </div>
-                <button
-                  type="button"
-                  className="telemetry-drill-btn"
-                  onClick={() => setWorkspace('discover')}
-                >
-                  Open full activity log ({filteredEvents.length})
-                </button>
-              </div>
-              <DiscoverEventTable events={filteredEvents} onNavigate={handleGo} maxRows={6} />
-            </section>
           </>
         )}
       </div>
     </div>
-  )
-}
-
-function DashboardHero({
-  role,
-  currentUser,
-  sessionId,
-}: {
-  role: Role
-  currentUser: { fullName?: string; role?: string } | null
-  sessionId: string
-}) {
-  const copy = {
-    Student: {
-      eyebrow: 'Student workspace',
-      title: currentUser?.fullName ?? 'Your academic workspace',
-      description: 'Track placement, transcript status, clearance progress, and personal records.',
-      meta: sessionId,
-      detail: 'Signed-in student session',
-    },
-    'Registrar Manager': {
-      eyebrow: 'Registrar Executive Office',
-      title: 'Institutional Registrar Control & Governance',
-      description:
-        'Executive oversight of university admissions, academic structure, semester enrollment, permanent records, and degree conferral.',
-      meta: sessionId,
-      detail: 'Executive governance cockpit',
-    },
-    'Admission Officer': {
-      eyebrow: 'Admissions',
-      title: 'Applicant review workspace',
-      description: 'Review applications, verify admission documents, and prepare admitted student records.',
-      meta: sessionId,
-      detail: 'Admissions queue',
-    },
-    'Registration Officer': {
-      eyebrow: 'Registration',
-      title: 'Section and enrollment workspace',
-      description: 'Create sections, assign instructors, and manage student course enrollment.',
-      meta: sessionId,
-      detail: 'Enrollment operations',
-    },
-    'Records Officer': {
-      eyebrow: 'Academic records',
-      title: 'Records and documents workspace',
-      description: 'Maintain academic records, process transcripts, verify grades, and review graduation eligibility.',
-      meta: sessionId,
-      detail: 'Academic records workspace',
-    },
-    Admin: {
-      eyebrow: 'System administration',
-      title: 'Institutional access and academic settings',
-      description: 'Manage staff accounts, role-based access, audit trail, and academic-year configuration.',
-      meta: sessionId,
-      detail: 'User access and institution settings',
-    },
-    'Finance Officer': {
-      eyebrow: 'Finance office',
-      title: 'Graduation clearance',
-      description: 'Review student account balances and approve finance clearance for graduation.',
-      meta: sessionId,
-      detail: 'Finance review queue',
-    },
-    'Department Head': {
-      eyebrow: 'Department head',
-      title: 'Placement review',
-      description: 'Review applicant rankings, department capacity, and screening outcomes.',
-      meta: sessionId,
-      detail: 'Department placement round',
-    },
-    Instructor: {
-      eyebrow: 'Instructor',
-      title: 'Course results workspace',
-      description: 'Enter and review student course results for assigned modules.',
-      meta: sessionId,
-      detail: 'Assigned teaching modules',
-    },
-  }[role] ?? {
-    eyebrow: role,
-    title: 'University portal',
-    description: 'Review assigned operational queues and next actions.',
-    meta: sessionId,
-    detail: 'Active session',
-  }
-
-  return (
-    <header className="dashboard-hero">
-      <div>
-        <span className="eyebrow">{copy.eyebrow}</span>
-        <h2>{copy.title}</h2>
-        <p className="text-muted">{copy.description}</p>
-      </div>
-      <div className="dashboard-hero-meta">
-        <span>{currentUser?.fullName ?? role}</span>
-        <strong>{copy.meta}</strong>
-        <small>{copy.detail}</small>
-      </div>
-    </header>
   )
 }
 
@@ -1497,7 +1443,7 @@ function RoleInsightDashboard({
           <DonutRingChart data={data.split} centerLabel={data.splitCenterLabel || 'Total'} />
         </div>
 
-        <div className="viz-card col-span-4">
+        <div className={`viz-card ${data.tableRows.length > 0 ? 'col-span-4' : 'col-span-12'}`}>
           <div className="viz-card-head">
             <div className="viz-card-title">
               <Activity size={16} />
@@ -1523,10 +1469,12 @@ function RoleInsightDashboard({
           </div>
         </div>
 
-        <div className="viz-card col-span-8">
-          <PanelTitle icon={ClipboardCheck} title="Priority Queue" />
-          <DataTable headers={data.tableHeaders} rows={data.tableRows} />
-        </div>
+        {data.tableRows.length > 0 && (
+          <div className="viz-card col-span-8">
+            <PanelTitle icon={ClipboardCheck} title="Priority Queue" />
+            <DataTable headers={data.tableHeaders} rows={data.tableRows} />
+          </div>
+        )}
       </section>
     </div>
   )
@@ -2146,18 +2094,6 @@ function getRoleInsightData({
     }
   }
 
-  const tasks: ActionableTask[] = [
-    {
-      id: 'adm-access',
-      title: 'Access Control',
-      detail: 'Audit role permissions and configure system security policies.',
-      priority: 'info',
-      view: 'admin',
-      tab: 'roles',
-      actionLabel: 'Access Control',
-    },
-  ]
-
   return {
     title: 'System Administration',
     bars: [
@@ -2176,18 +2112,14 @@ function getRoleInsightData({
       { label: 'Security audit compliance', value: 96, detail: `${auditCount} security events recorded` },
       { label: 'Account lifecycle management', value: 92, detail: `${systemUsersCount} staff identities active` },
     ],
-    tableHeaders: ['Entity', 'Count', 'Scope'],
-    tableRows: [
-      ['System users', systemUsersCount, 'Active platform accounts'],
-      ['Role permissions', permissionCount, 'Fine-grained policy matrix'],
-      ['Security audit log', auditCount, 'Immutable audit records'],
-    ],
+    tableHeaders: [],
+    tableRows: [],
     actions: [
       { label: 'User management', view: 'admin', tab: 'users' },
       { label: 'Access control', view: 'admin', tab: 'roles' },
       { label: 'Audit trail', view: 'admin', tab: 'logs' },
       { label: 'Academic years', view: 'admin', tab: 'settings' },
     ],
-    tasks,
+    tasks: [],
   }
 }

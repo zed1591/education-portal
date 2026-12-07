@@ -40,6 +40,7 @@ export const navItems: NavItem[] = [
     subItems: [
       { id: 'summary', label: 'Work Summary' },
       { id: 'analytics', label: 'Analytics', roles: ['Registrar Manager', 'Admission Officer', 'Registration Officer', 'Records Officer', 'Department Head', 'Finance Officer', 'Admin'] },
+      { id: 'discover', label: 'Activity Log' },
     ]
   },
   { 
