@@ -13,6 +13,7 @@ import type { Role } from '../../types'
 import { useSearchParams } from 'react-router-dom'
 import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
@@ -53,7 +54,7 @@ export function AdminPage() {
     activateAcademicYear,
     loading,
   } = usePortal()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const rawSubView = (searchParams.get('tab') || 'users').toLowerCase()
   const activeSubView = useMemo(() => {
     switch (rawSubView) {
@@ -431,52 +432,199 @@ export function AdminPage() {
   const selectedPermissionGroup = permissionGroups.find((item) => item.role === expandedPermissionRole)
 
   const activeManagedCount = manageableUsers.filter((u) => u.status.toLowerCase() === 'active').length
+  const disabledManagedCount = manageableUsers.length - activeManagedCount
   const totalPermissionsCount = rolePermissionsData.reduce((sum, item) => sum + item.permissions.length, 0)
   const roleDistributionSeries = adminCreatableRoles.map((r) => manageableUsers.filter((u) => u.role === r).length)
   const permissionDistributionSeries = rolePermissionsData.map((item) => item.permissions.length)
+  const sortedPermissions = [...rolePermissionsData].sort((a, b) => b.permissions.length - a.permissions.length)
+  const topRolePerm = sortedPermissions[0]
+  const avgPermissionsPerRole = rolePermissionsData.length > 0
+    ? Math.round(totalPermissionsCount / rolePermissionsData.length)
+    : 0
+
+  const uniqueAuditActors = new Set(
+    auditLogsData.map((r) => String(r[1] ?? '').trim()).filter(Boolean),
+  ).size
+  const flaggedAuditEvents = auditLogsData.filter((r) =>
+    /reject|fail|error|pend|reset|deni|block|disable/i.test(`${r[2] ?? ''} ${r[3] ?? ''}`),
+  ).length
+  const routineAuditEvents = Math.max(0, auditLogsData.length - flaggedAuditEvents)
+
+  const activeAcademicYear =
+    academicYearsData.find((y) => y.status.toLowerCase() === 'active')?.name ||
+    systemSettingsData?.academicYear ||
+    'Unset'
+  const plannedYearsCount = academicYearsData.filter((y) => y.status.toLowerCase() === 'planned').length
+
+  const tabKpiMetrics: KpiMetric[] = useMemo(() => {
+    if (activeSubView === 'roles') {
+      return [
+        {
+          id: 'roles-tiers',
+          label: 'Managed Roles',
+          value: String(adminCreatableRoles.length),
+          delta: 'RBAC tiers',
+          trend: 'flat',
+          tone: 'primary',
+          helper: 'Staff, registrar, department, finance, admin',
+          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [2, 4, 6, adminCreatableRoles.length],
+        },
+        {
+          id: 'roles-permissions',
+          label: 'Permission Rules',
+          value: String(totalPermissionsCount),
+          delta: `${rolePermissionsData.length} policies`,
+          trend: totalPermissionsCount > 0 ? 'up' : 'flat',
+          tone: 'purple',
+          helper: `Avg ${avgPermissionsPerRole} rules per role`,
+          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [1, 1],
+        },
+        {
+          id: 'roles-top-scope',
+          label: 'Broadest Role Scope',
+          value: String(topRolePerm?.permissions.length ?? 0),
+          delta: topRolePerm?.role ?? 'RBAC',
+          trend: 'up',
+          tone: 'success',
+          helper: 'Highest permission count in policy matrix',
+          sparkline: sortedPermissions.length > 1 ? sortedPermissions.map((p) => p.permissions.length).reverse() : [1, 1],
+        },
+      ]
+    }
+
+    if (activeSubView === 'logs') {
+      return [
+        {
+          id: 'audit-total',
+          label: 'Audit Trail Events',
+          value: String(auditLogsData.length),
+          delta: 'Immutable log',
+          trend: auditLogsData.length > 0 ? 'up' : 'flat',
+          tone: 'primary',
+          helper: `${routineAuditEvents} routine or completed records`,
+          sparkline: [Math.max(1, Math.round(auditLogsData.length * 0.4)), Math.max(1, Math.round(auditLogsData.length * 0.7)), Math.max(auditLogsData.length, 1)],
+        },
+        {
+          id: 'audit-actors',
+          label: 'Active Actors',
+          value: String(uniqueAuditActors),
+          delta: 'Distinct users',
+          trend: uniqueAuditActors > 0 ? 'up' : 'flat',
+          tone: 'success',
+          helper: 'Accounts recorded in recent audit history',
+          sparkline: [1, Math.max(1, Math.round(uniqueAuditActors * 0.6)), Math.max(uniqueAuditActors, 1)],
+        },
+        {
+          id: 'audit-flagged',
+          label: 'Security & Review Flags',
+          value: String(flaggedAuditEvents),
+          delta: flaggedAuditEvents > 0 ? 'Attention' : 'Normal',
+          trend: flaggedAuditEvents > 0 ? 'down' : 'flat',
+          tone: flaggedAuditEvents > 0 ? 'warning' : 'purple',
+          helper: 'Password resets, blocks, rejections, or holds',
+          sparkline: [0, Math.max(1, Math.round(flaggedAuditEvents * 0.5)), Math.max(flaggedAuditEvents, 1)],
+        },
+      ]
+    }
+
+    if (activeSubView === 'settings') {
+      return [
+        {
+          id: 'settings-year',
+          label: 'Active Academic Year',
+          value: activeAcademicYear,
+          delta: systemSettingsData?.placementRound || 'Configured',
+          trend: 'flat',
+          tone: 'primary',
+          helper: `Transcript mode: ${systemSettingsData?.transcriptMode || 'Unavailable'}`,
+          sparkline: [1, 2, Math.max(academicYearsData.length, 1)],
+        },
+        {
+          id: 'settings-cycles',
+          label: 'Calendar Cycles',
+          value: String(academicYearsData.length),
+          delta: `${plannedYearsCount} planned`,
+          trend: academicYearsData.length > 0 ? 'up' : 'flat',
+          tone: 'success',
+          helper: 'Registered institutional academic years',
+          sparkline: [1, Math.max(1, academicYearsData.length - plannedYearsCount), Math.max(academicYearsData.length, 1)],
+        },
+        {
+          id: 'settings-audit-policy',
+          label: 'Audit Policy Mode',
+          value: systemSettingsData?.auditLogging || (apiConnected ? 'Enabled' : 'Offline'),
+          delta: apiConnected ? 'API Live' : 'Offline',
+          trend: apiConnected ? 'up' : 'flat',
+          tone: apiConnected ? 'purple' : 'warning',
+          helper: 'System-wide telemetry & audit capture',
+          sparkline: [1, 2, 3, 3],
+        },
+      ]
+    }
+
+    return [
+      {
+        id: 'users-total',
+        label: 'Staff & System Accounts',
+        value: String(manageableUsers.length),
+        delta: `${activeManagedCount} active`,
+        trend: activeManagedCount > 0 ? 'up' : 'flat',
+        tone: 'primary',
+        helper: `${disabledManagedCount} disabled accounts`,
+        sparkline: roleDistributionSeries.some((n) => n > 0) ? roleDistributionSeries : [1, 1],
+      },
+      {
+        id: 'users-active-rate',
+        label: 'Active Accounts',
+        value: String(activeManagedCount),
+        delta: `${Math.round((activeManagedCount / Math.max(manageableUsers.length, 1)) * 100)}% enabled`,
+        trend: activeManagedCount > 0 ? 'up' : 'flat',
+        tone: 'success',
+        helper: `${adminCreatableRoles.length} non-student role groups`,
+        sparkline: roleDistributionSeries.slice(0, 6).some((n) => n > 0) ? roleDistributionSeries.slice(0, 6) : [1, 1],
+      },
+      {
+        id: 'users-requests',
+        label: 'Pending Access Requests',
+        value: String(pendingAccountRequests.length),
+        delta: `${accountRequestsData.length} total requests`,
+        trend: pendingAccountRequests.length > 0 ? 'down' : 'flat',
+        tone: pendingAccountRequests.length > 0 ? 'warning' : 'purple',
+        helper: pendingAccountRequests.length > 0 ? 'Awaiting credential review' : 'No pending onboarding requests',
+        sparkline: [Math.max(accountRequestsData.length, 1), pendingAccountRequests.length, Math.max(accountRequestsData.length - pendingAccountRequests.length, 0)],
+      },
+    ]
+  }, [
+    academicYearsData.length,
+    accountRequestsData.length,
+    activeAcademicYear,
+    activeManagedCount,
+    activeSubView,
+    apiConnected,
+    auditLogsData.length,
+    avgPermissionsPerRole,
+    disabledManagedCount,
+    flaggedAuditEvents,
+    manageableUsers.length,
+    pendingAccountRequests.length,
+    permissionDistributionSeries,
+    plannedYearsCount,
+    roleDistributionSeries,
+    rolePermissionsData.length,
+    routineAuditEvents,
+    sortedPermissions,
+    systemSettingsData,
+    topRolePerm,
+    totalPermissionsCount,
+    uniqueAuditActors,
+  ])
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <section className="telemetry-kpi-grid" aria-label="Administration overview metrics">
-        <SparklineKpiCard
-          metric={{
-            id: 'managed-users',
-            label: 'Managed Users',
-            value: String(manageableUsers.length),
-            delta: `${activeManagedCount} active`,
-            trend: activeManagedCount > 0 ? 'up' : 'flat',
-            tone: 'primary',
-            helper: 'Staff and system accounts',
-            sparkline: roleDistributionSeries.some((n) => n > 0) ? roleDistributionSeries : [1, 1],
-          }}
-          onDrillDown={() => setSearchParams({ tab: 'users' })}
-        />
-        <SparklineKpiCard
-          metric={{
-            id: 'managed-roles',
-            label: 'Managed Roles',
-            value: String(adminCreatableRoles.length),
-            delta: 'RBAC tiers',
-            trend: 'flat',
-            tone: 'success',
-            helper: 'Staff, registrar, department, finance, admin',
-            sparkline: [2, 3, 5, 6, 7, adminCreatableRoles.length],
-          }}
-          onDrillDown={() => setSearchParams({ tab: 'roles' })}
-        />
-        <SparklineKpiCard
-          metric={{
-            id: 'managed-permissions',
-            label: 'Permissions',
-            value: String(totalPermissionsCount),
-            delta: `${rolePermissionsData.length} policies`,
-            trend: totalPermissionsCount > 0 ? 'up' : 'flat',
-            tone: 'purple',
-            helper: 'Assigned access rules across portal roles',
-            sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [1, 1],
-          }}
-          onDrillDown={() => setSearchParams({ tab: 'roles' })}
-        />
+      <section className="telemetry-kpi-grid" aria-label={`Administration ${activeSubView} metrics`}>
+        {tabKpiMetrics.map((metric) => (
+          <SparklineKpiCard key={metric.id} metric={metric} />
+        ))}
       </section>
 
       {activeSubView === 'users' && (
