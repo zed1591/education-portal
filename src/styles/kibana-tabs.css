@@ -1,0 +1,313 @@
+/* Shared Kibana-inspired workspace styling for all authenticated portal tabs (.portal-shell) */
+
+.portal-shell .view-content {
+  padding: 18px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: #f8fafc;
+}
+
+.portal-shell .view-content > section:not(.telemetry-workspace-bar),
+.portal-shell .view-content > div:not(.telemetry-workspace-bar),
+.portal-shell .page-stack,
+.portal-shell .stack-grid {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+}
+
+/* Workspace Bar Parity on Sub-Tabs */
+.portal-shell .telemetry-workspace-bar {
+  flex-shrink: 0;
+}
+
+.portal-shell .telemetry-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+/* Kibana Viz Card Panels */
+.portal-shell .panel {
+  position: relative;
+  min-width: 0;
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 6px 16px -8px rgba(15, 23, 42, 0.05);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.portal-shell .panel:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07), 0 10px 22px -12px rgba(15, 23, 42, 0.08);
+}
+
+.portal-shell .panel.highlight-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  border-radius: 12px 12px 0 0;
+  background: #2563eb;
+}
+
+.portal-shell .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.portal-shell .panel-title svg {
+  width: 17px;
+  height: 17px;
+  color: #2563eb;
+  flex-shrink: 0;
+}
+
+.portal-shell .panel-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: 0;
+}
+
+.portal-shell .section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.portal-shell .section-head .panel-title {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* Kibana KPI Stat Strip Parity */
+.portal-shell .stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.portal-shell .stat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 6px 16px -8px rgba(15, 23, 42, 0.05);
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.portal-shell .stat-card:hover {
+  transform: translateY(-2px);
+  border-color: #cbd5e1;
+}
+
+.portal-shell .stat-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: #2563eb;
+}
+
+.portal-shell .stat-card:nth-child(2)::before { background: #059669; }
+.portal-shell .stat-card:nth-child(3)::before { background: #d97706; }
+.portal-shell .stat-card:nth-child(4)::before { background: #7c3aed; }
+
+.portal-shell .stat-card span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+
+.portal-shell .stat-card strong {
+  margin: 0;
+  font-size: 27px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-shell .stat-card small {
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* Kibana Filter & Control Bar Parity */
+.portal-shell .admission-filter-bar,
+.portal-shell .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 6px 16px -8px rgba(15, 23, 42, 0.05);
+}
+
+.portal-shell .filter-search-box,
+.portal-shell .toolbar .toolbar-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  transition: border-color 140ms ease;
+}
+
+.portal-shell .filter-search-box:focus-within,
+.portal-shell .toolbar .toolbar-search:focus-within {
+  border-color: #2563eb;
+}
+
+.portal-shell .filter-search-box input,
+.portal-shell .toolbar input {
+  font-size: 13px;
+  color: #0f172a;
+  background: transparent;
+}
+
+.portal-shell .filter-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.portal-shell .filter-pill-btn,
+.portal-shell .filter-pill {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 140ms ease;
+}
+
+.portal-shell .filter-pill-btn:hover,
+.portal-shell .filter-pill:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.portal-shell .filter-pill-btn.active,
+.portal-shell .filter-pill.active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.24);
+}
+
+.portal-shell .filter-select {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Kibana Discover Table Density */
+.portal-shell .table-wrap,
+.portal-shell .table-wrapper {
+  margin-top: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: none;
+  overflow-x: auto;
+}
+
+.portal-shell table th {
+  background: #f8fafc;
+  padding: 9px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.portal-shell table td {
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: #0f172a;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.portal-shell tbody tr:hover td {
+  background: #f8fafc;
+}
+
+/* Compact Kibana Form & Button Density Inside Workspace */
+.portal-shell .view-content .btn {
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.portal-shell .view-content .form-field input,
+.portal-shell .view-content .form-field select,
+.portal-shell .view-content .form-field textarea {
+  border-radius: 8px;
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  font-size: 13px;
+}
+
+.portal-shell .view-content .form-field input:focus,
+.portal-shell .view-content .form-field select:focus,
+.portal-shell .view-content .form-field textarea:focus {
+  background: #ffffff;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+@media (max-width: 768px) {
+  .portal-shell .view-content {
+    padding: 14px 14px 24px;
+    gap: 12px;
+  }
+
+  .portal-shell .panel {
+    padding: 14px;
+  }
+}
