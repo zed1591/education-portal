@@ -168,8 +168,8 @@ export function PublicSidebar({
 }
 
 /**
- * International higher-education editorial layout with top utility bar,
- * sticky primary navigation, full-bleed showcase bands, and 4-column footer.
+ * International higher-education editorial layout with sticky primary navigation,
+ * full-bleed showcase bands, and 4-column footer.
  */
 export function PublicLayout({
   children,
@@ -191,24 +191,6 @@ export function PublicLayout({
       <a href="#public-main-content" className="skip-link">
         Skip to main content
       </a>
-
-      {/* Institutional Utility Bar */}
-      <div className="public-utility-bar">
-        <div className="public-shell-container public-utility-inner">
-          <div className="public-utility-meta">
-            <span>Addis Ababa, Ethiopia</span>
-            <span aria-hidden="true">·</span>
-            <span>Chartered 2012 (2004 E.C.)</span>
-            <span aria-hidden="true">·</span>
-            <span className="public-utility-badge">2026/2027 Intake Open</span>
-          </div>
-          <div className="public-utility-links">
-            <NavLink to="/verify">24/7 Credential Verification</NavLink>
-            <NavLink to="/calendar">Academic Calendar</NavLink>
-            <NavLink to="/contact">Registrar Offices</NavLink>
-          </div>
-        </div>
-      </div>
 
       {/* Primary Top Navigation Header */}
       <header className="public-site-header">
