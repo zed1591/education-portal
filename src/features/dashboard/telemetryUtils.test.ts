@@ -7,6 +7,7 @@ import {
   buildModuleSeverityMatrix,
   buildRoleKpiMetrics,
   classifySeverity,
+  countByCategory,
   filterTelemetryEvents,
   type TelemetryInput,
 } from './telemetryUtils'
@@ -223,5 +224,24 @@ describe('dashboard telemetry utilities', () => {
         expect(kpi.sparkline.length).toBeGreaterThanOrEqual(4)
       }
     }
+  })
+
+  it('splits same-day single-module audit logs into category buckets and counts distinct categories', () => {
+    const adminInput = createBaseInput({
+      role: 'Admin',
+      auditLogsData: [
+        ['2026-12-07 08:30', 'admin', 'Updated account student.1201', 'Updated'],
+        ['2026-12-07 08:31', 'admin', 'Reset temporary password', 'Pending'],
+        ['2026-12-07 08:32', 'admin', 'Updated role permissions', 'Success'],
+      ],
+      notificationsData: [],
+      accountRequestsData: [],
+    })
+    const events = buildDiscoverEvents(adminInput)
+    const buckets = buildEventHistogram(events)
+    expect(buckets.length).toBeGreaterThanOrEqual(2)
+
+    const counts = countByCategory(['Student', 'Instructor', 'Student', 'Admin'])
+    expect(counts[0]).toEqual({ label: 'Student', value: 2 })
   })
 })

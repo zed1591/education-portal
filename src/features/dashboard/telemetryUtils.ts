@@ -473,35 +473,74 @@ export function filterTelemetryEvents(
   })
 }
 
+function classifyEventCategory(ev: TelemetryEvent): string {
+  const summary = ev.summary.toLowerCase()
+  if (summary.includes('password') || summary.includes('login') || summary.includes('session') || summary.includes('sign')) {
+    return 'Auth & Session'
+  }
+  if (summary.includes('role') || summary.includes('permission') || summary.includes('policy')) {
+    return 'Role & Access'
+  }
+  if (summary.includes('account') || summary.includes('user') || summary.includes('create') || summary.includes('update')) {
+    return 'Account Updates'
+  }
+  if (summary.includes('approv') || summary.includes('reject') || summary.includes('clear') || summary.includes('grade')) {
+    return 'Approvals & Review'
+  }
+  return ev.actor || ev.module
+}
+
+export function countByCategory(
+  values: (string | undefined | null)[],
+  limit = 6,
+): { label: string; value: number }[] {
+  const counts = new Map<string, number>()
+  values.forEach((raw) => {
+    const label = String(raw ?? '').trim() || 'Other'
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  })
+  return Array.from(counts.entries())
+    .map(([label, value]) => ({ label, value }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, limit)
+}
+
 export function buildEventHistogram(events: TelemetryEvent[]): HistogramBucket[] {
   if (events.length === 0) {
     return []
   }
 
-  // Group by module when timestamps are mostly categorical, or by date when ISO timestamps exist
-  const isoDates = events.filter((e) => /^\d{4}-\d{2}-\d{2}/.test(e.timestamp))
+  // Group by date only when multiple dates exist; by module when multiple modules exist;
+  // otherwise group by operational action category so single-day logs never collapse to one bar.
+  const isoDates = events
+    .map((e) => e.timestamp.match(/^(\d{4}-\d{2}-\d{2})/)?.[1])
+    .filter((d): d is string => Boolean(d))
+  const uniqueDates = new Set(isoDates)
+  const uniqueModules = new Set(events.map((e) => e.module))
   const buckets = new Map<string, HistogramBucket>()
 
-  if (isoDates.length >= Math.max(3, Math.floor(events.length * 0.4))) {
-    events.forEach((ev) => {
-      const dateMatch = ev.timestamp.match(/^(\d{4}-\d{2}-\d{2})/)
-      const label = dateMatch ? dateMatch[1].slice(5) : ev.module.slice(0, 12)
-      const existing = buckets.get(label) ?? { label, info: 0, success: 0, warning: 0, critical: 0, total: 0 }
-      existing[ev.severity] += 1
-      existing.total += 1
-      buckets.set(label, existing)
-    })
-    return Array.from(buckets.values()).slice(-10)
-  }
-
-  events.forEach((ev) => {
-    const label = ev.module
+  const pushBucket = (label: string, ev: TelemetryEvent) => {
     const existing = buckets.get(label) ?? { label, info: 0, success: 0, warning: 0, critical: 0, total: 0 }
     existing[ev.severity] += 1
     existing.total += 1
     buckets.set(label, existing)
-  })
+  }
 
+  if (uniqueDates.size >= 2 && isoDates.length >= Math.max(3, Math.floor(events.length * 0.4))) {
+    events.forEach((ev) => {
+      const dateMatch = ev.timestamp.match(/^(\d{4}-\d{2}-\d{2})/)
+      const label = dateMatch ? dateMatch[1].slice(5) : ev.module.slice(0, 12)
+      pushBucket(label, ev)
+    })
+    return Array.from(buckets.values()).slice(-10)
+  }
+
+  if (uniqueModules.size >= 2) {
+    events.forEach((ev) => pushBucket(ev.module, ev))
+    return Array.from(buckets.values()).sort((a, b) => b.total - a.total).slice(0, 8)
+  }
+
+  events.forEach((ev) => pushBucket(classifyEventCategory(ev), ev))
   return Array.from(buckets.values()).sort((a, b) => b.total - a.total).slice(0, 8)
 }
 
@@ -597,7 +636,7 @@ export function buildDepartmentTelemetry(
 }
 
 export function buildGradeDistribution(
-  courseResults: CourseResult[],
+  courseResults: { grade?: string }[],
   semesters: Semester[],
 ): { label: string; value: number }[] {
   const buckets: Record<string, number> = {

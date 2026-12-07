@@ -287,6 +287,34 @@
   font-size: 12.5px;
 }
 
+.portal-shell .view-content .btn.btn-sm {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.portal-shell .view-content .access-control-panel .btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  gap: 5px;
+  width: fit-content;
+  justify-self: start;
+}
+
+.portal-shell .view-content .access-control-panel .btn.icon-only-action,
+.portal-shell .view-content .btn.icon-only-action {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 6px;
+}
+
 .portal-shell .view-content .form-field input,
 .portal-shell .view-content .form-field select,
 .portal-shell .view-content .form-field textarea {

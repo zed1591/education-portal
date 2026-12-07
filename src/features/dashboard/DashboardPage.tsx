@@ -41,6 +41,7 @@ import {
   buildGradeDistribution,
   buildModuleSeverityMatrix,
   buildRoleKpiMetrics,
+  countByCategory,
   filterTelemetryEvents,
   type TelemetryFilterState,
   type TelemetrySeverity,
@@ -249,14 +250,129 @@ export function DashboardPage() {
     [allEvents],
   )
 
-  const severityCounts = useMemo(
-    () => ({
-      critical: filteredEvents.filter((e) => e.severity === 'critical').length,
-      warning: filteredEvents.filter((e) => e.severity === 'warning').length,
-      success: filteredEvents.filter((e) => e.severity === 'success').length,
-    }),
-    [filteredEvents],
-  )
+  const analyticsCompositionChart = useMemo(() => {
+    if (systemUsersData.length > 0 && role === 'Admin') {
+      return {
+        title: 'Account Role Composition',
+        subtitle: `${systemUsersData.length} provisioned accounts`,
+        centerLabel: 'Users',
+        data: countByCategory(systemUsersData.map((r) => String(r[2] || 'User'))),
+        onSelectSlice: undefined as ((label: string) => void) | undefined,
+      }
+    }
+    if (availableModules.length > 1) {
+      return {
+        title: 'Activity Share by Module',
+        subtitle: 'Click a module slice to filter',
+        centerLabel: 'Modules',
+        data: countByCategory(filteredEvents.map((e) => e.module)),
+        onSelectSlice: (label: string) => {
+          if (availableModules.includes(label)) {
+            updateFilters({ module: filters.module === label ? 'all' : label })
+          }
+        },
+      }
+    }
+    if (admissionApplicationsData.length > 0) {
+      return {
+        title: 'Applicants by Program',
+        subtitle: `${admissionApplicationsData.length} applications`,
+        centerLabel: 'Intake',
+        data: countByCategory(admissionApplicationsData.map((a) => a.preferredProgram)),
+        onSelectSlice: undefined as ((label: string) => void) | undefined,
+      }
+    }
+    if (financeQueueData.length > 0) {
+      return {
+        title: 'Clearance Queue by Department',
+        subtitle: `${financeQueueData.length} accounts`,
+        centerLabel: 'Depts',
+        data: countByCategory(financeQueueData.map((r) => String(r[2] || 'General'))),
+        onSelectSlice: undefined as ((label: string) => void) | undefined,
+      }
+    }
+    return {
+      title: 'Activity Scope by Department',
+      subtitle: `${availableDepartments.length || 1} department(s)`,
+      centerLabel: 'Scope',
+      data: countByCategory(filteredEvents.map((e) => e.department)),
+      onSelectSlice: undefined as ((label: string) => void) | undefined,
+    }
+  }, [
+    admissionApplicationsData,
+    availableDepartments.length,
+    availableModules,
+    filteredEvents,
+    filters.module,
+    financeQueueData,
+    role,
+    systemUsersData,
+  ])
+
+  const secondaryDonutChart = useMemo(() => {
+    if (gradeDistribution.length > 0) {
+      return {
+        title: 'Grade Distribution',
+        subtitle: 'Course & transcript grade breakdown',
+        centerLabel: 'Grades',
+        data: gradeDistribution,
+      }
+    }
+    if (rolePermissionsData.length > 0) {
+      return {
+        title: 'RBAC Policies by Role',
+        subtitle: `${permissionCount} active rules`,
+        centerLabel: 'Policies',
+        data: rolePermissionsData
+          .map((item) => ({ label: item.role, value: item.permissions.length }))
+          .filter((item) => item.value > 0)
+          .sort((a, b) => b.value - a.value)
+          .slice(0, 6),
+      }
+    }
+    if (admissionApplicationsData.length > 0) {
+      return {
+        title: 'Intake by Admission Type',
+        subtitle: `${admissionApplicationsData.length} total applications`,
+        centerLabel: 'Types',
+        data: countByCategory(admissionApplicationsData.map((a) => a.admissionType || 'Regular')),
+      }
+    }
+    if (studentRowsData.length > 0) {
+      return {
+        title: 'Students by Department',
+        subtitle: `${studentRowsData.length} active records`,
+        centerLabel: 'Students',
+        data: countByCategory(studentRowsData.map((r) => String(r[2] || 'General'))),
+      }
+    }
+    if (financeQueueData.length > 0) {
+      return {
+        title: 'Clearance Balance Tiers',
+        subtitle: `${financeQueueData.length} accounts`,
+        centerLabel: 'Ledger',
+        data: countByCategory(
+          financeQueueData.map((r) => {
+            const bal = String(r[3] || '').trim()
+            return bal === '0' || bal === '0 ETB' || bal === '' ? 'Zero Balance' : 'Balance Due'
+          }),
+        ),
+      }
+    }
+    return {
+      title: 'Grade Distribution',
+      subtitle: 'Course & transcript grade breakdown',
+      centerLabel: 'Grades',
+      data: gradeDistribution,
+    }
+  }, [
+    admissionApplicationsData,
+    financeQueueData,
+    gradeDistribution,
+    permissionCount,
+    rolePermissionsData,
+    studentRowsData,
+  ])
 
   function handleGo(v: View, tab?: string) {
     return () => {
@@ -406,27 +522,14 @@ export function DashboardPage() {
               <div className="viz-card-head">
                 <div className="viz-card-title">
                   <PieChart size={16} />
-                  <h3>Workflow Status Breakdown</h3>
+                  <h3>{analyticsCompositionChart.title}</h3>
                 </div>
-                <span className="viz-card-subtitle">{filteredEvents.length} records</span>
+                <span className="viz-card-subtitle">{analyticsCompositionChart.subtitle}</span>
               </div>
               <DonutRingChart
-                centerLabel="Records"
-                data={[
-                  { label: 'Needs Attention', value: severityCounts.critical },
-                  { label: 'Pending', value: severityCounts.warning },
-                  { label: 'Completed', value: severityCounts.success },
-                  {
-                    label: 'Recorded',
-                    value: Math.max(
-                      0,
-                      filteredEvents.length -
-                        severityCounts.critical -
-                        severityCounts.warning -
-                        severityCounts.success,
-                    ),
-                  },
-                ]}
+                centerLabel={analyticsCompositionChart.centerLabel}
+                data={analyticsCompositionChart.data}
+                onSelectSlice={analyticsCompositionChart.onSelectSlice}
               />
             </div>
 
@@ -473,11 +576,11 @@ export function DashboardPage() {
               <div className="viz-card-head">
                 <div className="viz-card-title">
                   <BookOpen size={16} />
-                  <h3>Grade Distribution</h3>
+                  <h3>{secondaryDonutChart.title}</h3>
                 </div>
-                <span className="viz-card-subtitle">Course &amp; transcript grade breakdown</span>
+                <span className="viz-card-subtitle">{secondaryDonutChart.subtitle}</span>
               </div>
-              <DonutRingChart centerLabel="Grades" data={gradeDistribution} />
+              <DonutRingChart centerLabel={secondaryDonutChart.centerLabel} data={secondaryDonutChart.data} />
             </div>
 
             <div className="viz-card col-span-7">
@@ -802,6 +905,8 @@ interface RoleInsightData {
   title: string
   bars: InsightDatum[]
   split: InsightDatum[]
+  splitTitle?: string
+  splitCenterLabel?: string
   progress: ProgressDatum[]
   tableHeaders: string[]
   tableRows: (string | number)[][]
@@ -826,18 +931,15 @@ function StudentInsightDashboard({
   histogramBuckets: ReturnType<typeof buildEventHistogram>
   onGo: (view: View, tab?: string) => () => void
 }) {
+  const earnedCredits = Math.max(transcriptSummary.credits, 0)
+  const remainingCredits = Math.max(120 - earnedCredits, 0)
   const splitData =
     gradeDistribution.length > 0
       ? gradeDistribution
-      : clearanceRows.length > 0
-        ? [
-            { label: 'Cleared', value: clearance.cleared },
-            { label: 'Pending', value: clearance.total - clearance.cleared },
-          ]
-        : [
-            { label: 'Completed', value: 60 },
-            { label: 'In progress', value: 40 },
-          ]
+      : [
+          { label: 'Earned Credits', value: earnedCredits || 1 },
+          { label: 'Remaining to 120', value: remainingCredits },
+        ]
 
   const progress = [
     {
@@ -880,10 +982,10 @@ function StudentInsightDashboard({
         <div className="viz-card-head">
           <div className="viz-card-title">
             <PieChart size={16} />
-            <h3>{gradeDistribution.length > 0 ? 'Grade Spectrum' : 'Clearance Split'}</h3>
+            <h3>{gradeDistribution.length > 0 ? 'Grade Spectrum' : 'Degree Credit Progress'}</h3>
           </div>
         </div>
-        <DonutRingChart data={splitData} centerLabel="Records" />
+        <DonutRingChart data={splitData} centerLabel={gradeDistribution.length > 0 ? 'Grades' : 'Credits'} />
       </div>
 
       <div className="viz-card col-span-8">
@@ -1334,7 +1436,7 @@ function RoleInsightDashboard({
   clearanceRows: (string | number)[][]
   courseResults: { courseCode: string; course: string; student: string; grade: string; status: string; department?: string }[]
   courseSections?: { id: string; department: string; courseCode: string; instructor?: string; capacity?: number; enrolled?: number }[]
-  admissionApplications?: { applicantId: string; status: string; fullName?: string }[]
+  admissionApplications?: { applicantId: string; status: string; fullName?: string; preferredProgram?: string; admissionType?: string }[]
   department?: string
   registrationsCount?: number
   histogramBuckets: ReturnType<typeof buildEventHistogram>
@@ -1389,10 +1491,10 @@ function RoleInsightDashboard({
           <div className="viz-card-head">
             <div className="viz-card-title">
               <PieChart size={16} />
-              <h3>Workload Breakdown</h3>
+              <h3>{data.splitTitle || 'Workload Breakdown'}</h3>
             </div>
           </div>
-          <DonutRingChart data={data.split} centerLabel="Total" />
+          <DonutRingChart data={data.split} centerLabel={data.splitCenterLabel || 'Total'} />
         </div>
 
         <div className="viz-card col-span-4">
@@ -1519,7 +1621,7 @@ function getRoleInsightData({
   clearanceRows: (string | number)[][]
   courseResults: { courseCode: string; course: string; student: string; grade: string; status: string; department?: string }[]
   courseSections?: { id: string; department: string; courseCode: string; instructor?: string; capacity?: number; enrolled?: number }[]
-  admissionApplications?: { applicantId: string; status: string; fullName?: string }[]
+  admissionApplications?: { applicantId: string; status: string; fullName?: string; preferredProgram?: string; admissionType?: string }[]
   department?: string
   registrationsCount?: number
 }): RoleInsightData {
@@ -1550,11 +1652,12 @@ function getRoleInsightData({
         { label: 'Submitted', value: submitted },
         { label: 'Posted', value: posted },
       ],
-      split: [
-        { label: 'Draft', value: drafts || 1 },
-        { label: 'Submitted', value: submitted || 1 },
-        { label: 'Posted', value: posted || 1 },
-      ],
+      splitTitle: 'Grade & Course Breakdown',
+      splitCenterLabel: 'Courses',
+      split:
+        countByCategory(courseResults.map((item) => item.grade || 'Not Entered')).length > 0
+          ? countByCategory(courseResults.map((item) => item.grade || 'Not Entered'))
+          : [{ label: 'Assigned', value: courseResults.length || 1 }],
       progress: [
         {
           label: 'Entry completion',
@@ -1627,11 +1730,12 @@ function getRoleInsightData({
         { label: 'Files Approved', value: approvedCount },
         { label: 'Enrolled', value: enrolledCount },
       ],
-      split: [
-        { label: 'Drafts', value: draftCount || 1 },
-        { label: 'Approved files', value: approvedCount || 1 },
-        { label: 'Enrolled students', value: enrolledCount || 1 },
-      ],
+      splitTitle: 'Applicants by Program',
+      splitCenterLabel: 'Programs',
+      split:
+        admissionApplications.length > 0
+          ? countByCategory(admissionApplications.map((a) => a.preferredProgram || a.admissionType || 'General Intake'))
+          : [{ label: 'Total Intake', value: applicantCount || 1 }],
       progress: [
         {
           label: 'Document verification',
@@ -1785,11 +1889,15 @@ function getRoleInsightData({
         { label: 'Students', value: studentCount },
         { label: 'Units', value: academicUnitCount },
       ],
-      split: [
-        { label: 'Active sections', value: Math.max(totalSections - unassigned, 1) },
-        { label: 'Unassigned', value: unassigned || 1 },
-        { label: 'Registrations', value: registrationsCount || 1 },
-      ],
+      splitTitle: 'Sections by Department',
+      splitCenterLabel: 'Sections',
+      split:
+        courseSections.length > 0
+          ? countByCategory(courseSections.map((s) => s.department || 'General'))
+          : [
+              { label: 'Academic Units', value: academicUnitCount || 1 },
+              { label: 'Enrolled Students', value: studentCount || 1 },
+            ],
       progress: [
         { label: 'Course Section Timetabling', value: 95, detail: `${totalSections} active course sections scheduled` },
         { label: 'Student Course Registration Rate', value: 88, detail: `${studentCount} active students in cohort` },
@@ -1890,7 +1998,6 @@ function getRoleInsightData({
     const unassignedSections = deptSections.filter((s) => !s.instructor || s.instructor.trim() === '')
     const deptResults = courseResults.filter((r) => r.department === dept || !r.department)
     const pendingEndorsements = deptResults.filter((r) => r.status === 'Submitted')
-    const approvedResults = deptResults.filter((r) => r.status === 'Approved' || r.status === 'Posted')
     const deptPlacement = placementOptions.find((p) => p.department === dept) || placementOptions[0]
     const appliedCount = deptPlacement ? deptPlacement.applied : applicantCount
     const capacityCount = deptPlacement ? deptPlacement.capacity : 60
@@ -1936,12 +2043,14 @@ function getRoleInsightData({
         { label: 'Pending Grades', value: pendingEndorsements.length },
         { label: 'Applicants', value: appliedCount },
       ],
-      split: [
-        { label: 'Assigned sections', value: Math.max(deptSections.length - unassignedSections.length, 1) },
-        { label: 'Unassigned sections', value: unassignedSections.length || 1 },
-        { label: 'Submitted grades', value: pendingEndorsements.length || 1 },
-        { label: 'Approved grades', value: approvedResults.length || 1 },
-      ],
+      splitTitle: deptResults.length > 0 ? 'Department Grade Spectrum' : 'Courses Offered',
+      splitCenterLabel: deptResults.length > 0 ? 'Grades' : 'Courses',
+      split:
+        deptResults.length > 0
+          ? buildGradeDistribution(deptResults, [])
+          : deptSections.length > 0
+            ? countByCategory(deptSections.map((s) => s.courseCode))
+            : [{ label: dept, value: appliedCount || 1 }],
       progress: [
         {
           label: 'Faculty Instructor Allocations',
@@ -2003,11 +2112,12 @@ function getRoleInsightData({
         { label: 'Queue', value: financeStats.total },
         { label: 'Offices', value: clearanceRows.length || 4 },
       ],
-      split: [
-        { label: 'Pending review', value: financeStats.pending || 1 },
-        { label: 'Cleared', value: financeStats.cleared || 1 },
-        { label: 'Follow-up', value: Math.max(financeStats.total - financeStats.pending - financeStats.cleared, 0) || 1 },
-      ],
+      splitTitle: 'Clearance Queue by Department',
+      splitCenterLabel: 'Accounts',
+      split:
+        financeQueue.length > 0
+          ? countByCategory(financeQueue.map((row) => String(row[2] || 'General')))
+          : [{ label: 'Finance Queue', value: financeStats.total || 1 }],
       progress: [
         {
           label: 'Daily clearance rate',

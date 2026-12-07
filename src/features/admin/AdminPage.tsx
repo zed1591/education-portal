@@ -802,16 +802,18 @@ export function AdminPage() {
               <div className="button-row">
                 <Button
                   type="button"
+                  size="sm"
                   variant={showRoleAssignment ? 'outline' : 'secondary'}
-                  icon={showRoleAssignment ? <XCircle size={18} /> : <UserCheck size={18} />}
+                  icon={showRoleAssignment ? <XCircle size={14} /> : <UserCheck size={14} />}
                   onClick={() => setShowRoleAssignment((open) => !open)}
                 >
                   {showRoleAssignment ? 'Close role form' : 'Assign role'}
                 </Button>
                 <Button
                   type="button"
+                  size="sm"
                   variant={showPermissionForm ? 'outline' : 'secondary'}
-                  icon={showPermissionForm ? <XCircle size={18} /> : <PlusCircle size={18} />}
+                  icon={showPermissionForm ? <XCircle size={14} /> : <PlusCircle size={14} />}
                   onClick={() => setShowPermissionForm((open) => !open)}
                 >
                   {showPermissionForm ? 'Close permission form' : 'Create permission'}
@@ -854,7 +856,7 @@ export function AdminPage() {
                       </div>
                     )}
                     {permissionErrors.roleAssignment && <p className="field-error">{permissionErrors.roleAssignment}</p>}
-                    <Button type="submit" icon={<UserCheck size={18} />} loading={loading}>
+                    <Button type="submit" size="sm" icon={<UserCheck size={14} />} loading={loading}>
                       Update role
                     </Button>
                   </form>
@@ -897,7 +899,7 @@ export function AdminPage() {
                       </div>
                       {permissionErrors.permissionRoles && <p className="field-error">{permissionErrors.permissionRoles}</p>}
                     </div>
-                    <Button type="submit" icon={<PlusCircle size={18} />} loading={loading}>
+                    <Button type="submit" size="sm" icon={<PlusCircle size={14} />} loading={loading}>
                       Save permission
                     </Button>
                   </form>
@@ -935,7 +937,7 @@ export function AdminPage() {
                       className="icon-only-action"
                       aria-label={isExpanded ? `Hide ${item.role} permission details` : `View ${item.role} permission details`}
                       title={isExpanded ? 'Hide permission details' : 'View permission details'}
-                      icon={isExpanded ? <XCircle size={16} /> : <Search size={16} />}
+                      icon={isExpanded ? <XCircle size={13} /> : <Search size={13} />}
                       onClick={() => setExpandedPermissionRole(isExpanded ? '' : (item.role as Role))}
                     />
                   </article>
@@ -950,7 +952,7 @@ export function AdminPage() {
                     <span className="eyebrow">Permission details</span>
                     <h3>{selectedPermissionGroup.role}</h3>
                   </div>
-                  <Button type="button" size="sm" variant="ghost" icon={<XCircle size={16} />} onClick={() => setExpandedPermissionRole('')}>
+                  <Button type="button" size="sm" variant="ghost" icon={<XCircle size={14} />} onClick={() => setExpandedPermissionRole('')}>
                     Close
                   </Button>
                 </div>
