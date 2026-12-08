@@ -7,6 +7,8 @@ import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PanelTitle } from '../../components/ui/PanelTitle'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 export function TranscriptPage() {
   const {
@@ -189,8 +191,58 @@ export function TranscriptPage() {
     void downloadIssuedDocument(activeDocumentId)
   }
 
+  const transcriptKpiMetrics: KpiMetric[] = useMemo(() => {
+    const queueCount = role === 'Student' ? studentRequests.length : transcriptRequestsData.length
+    return [
+      {
+        id: 'transcript-queue',
+        label: role === 'Student' ? 'My Requests' : 'Request Queue',
+        value: String(queueCount),
+        delta: role === 'Student' ? (hasPendingStudentRequest ? 'Pending review' : 'Up to date') : `${pendingRequests.length} pending`,
+        trend: pendingRequests.length > 0 ? 'up' : 'flat',
+        tone: 'primary',
+        helper: 'Official transcript & credential queue',
+        sparkline: [1, 2, Math.max(2, queueCount), Math.max(2, queueCount + 1)],
+      },
+      {
+        id: 'transcript-issued',
+        label: 'Issued Credentials',
+        value: String(issuedDocumentsData.length),
+        delta: `${approvedRequests.length} approved`,
+        trend: issuedDocumentsData.length > 0 ? 'up' : 'flat',
+        tone: 'success',
+        helper: 'Signed & QR-verifiable documents',
+        sparkline: [1, 2, Math.max(2, issuedDocumentsData.length), Math.max(3, issuedDocumentsData.length)],
+      },
+      {
+        id: 'transcript-cgpa',
+        label: 'Preview Standing',
+        value: `CGPA ${previewRecord.summary.cgpa}`,
+        delta: `${previewRecord.summary.credits} credits`,
+        trend: previewRecord.approved ? 'up' : 'flat',
+        tone: 'purple',
+        helper: previewRecord.summary.student,
+        sparkline: [2, 3, 4, previewRecord.approved ? 5 : 4],
+      },
+    ]
+  }, [
+    role,
+    studentRequests.length,
+    transcriptRequestsData.length,
+    hasPendingStudentRequest,
+    pendingRequests.length,
+    issuedDocumentsData.length,
+    approvedRequests.length,
+    previewRecord,
+  ])
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      <section className="telemetry-kpi-grid" aria-label="Transcripts telemetry metrics">
+        {transcriptKpiMetrics.map((metric) => (
+          <SparklineKpiCard key={metric.id} metric={metric} />
+        ))}
+      </section>
       {activeSubView === 'request' && (
         <>
         <section className="panel">

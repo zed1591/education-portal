@@ -1261,6 +1261,9 @@ function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectSt
   const [selectedReason, setSelectedReason] = useState<string | null>(null)
   const [details, setDetails] = useState('')
   const [decisionNote, setDecisionNote] = useState('')
+  const [declineRequestId, setDeclineRequestId] = useState<string | null>(null)
+  const [declineReason, setDeclineReason] = useState('')
+  const [declineError, setDeclineError] = useState('')
   const [expiryDate, setExpiryDate] = useState(() => {
     const date = new Date()
     date.setFullYear(date.getFullYear() + 1)
@@ -1326,12 +1329,58 @@ function StudentIDManagement({ role, studentProfile, selectedProfile, onSelectSt
                   <Input label="Decision note (optional for issue)" value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} />
                   <Input label="ID expires on" type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.target.value)} />
                   <div className="button-row">
-                    <Button type="button" variant="primary" loading={loading} onClick={() => { void issueStudentID(card.id, expiryDate, decisionNote).then((ok) => { if (ok) { setDecisionNote(''); void refreshStudentIDData(selectedStudentId) } }) }}>Issue and activate</Button>
-                    <Button type="button" variant="danger" loading={loading} onClick={() => {
-                      const note = window.prompt('Reason for declining this request?')?.trim() ?? ''
-                      if (note) void rejectStudentID(card.id, note)
-                    }}>Decline</Button>
+                    <Button type="button" variant="primary" loading={loading} onClick={() => { void issueStudentID(card.id, expiryDate, decisionNote).then((ok) => { if (ok) { setDecisionNote(''); setDeclineRequestId(null); void refreshStudentIDData(selectedStudentId) } }) }}>Issue and activate</Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      loading={loading}
+                      onClick={() => {
+                        setDeclineRequestId((prev) => (prev === card.id ? null : card.id))
+                        setDeclineReason(decisionNote.trim())
+                        setDeclineError('')
+                      }}
+                    >
+                      {declineRequestId === card.id ? 'Cancel decline' : 'Decline'}
+                    </Button>
                   </div>
+                  {declineRequestId === card.id && (
+                    <div className="id-decline-inline" role="region" aria-label="Decline ID request">
+                      <Input
+                        label="Reason for declining this request"
+                        value={declineReason}
+                        onChange={(event) => {
+                          setDeclineReason(event.target.value)
+                          if (declineError) setDeclineError('')
+                        }}
+                        error={declineError || undefined}
+                        required
+                      />
+                      <div className="button-row">
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="sm"
+                          loading={loading}
+                          onClick={() => {
+                            const note = declineReason.trim()
+                            if (!note) {
+                              setDeclineError('Enter a reason before declining this request.')
+                              return
+                            }
+                            void rejectStudentID(card.id, note).then((ok) => {
+                              if (ok) {
+                                setDeclineRequestId(null)
+                                setDeclineReason('')
+                                setDeclineError('')
+                              }
+                            })
+                          }}
+                        >
+                          Confirm decline
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

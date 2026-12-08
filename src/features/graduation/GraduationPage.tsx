@@ -9,6 +9,8 @@ import { FinanceClearanceQueue } from '../clearance/FinanceClearanceQueue'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useSearchParams } from 'react-router-dom'
 import type { TuitionStatement } from '../../types'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 function StatusItem({ done = false, label }: { done?: boolean; label: string }) {
   return (
@@ -84,8 +86,94 @@ export function GraduationPage() {
     }
   }
 
+  const graduationKpiMetrics: KpiMetric[] = useMemo(() => {
+    if (usesFinanceQueue) {
+      const pendingFinance = financeQueueData.length - eligibleGraduationRows.length
+      return [
+        {
+          id: 'grad-finance-cleared',
+          label: 'Cleared Students',
+          value: `${eligibleGraduationRows.length}/${financeQueueData.length}`,
+          delta: `${pendingFinance} pending clearance`,
+          trend: eligibleGraduationRows.length > 0 ? 'up' : 'flat',
+          tone: 'success',
+          helper: 'Eligible for registrar graduation approval',
+          sparkline: [1, 2, Math.max(2, eligibleGraduationRows.length), Math.max(2, financeQueueData.length)],
+        },
+        {
+          id: 'grad-posted-credits',
+          label: 'Selected Credits',
+          value: String(targetPostedCredits),
+          delta: targetStudentId || 'No student selected',
+          trend: targetPostedCredits >= 120 ? 'up' : 'flat',
+          tone: 'primary',
+          helper: '120 credits required for graduation',
+          sparkline: [2, 3, 4, targetPostedCredits >= 120 ? 5 : 3],
+        },
+        {
+          id: 'grad-approval-state',
+          label: 'Clearance Status',
+          value: approvalReady ? 'Ready' : 'Pending',
+          delta: 'Registrar & Finance sync',
+          trend: approvalReady ? 'up' : 'flat',
+          tone: 'purple',
+          helper: 'Institutional clearance gate',
+          sparkline: [2, 3, 3, approvalReady ? 5 : 3],
+        },
+      ]
+    }
+    const clearedOffices = clearanceRowsData.filter((row) => String(row[1]).toLowerCase() === 'cleared').length
+    return [
+      {
+        id: 'grad-my-clearance',
+        label: 'Clearance Offices',
+        value: `${clearedOffices}/${clearanceRowsData.length}`,
+        delta: financeCleared ? 'Cleared' : 'Action needed',
+        trend: financeCleared ? 'up' : 'flat',
+        tone: financeCleared ? 'success' : 'primary',
+        helper: 'Library, lab, dorm & finance checks',
+        sparkline: [1, 2, Math.max(2, clearedOffices), Math.max(2, clearanceRowsData.length)],
+      },
+      {
+        id: 'grad-my-balance',
+        label: 'Tuition Balance',
+        value: statement ? `${statement.currentBalance.toFixed(0)} ETB` : '0 ETB',
+        delta: statement && statement.currentBalance === 0 ? 'Fully paid' : 'Balance due',
+        trend: statement && statement.currentBalance === 0 ? 'up' : 'flat',
+        tone: statement && statement.currentBalance === 0 ? 'success' : 'purple',
+        helper: 'Current term tuition & fees',
+        sparkline: [2, 3, 4, 4],
+      },
+      {
+        id: 'grad-my-credits',
+        label: 'Completed Credits',
+        value: `${targetPostedCredits}/120`,
+        delta: targetPostedCredits >= 120 ? 'Eligible' : 'In progress',
+        trend: targetPostedCredits >= 120 ? 'up' : 'flat',
+        tone: 'primary',
+        helper: 'Degree credit audit',
+        sparkline: [1, 2, 3, targetPostedCredits >= 120 ? 5 : 4],
+      },
+    ]
+  }, [
+    usesFinanceQueue,
+    eligibleGraduationRows.length,
+    financeQueueData.length,
+    targetPostedCredits,
+    targetStudentId,
+    approvalReady,
+    clearanceRowsData,
+    financeCleared,
+    statement,
+  ])
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      <section className="telemetry-kpi-grid" aria-label="Graduation and clearance metrics">
+        {graduationKpiMetrics.map((metric) => (
+          <SparklineKpiCard key={metric.id} metric={metric} />
+        ))}
+      </section>
       {activeSubView === 'clearance' && usesFinanceQueue && (
         <FinanceClearanceQueue />
       )}

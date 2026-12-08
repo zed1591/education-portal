@@ -33,6 +33,7 @@ export function DocumentVerificationPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
 
   const handleVerify = useCallback(async (codeToVerify: string) => {
     const trimmed = codeToVerify.trim()
@@ -86,6 +87,7 @@ export function DocumentVerificationPage() {
   async function handleDownloadPdf() {
     if (!verifiedDoc?.verificationCode) return
     setDownloading(true)
+    setDownloadError(null)
     try {
       const blob = await createApiClient().downloadVerifiedPdf(verifiedDoc.verificationCode)
       const url = window.URL.createObjectURL(blob)
@@ -97,7 +99,7 @@ export function DocumentVerificationPage() {
       document.body.removeChild(a)
       window.URL.revokeObjectURL(url)
     } catch {
-      alert('Could not download verified document PDF. Please try again or contact the Registrar.')
+      setDownloadError('Could not download verified document PDF. Please try again or contact the Registrar.')
     } finally {
       setDownloading(false)
     }
@@ -259,6 +261,11 @@ export function DocumentVerificationPage() {
               </div>
 
               {/* Action Buttons Row */}
+              {downloadError && (
+                <div className="p-3 mb-3 rounded border border-rose-200 bg-rose-50 text-xs text-rose-800" role="alert">
+                  {downloadError}
+                </div>
+              )}
               <div className="pt-4 border-t flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-slate-500 flex items-center gap-2">
                   <Building2 size={15} className="text-slate-400" />

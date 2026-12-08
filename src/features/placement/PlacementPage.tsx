@@ -7,6 +7,8 @@ import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Button } from '../../components/ui/Button'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useSearchParams } from 'react-router-dom'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 export function PlacementPage() {
   const {
@@ -68,8 +70,96 @@ export function PlacementPage() {
     })
   }
 
+  const placementKpiMetrics: KpiMetric[] = useMemo(() => {
+    if (role === 'Student') {
+      return [
+        {
+          id: 'placement-rank',
+          label: 'Screening Rank',
+          value: studentRanking ? `#${studentRanking.rank}` : '—',
+          delta: studentRanking ? `CGPA ${studentRanking.cgpa.toFixed(2)}` : 'Pending ranking',
+          trend: studentRanking ? 'up' : 'flat',
+          tone: 'primary',
+          helper: isPlaced ? placedDepartment : 'Department screening standing',
+          sparkline: [1, 2, 3, studentRanking ? 5 : 2],
+        },
+        {
+          id: 'placement-status',
+          label: 'Placement Status',
+          value: isPlaced ? 'Placed' : (studentRanking?.status || (applicationSubmitted ? 'Applied' : 'Pending')),
+          delta: placedDepartment || activeDepartmentChoice || 'Select program',
+          trend: isPlaced ? 'up' : 'flat',
+          tone: isPlaced ? 'success' : 'purple',
+          helper: 'Academic commission placement state',
+          sparkline: [2, 2, 3, isPlaced ? 5 : 3],
+        },
+        {
+          id: 'placement-programs',
+          label: 'Department Seats',
+          value: String(totalCapacity),
+          delta: `${placementOptionsData.length} programs`,
+          trend: 'flat',
+          tone: 'success',
+          helper: `Cut-off range ${minimumScoreRange}`,
+          sparkline: [2, 3, 4, 4],
+        },
+      ]
+    }
+    const placedCount = processedApplicants.filter((a) => a.status === 'Placed').length
+    return [
+      {
+        id: 'placement-pool',
+        label: 'Ranked Candidates',
+        value: String(processedApplicants.length),
+        delta: `${totalApplications} applications`,
+        trend: processedApplicants.length > 0 ? 'up' : 'flat',
+        tone: 'primary',
+        helper: 'Screened placement pool',
+        sparkline: [1, 2, Math.max(2, processedApplicants.length), Math.max(2, processedApplicants.length + 1)],
+      },
+      {
+        id: 'placement-seats',
+        label: 'Total Capacity',
+        value: String(totalCapacity),
+        delta: `${placementOptionsData.length} departments`,
+        trend: 'flat',
+        tone: 'purple',
+        helper: `Score threshold ${minimumScoreRange}`,
+        sparkline: [2, 3, 4, 4],
+      },
+      {
+        id: 'placement-published',
+        label: 'Confirmed Placements',
+        value: String(placedCount),
+        delta: hasPublishedResults ? 'Results published' : 'Draft',
+        trend: hasPublishedResults ? 'up' : 'flat',
+        tone: 'success',
+        helper: 'Assigned departmental placements',
+        sparkline: [1, 2, Math.max(2, placedCount), Math.max(3, placedCount)],
+      },
+    ]
+  }, [
+    role,
+    studentRanking,
+    isPlaced,
+    placedDepartment,
+    applicationSubmitted,
+    activeDepartmentChoice,
+    totalCapacity,
+    placementOptionsData.length,
+    minimumScoreRange,
+    processedApplicants,
+    totalApplications,
+    hasPublishedResults,
+  ])
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      <section className="telemetry-kpi-grid" aria-label="Placement telemetry metrics">
+        {placementKpiMetrics.map((metric) => (
+          <SparklineKpiCard key={metric.id} metric={metric} />
+        ))}
+      </section>
       {activeSubView === 'ranking' && (
         role === 'Student' ? (
           <>

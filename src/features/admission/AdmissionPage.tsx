@@ -32,6 +32,8 @@ import { Stepper } from '../../components/ui/Stepper'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { AdmissionApplication, Role, StudentProfile } from '../../types'
+import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 const steps = [
   { id: 'info', label: 'Personal Info' },
@@ -351,8 +353,93 @@ export function AdmissionPage() {
   const nextStep = () => setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1))
   const prevStep = () => setCurrentStep((prev) => Math.max(prev - 1, 0))
 
+  const admissionKpiMetrics: KpiMetric[] = useMemo(() => {
+    if (!canStaffReview(role)) {
+      return [
+        {
+          id: 'admission-my-status',
+          label: 'Application Status',
+          value: admissionApplication.status || 'Draft',
+          delta: admissionApplication.applicantId || 'Not assigned',
+          trend: isEnrolled ? 'up' : 'flat',
+          tone: isEnrolled ? 'success' : 'primary',
+          helper: admissionApplication.preferredProgram || 'Select preferred program',
+          sparkline: [1, 2, 3, isEnrolled ? 5 : 3],
+        },
+        {
+          id: 'admission-my-docs',
+          label: 'Documents Uploaded',
+          value: `${uploadedCount}/${requiredAdmissionDocuments.length}`,
+          delta: `${admissionDocumentsData.filter((d) => d.applicantId === admissionApplication.applicantId && d.status === 'Verified').length} verified`,
+          trend: uploadedCount >= requiredAdmissionDocuments.length ? 'up' : 'flat',
+          tone: 'purple',
+          helper: 'Required admission dossier files',
+          sparkline: [1, 2, Math.max(1, uploadedCount), requiredAdmissionDocuments.length],
+        },
+        {
+          id: 'admission-window',
+          label: 'Registration Window',
+          value: admissionSettingsData?.registrationStatus || 'Open',
+          delta: admissionSettingsData?.deadlineDate || 'Active intake',
+          trend: 'flat',
+          tone: 'success',
+          helper: admissionSettingsData?.maxApplicants ? `Quota ${admissionSettingsData.maxApplicants} seats` : 'Current admission cycle',
+          sparkline: [3, 3, 4, 4],
+        },
+      ]
+    }
+    const enrolledCount = admissionApplicationsData.filter((a) => a.status === 'Enrolled as student').length
+    const verifiedDocs = admissionDocumentsData.filter((d) => d.status === 'Verified').length
+    return [
+      {
+        id: 'admission-total-apps',
+        label: 'Applications',
+        value: String(admissionApplicationsData.length),
+        delta: `${registrarQueueRows.length} in current view`,
+        trend: admissionApplicationsData.length > 0 ? 'up' : 'flat',
+        tone: 'primary',
+        helper: 'Submitted and draft intake records',
+        sparkline: [1, 2, Math.max(2, admissionApplicationsData.length), Math.max(2, admissionApplicationsData.length + 1)],
+      },
+      {
+        id: 'admission-enrolled',
+        label: 'Enrolled Students',
+        value: String(enrolledCount),
+        delta: `${admissionApplicationsData.filter((a) => a.status === 'Documents approved').length} ready`,
+        trend: enrolledCount > 0 ? 'up' : 'flat',
+        tone: 'success',
+        helper: 'Matriculated into student directory',
+        sparkline: [1, 2, Math.max(2, enrolledCount), Math.max(2, enrolledCount + 1)],
+      },
+      {
+        id: 'admission-docs-verified',
+        label: 'Verified Documents',
+        value: `${verifiedDocs}/${admissionDocumentsData.length || 0}`,
+        delta: admissionSettingsData?.registrationStatus || 'Open',
+        trend: verifiedDocs > 0 ? 'up' : 'flat',
+        tone: 'purple',
+        helper: 'Applicant file verification progress',
+        sparkline: [1, 2, Math.max(2, verifiedDocs), Math.max(2, admissionDocumentsData.length)],
+      },
+    ]
+  }, [
+    role,
+    admissionApplication,
+    isEnrolled,
+    uploadedCount,
+    admissionSettingsData,
+    admissionApplicationsData,
+    registrarQueueRows.length,
+    admissionDocumentsData,
+  ])
+
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      <section className="telemetry-kpi-grid" aria-label="Admissions telemetry metrics">
+        {admissionKpiMetrics.map((metric) => (
+          <SparklineKpiCard key={metric.id} metric={metric} />
+        ))}
+      </section>
       {!apiConnected && (
         <section className="panel">
           <p className="text-muted">Connect to the university API to load and manage admission records.</p>
