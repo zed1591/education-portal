@@ -14,6 +14,21 @@ const (
 	RoleAdmin               Role = "Admin"
 )
 
+type OfficeClearanceItem struct {
+	StudentID  string `json:"studentId"`
+	Student    string `json:"student"`
+	Department string `json:"department"`
+	Office     string `json:"office"`
+	Status     string `json:"status"`
+	Officer    string `json:"officer"`
+	LastUpdate string `json:"lastUpdate"`
+}
+
+type OfficeClearanceDecisionRequest struct {
+	Office string `json:"office"`
+	Reason string `json:"reason"`
+}
+
 type User struct {
 	ID                 string `json:"id"`
 	Username           string `json:"username"`
@@ -37,8 +52,32 @@ type StaffRecord struct {
 }
 
 type LoginRequest struct {
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Username     string `json:"username" binding:"required"`
+	Password     string `json:"password" binding:"required"`
+	TOTPCode     string `json:"totpCode,omitempty"`
+	RecoveryCode string `json:"recoveryCode,omitempty"`
+}
+
+type MFAStatus struct {
+	Enabled                bool   `json:"enabled"`
+	PendingEnrollment      bool   `json:"pendingEnrollment"`
+	RecoveryCodesRemaining int    `json:"recoveryCodesRemaining"`
+	EnabledAt              string `json:"enabledAt,omitempty"`
+}
+
+type MFAEnrollResponse struct {
+	Secret        string   `json:"secret"`
+	OTPAuthURI    string   `json:"otpauthUri"`
+	RecoveryCodes []string `json:"recoveryCodes"`
+}
+
+type MFAVerifyRequest struct {
+	Code string `json:"code" binding:"required"`
+}
+
+type MFADisableRequest struct {
+	CurrentPassword string `json:"currentPassword" binding:"required"`
+	Code            string `json:"code" binding:"required"`
 }
 
 type LoginResponse struct {
@@ -370,6 +409,8 @@ type AdmissionApplication struct {
 	PreferredProgram  string          `json:"preferredProgram"`
 	AdmissionType     string          `json:"admissionType"`
 	Status            string          `json:"status"`
+	FaydaVerified     bool            `json:"faydaVerified"`
+	FaydaVerifiedAt   string          `json:"faydaVerifiedAt,omitempty"`
 	DocumentsUploaded map[string]bool `json:"documentsUploaded"`
 	DocumentsVerified map[string]bool `json:"documentsVerified"`
 	SubmittedAt       string          `json:"submittedAt,omitempty"`
@@ -409,10 +450,44 @@ type AdmissionDocumentFile struct {
 }
 
 type AdmissionSettings struct {
-	RegistrationStatus string `json:"registrationStatus"`
-	DeadlineDate       string `json:"deadlineDate"`
-	MaxApplicants      int    `json:"maxApplicants"`
-	LateFeeApplied     bool   `json:"lateFeeApplied"`
+	RegistrationStatus       string `json:"registrationStatus"`
+	DeadlineDate             string `json:"deadlineDate"`
+	MaxApplicants            int    `json:"maxApplicants"`
+	LateFeeApplied           bool   `json:"lateFeeApplied"`
+	PublicSignupEnabled      bool   `json:"publicSignupEnabled"`
+	PublicSignupRequireFayda bool   `json:"publicSignupRequireFayda"`
+	PublicSignupAllowedTypes string `json:"publicSignupAllowedTypes"`
+}
+
+type PublicSignupSettingsUpdate struct {
+	PublicSignupEnabled      bool   `json:"publicSignupEnabled"`
+	PublicSignupRequireFayda bool   `json:"publicSignupRequireFayda"`
+	PublicSignupAllowedTypes string `json:"publicSignupAllowedTypes"`
+}
+
+type PublicAdmissionConfig struct {
+	PublicSignupEnabled      bool     `json:"publicSignupEnabled"`
+	RegistrationOpen         bool     `json:"registrationOpen"`
+	RegistrationStatus       string   `json:"registrationStatus"`
+	DeadlineDate             string   `json:"deadlineDate"`
+	MaxApplicants            int      `json:"maxApplicants"`
+	PublicSignupRequireFayda bool     `json:"publicSignupRequireFayda"`
+	AllowedAdmissionTypes    []string `json:"allowedAdmissionTypes"`
+	Programs                 []string `json:"programs"`
+	RequiredDocuments        []string `json:"requiredDocuments"`
+	ClosedReason             string   `json:"closedReason,omitempty"`
+}
+
+type PublicRegisterApplicantRequest struct {
+	Username         string `json:"username" binding:"required"`
+	Password         string `json:"password" binding:"required"`
+	FullName         string `json:"fullName" binding:"required"`
+	Email            string `json:"email" binding:"required"`
+	Phone            string `json:"phone" binding:"required"`
+	NationalID       string `json:"nationalId" binding:"required"`
+	Grade12Result    string `json:"grade12Result" binding:"required"`
+	PreferredProgram string `json:"preferredProgram" binding:"required"`
+	AdmissionType    string `json:"admissionType"`
 }
 
 type TranscriptRequestCreateRequest struct {
@@ -546,19 +621,43 @@ type PaymentTransaction struct {
 }
 
 type TuitionStatement struct {
-	StudentID       string               `json:"studentId"`
-	StudentName     string               `json:"studentName"`
-	Department      string               `json:"department"`
-	TotalCredits    int                  `json:"totalCredits"`
-	RatePerCredit   float64              `json:"ratePerCredit"`
-	TuitionFee      float64              `json:"tuitionFee"`
-	RegistrationFee float64              `json:"registrationFee"`
-	TechFee         float64              `json:"techFee"`
-	TotalBilled     float64              `json:"totalBilled"`
-	TotalPaid       float64              `json:"totalPaid"`
-	CurrentBalance  float64              `json:"currentBalance"`
-	Status          string               `json:"status"`
-	Transactions    []PaymentTransaction `json:"transactions"`
+	StudentID            string               `json:"studentId"`
+	StudentName          string               `json:"studentName"`
+	Department           string               `json:"department"`
+	FundingType          string               `json:"fundingType"`
+	CostSharingPct       float64              `json:"costSharingPct"`
+	ScholarshipPct       float64              `json:"scholarshipPct"`
+	PaymentsEnabled      bool                 `json:"paymentsEnabled"`
+	TotalCredits         int                  `json:"totalCredits"`
+	RatePerCredit        float64              `json:"ratePerCredit"`
+	TuitionFee           float64              `json:"tuitionFee"`
+	RegistrationFee      float64              `json:"registrationFee"`
+	TechFee              float64              `json:"techFee"`
+	TotalBilled          float64              `json:"totalBilled"`
+	CostSharingCovered   float64              `json:"costSharingCovered"`
+	ScholarshipDiscount  float64              `json:"scholarshipDiscount"`
+	NetPayable           float64              `json:"netPayable"`
+	TotalPaid            float64              `json:"totalPaid"`
+	CurrentBalance       float64              `json:"currentBalance"`
+	Status               string               `json:"status"`
+	Transactions         []PaymentTransaction `json:"transactions"`
+}
+
+type FinanceSettings struct {
+	PaymentsEnabled       bool    `json:"paymentsEnabled"`
+	RatePerCredit         float64 `json:"ratePerCredit"`
+	RegistrationFee       float64 `json:"registrationFee"`
+	TechFee               float64 `json:"techFee"`
+	DefaultCostSharingPct float64 `json:"defaultCostSharingPct"`
+	UpdatedBy             string  `json:"updatedBy,omitempty"`
+	UpdatedAt             string  `json:"updatedAt,omitempty"`
+}
+
+type StudentBillingPlanRequest struct {
+	FundingType    string  `json:"fundingType" binding:"required"`
+	CostSharingPct float64 `json:"costSharingPct"`
+	ScholarshipPct float64 `json:"scholarshipPct"`
+	Notes          string  `json:"notes"`
 }
 
 type RecordPaymentRequest struct {
@@ -611,47 +710,47 @@ type GradeBatchImportResult struct {
 	Errors       []string `json:"errors"`
 }
 
-type PublicSlide struct {
-	ID          string `json:"id"`
-	Eyebrow     string `json:"eyebrow"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Image       string `json:"image"`
-	Alt         string `json:"alt"`
+type FaydaSendOTPRequest struct {
+	NationalID  string `json:"nationalId" binding:"required"`
+	Channel     string `json:"channel,omitempty"`
+	Destination string `json:"destination,omitempty"`
 }
 
-type PublicVideoChapter struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Duration string `json:"duration"`
-	SeekSec  int    `json:"seekSec"`
-	Summary  string `json:"summary"`
+type FaydaVerifyOTPRequest struct {
+	NationalID string `json:"nationalId" binding:"required"`
+	OTP        string `json:"otp" binding:"required"`
 }
 
-type PublicAnnouncement struct {
-	ID       string `json:"id"`
-	Category string `json:"category"`
-	Date     string `json:"date"`
-	Title    string `json:"title"`
-	Summary  string `json:"summary"`
+type FaydaOTPStatus struct {
+	NationalID       string `json:"nationalId"`
+	Verified         bool   `json:"verified"`
+	VerifiedAt       string `json:"verifiedAt,omitempty"`
+	DeliveryChannel  string `json:"deliveryChannel,omitempty"`
+	DestinationHint  string `json:"destinationHint,omitempty"`
+	ChallengePending bool   `json:"challengePending"`
+	ExpiresAt        string `json:"expiresAt,omitempty"`
+	DeliveryMode     string `json:"deliveryMode,omitempty"`
 }
 
-type PublicTuitionSchedule struct {
-	RatePerCredit   int    `json:"ratePerCredit"`
-	RegistrationFee int    `json:"registrationFee"`
-	TechFee         int    `json:"techFee"`
-	Currency        string `json:"currency"`
+type FaydaSendOTPResponse struct {
+	ChallengeID      string `json:"challengeId"`
+	NationalID       string `json:"nationalId"`
+	DeliveryChannel  string `json:"deliveryChannel"`
+	DestinationHint  string `json:"destinationHint"`
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
+	DeliveryMode     string `json:"deliveryMode"`
+	DemoOTP          string `json:"demoOtp,omitempty"`
 }
 
-type PublicPortalContent struct {
-	FoundedYear          int                   `json:"foundedYear"`
-	FoundedEthiopianYear string                `json:"foundedEthiopianYear"`
-	GraduatedStudents    int                   `json:"graduatedStudents"`
-	CampusLocation       string                `json:"campusLocation"`
-	HistoryDocumentURL   string                `json:"historyDocumentUrl"`
-	VideoURL             string                `json:"videoUrl"`
-	TuitionSchedule      PublicTuitionSchedule `json:"tuitionSchedule"`
-	Slides               []PublicSlide         `json:"slides"`
-	VideoChapters        []PublicVideoChapter  `json:"videoChapters"`
-	Announcements        []PublicAnnouncement  `json:"announcements"`
+type SecurityEvent struct {
+	ID         int64  `json:"id"`
+	Severity   string `json:"severity"`
+	Category   string `json:"category"`
+	SourceIP   string `json:"sourceIp"`
+	Actor      string `json:"actor"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	StatusCode int    `json:"statusCode"`
+	Details    string `json:"details"`
+	CreatedAt  string `json:"createdAt"`
 }

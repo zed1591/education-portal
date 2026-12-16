@@ -24,9 +24,11 @@ import {
   KeyRound,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { usePermissions, PERMISSION } from '../../hooks/usePermissions'
 import { downloadCsv, filterRows } from '../../lib/utils'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
+import { SearchableRecordPicker } from '../../components/ui/SearchableRecordPicker'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import { Input } from '../../components/ui/Input'
 import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
@@ -38,12 +40,13 @@ import { canAccess } from '../../app/navigation'
 import type { CourseResult, Role, Semester, SemesterRegistration, StudentProfile } from '../../types'
 import type { StudentIDCard } from '../../types'
 import { generateTemporaryPassword } from '../../lib/password'
+import { PendingMatriculationGate } from '../../components/ui/PendingMatriculationGate'
 
 export function StudentRecordsPage() {
   const {
     role, currentUser, studentProfile, updateStudentRecord, createRegistrarStaffAccount, createStudentAccount, requestInstructorAccount,
-    studentProfilesData, studentRowsData, staffRowsData,
-    placementOptionsData, courseCatalogData, courseResultsData, registrationsData, semestersData, transcriptSummary, academicHistoryData, loadAcademicHistory, show,
+    studentProfilesData, studentRowsData, staffRowsData, officeClearancesData, approveOfficeClearance, holdOfficeClearance,
+    placementOptionsData, courseCatalogData, courseResultsData, registrationsData, semestersData, transcriptSummary, academicHistoryData, loadAcademicHistory, exportStudentsCsv, apiConnected, show,
   } = usePortal()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -165,8 +168,10 @@ export function StudentRecordsPage() {
     ),
     [selectedProfile, selectedStudentRegistrations, selectedStudentResults, semestersData, transcriptSummary],
   )
+  const { hasPermission } = usePermissions()
   const visibleExpandedSummaryPeriods = expandedSummaryPeriods ?? defaultExpandedPeriodIds(academicSummary.periods)
-  const canGenerateStudentAccount = role === 'Admission Officer' || role === 'Registrar Manager'
+  const canGenerateStudentAccount = hasPermission(PERMISSION.ADMISSION_CREATE_STUDENT_PROFILES)
+  const canManageRegistrarStaff = hasPermission(PERMISSION.REGISTRAR_MANAGE_STAFF)
 
   function updateDraft(field: keyof StudentProfile, value: string) {
     setDraftProfile((prev) => ({ ...prev, [field]: value }))
@@ -330,12 +335,19 @@ export function StudentRecordsPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      {role === 'Student' && !studentProfile.studentId ? (
+        <PendingMatriculationGate
+          moduleName="Student Records & Digital ID"
+          applicationStatus={studentProfile.academicStatus}
+        />
+      ) : (
+      <>
       {activeSubView === 'id-card' && (
         <StudentIDManagement role={role} studentProfile={studentProfile} selectedProfile={selectedProfile} onSelectStudent={setSelectedStudentId} students={studentDirectoryRows.map((row) => ({ id: String(row[0]), name: String(row[1]) }))} />
       )}
       {activeSubView === 'list' && (
         <>
-          {role === 'Registrar Manager' && (
+          {canManageRegistrarStaff && (
             <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 mb-3 rounded-lg border border-primary/20 bg-primary/5 text-sm" role="status">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-md bg-primary/10 text-primary shrink-0">
@@ -377,50 +389,7 @@ export function StudentRecordsPage() {
               Reset
             </Button>
           </div>
-          <section className="panel">
-            <div className="section-head">
-              <PanelTitle icon={UsersRound} title="Student Directory" />
-              <div className="button-row">
-                <Button
-                  variant="secondary"
-                  icon={<Download size={18} />}
-                  onClick={() => {
-                    const rows = selectedStudentRows.length > 0 ? selectedStudentRows : filteredStudents
-                    downloadCsv('student-records.csv', ['Student ID', 'Name', 'Department', 'Year', 'Status'], rows)
-                    show(`${selectedStudentRows.length > 0 ? 'Selected' : 'Filtered'} student records exported.`, 'success')
-                  }}
-                >
-                  Export
-                </Button>
-                <Button variant="secondary" icon={<SquarePen size={18} />} onClick={() => navigate('/records?tab=profile')}>
-                  Open profile management
-                </Button>
-              </div>
-            </div>
-
-            {selectedStudentIds.size > 0 && (
-              <div className="bulk-action-bar my-3">
-                <strong>{selectedStudentIds.size} selected</strong>
-                <Select label="Bulk status" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']} />
-                <Button variant="primary" size="sm" icon={<FileCheck2 size={16} />} onClick={applyBulkStatus}>
-                  Apply status
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => setSelectedStudentIds(new Set())}>
-                  Clear
-                </Button>
-              </div>
-            )}
-
-            <DataTable
-              headers={['Student ID', 'Name', 'Department', 'Year', 'Status']}
-              rows={filteredStudents}
-              selectedRowIds={selectedStudentIds}
-              onToggleRow={toggleStudentRow}
-              onToggleAllRows={toggleAllStudentRows}
-            />
-          </section>
-
-          <section className="panel mt-4">
+          <section className="panel mt-2">
             <div className="section-head mb-3">
               <div>
                 <PanelTitle icon={UsersRound} title="Selected Student Record Hub" />
@@ -469,13 +438,15 @@ export function StudentRecordsPage() {
             </div>
 
             <div className="record-selector-row my-3">
-              <Select
+              <SearchableRecordPicker
                 label="Selected student for detailed review"
                 value={effectiveSelectedStudentId}
-                onChange={(event) => setSelectedStudentId(event.target.value)}
-                options={studentDirectoryRows.map((row) => `${row[0]}|${row[1]} - ${row[2]} (${row[4]})`)}
-                getOptionValue={(option) => option.split('|')[0]}
-                getOptionLabel={(option) => option.includes('|') ? option.split('|')[1] : option}
+                onChange={(val) => setSelectedStudentId(val)}
+                searchPlaceholder="Type student ID, name, or dept..."
+                options={studentDirectoryRows.map((row) => ({
+                  value: String(row[0]),
+                  label: `${row[1]} - ${row[2]} (${row[4]}) [${row[0]}]`,
+                }))}
               />
             </div>
 
@@ -543,6 +514,32 @@ export function StudentRecordsPage() {
                         </select>
                         <span className="text-xs text-muted">Updates standing immediately</span>
                       </div>
+                      {['Department Head', 'Registrar Manager', 'Records Officer'].includes(role) && (() => {
+                        const deptClearance = officeClearancesData.find(
+                          (item) => item.studentId === selectedProfile.studentId && item.office === 'Department',
+                        )
+                        const statusText = deptClearance?.status || 'Cleared'
+                        return (
+                          <div className="flex items-center gap-2 ml-auto">
+                            <span className="text-xs text-muted">Dept Clearance: <strong>{statusText}</strong></span>
+                            <Button
+                              size="sm"
+                              variant={statusText === 'Cleared' ? 'secondary' : 'primary'}
+                              disabled={statusText === 'Cleared'}
+                              onClick={() => void approveOfficeClearance(selectedProfile.studentId, 'Department')}
+                            >
+                              Clear Dept
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void holdOfficeClearance(selectedProfile.studentId, 'Department', 'Department hold active')}
+                            >
+                              Hold Dept
+                            </Button>
+                          </div>
+                        )
+                      })()}
                     </div>
                   </>
                 )}
@@ -688,6 +685,63 @@ export function StudentRecordsPage() {
               <p className="text-muted text-sm my-4">Select a student record from the directory to view details, summary, and history.</p>
             )}
           </section>
+
+          <section className="panel mt-4">
+            <div className="section-head">
+              <div>
+                <PanelTitle icon={UsersRound} title="Student Directory" />
+                <p className="text-xs text-muted mt-0.5">Click any student row to inspect their details in the Record Hub above.</p>
+              </div>
+              <div className="button-row">
+                <Button
+                  variant="secondary"
+                  icon={<Download size={18} />}
+                  onClick={() => {
+                    const isUnfilteredAll = selectedStudentRows.length === 0
+                      && !query.trim()
+                      && studentDepartmentFilter === 'All departments'
+                      && studentYearFilter === 'All years'
+                      && studentStatusFilter === 'All statuses'
+                    if (isUnfilteredAll && apiConnected) {
+                      void exportStudentsCsv()
+                      return
+                    }
+                    const rows = selectedStudentRows.length > 0 ? selectedStudentRows : filteredStudents
+                    downloadCsv('student-records.csv', ['Student ID', 'Name', 'Department', 'Year', 'Status'], rows)
+                    show(`${selectedStudentRows.length > 0 ? 'Selected' : 'Filtered'} student records exported.`, 'success')
+                  }}
+                >
+                  Export
+                </Button>
+                <Button variant="secondary" icon={<SquarePen size={18} />} onClick={() => navigate('/records?tab=profile')}>
+                  Open profile management
+                </Button>
+              </div>
+            </div>
+
+            {selectedStudentIds.size > 0 && (
+              <div className="bulk-action-bar my-3">
+                <strong>{selectedStudentIds.size} selected</strong>
+                <Select label="Bulk status" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} options={['Active', 'Placement pending', 'Graduated', 'Withdrawn', 'Dismissed']} />
+                <Button variant="primary" size="sm" icon={<FileCheck2 size={16} />} onClick={applyBulkStatus}>
+                  Apply status
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setSelectedStudentIds(new Set())}>
+                  Clear
+                </Button>
+              </div>
+            )}
+
+            <DataTable
+              headers={['Student ID', 'Name', 'Department', 'Year', 'Status']}
+              rows={filteredStudents}
+              selectedRowIds={selectedStudentIds}
+              onToggleRow={toggleStudentRow}
+              onToggleAllRows={toggleAllStudentRows}
+              onRowClick={(row) => setSelectedStudentId(String(row[0]))}
+              activeRowId={effectiveSelectedStudentId}
+            />
+          </section>
         </>
       )}
 
@@ -703,7 +757,6 @@ export function StudentRecordsPage() {
                 trend: staffRowsData.length > 0 ? 'up' : 'flat',
                 tone: 'primary',
                 helper: 'Academic and operational staff accounts',
-                sparkline: [2, 4, 6, Math.max(staffRowsData.length, 1)],
               }}
             />
             <SparklineKpiCard
@@ -715,7 +768,6 @@ export function StudentRecordsPage() {
                 trend: 'flat',
                 tone: 'purple',
                 helper: 'Departments or institutional offices represented',
-                sparkline: [1, 2, 3, Math.max(new Set(staffRowsData.map((row) => row[4])).size, 1)],
               }}
             />
             <SparklineKpiCard
@@ -727,7 +779,13 @@ export function StudentRecordsPage() {
                 trend: 'up',
                 tone: 'success',
                 helper: 'Active staff profiles',
-                sparkline: [2, 4, 5, Math.max(staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length, 1)],
+                progress: staffRowsData.length > 0
+                  ? {
+                      current: staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length,
+                      max: staffRowsData.length,
+                      label: `${staffRowsData.filter((row) => String(row[6]).toLowerCase() === 'active').length}/${staffRowsData.length} active`,
+                    }
+                  : undefined,
               }}
             />
           </section>
@@ -754,7 +812,7 @@ export function StudentRecordsPage() {
             </Button>
           </div>
 
-          {role === 'Registrar Manager' && (
+          {canManageRegistrarStaff && (
             <section className="panel">
               <div className="section-head">
                 <PanelTitle icon={UserPlus} title="Registrar Staff Account" />
@@ -1154,10 +1212,13 @@ export function StudentRecordsPage() {
                 label: 'CGPA',
                 value: String(academicSummary.cgpa),
                 delta: 'Cumulative',
-                trend: 'up',
+                trend: Number(academicSummary.cgpa) >= 2.0 ? 'up' : 'attention',
                 tone: 'primary',
                 helper: 'Cumulative grade point average',
-                sparkline: academicSummary.periods.length > 1 ? academicSummary.periods.map((p) => Number(p.sgpa) || 3) : [3, 3.2, 3.4, Number(academicSummary.cgpa) || 3.5],
+                sparkline: academicSummary.periods.length > 1 ? academicSummary.periods.map((p) => Number(p.sgpa) || 0) : undefined,
+                progress: academicSummary.periods.length <= 1
+                  ? { current: Math.round((Number(academicSummary.cgpa) || 0) * 25), max: 100, label: `${academicSummary.cgpa} / 4.00` }
+                  : undefined,
               }}
             />
             <SparklineKpiCard
@@ -1166,10 +1227,10 @@ export function StudentRecordsPage() {
                 label: 'Credits Earned',
                 value: String(academicSummary.creditsEarned),
                 delta: 'Official',
-                trend: 'up',
+                trend: Number(academicSummary.creditsEarned) > 0 ? 'up' : 'flat',
                 tone: 'success',
                 helper: 'Credits with official grades',
-                sparkline: [12, 27, 42, Math.max(Number(academicSummary.creditsEarned) || 1, 1)],
+                sparkline: academicSummary.periods.length > 1 ? academicSummary.periods.map((p) => Number(p.credits) || 0) : undefined,
               }}
             />
             <SparklineKpiCard
@@ -1181,7 +1242,6 @@ export function StudentRecordsPage() {
                 trend: 'flat',
                 tone: 'purple',
                 helper: 'Registered academic periods',
-                sparkline: [1, 2, 3, Math.max(academicSummary.periods.length, 1)],
               }}
             />
             <SparklineKpiCard
@@ -1190,11 +1250,11 @@ export function StudentRecordsPage() {
                 label: 'Current Status',
                 value: String(academicSummary.currentStatus),
                 delta: 'Standing',
-                trend: 'up',
+                trend: String(academicSummary.currentStatus).toLowerCase().includes('good') || String(academicSummary.currentStatus).toLowerCase().includes('pass') ? 'up' : 'flat',
                 tone: 'warning',
                 helper: 'Latest academic standing',
-                sparkline: [2, 3, 3, 4],
               }}
+              onDrillDown={() => navigate('/records?tab=history')}
             />
           </section>
 
@@ -1244,6 +1304,8 @@ export function StudentRecordsPage() {
             emptyMessage="No academic history records are available for this student yet."
           />
         </section>
+      )}
+      </>
       )}
     </div>
   )

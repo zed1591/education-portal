@@ -2,6 +2,8 @@ package routes
 
 import (
 	"net"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -9,59 +11,38 @@ import (
 	"trustnil-portal/services/api-gateway/internal/config"
 	"trustnil-portal/services/api-gateway/internal/domain"
 	"trustnil-portal/services/api-gateway/internal/handler"
+	"trustnil-portal/services/api-gateway/internal/metrics"
 	"trustnil-portal/services/api-gateway/internal/middleware"
 	"trustnil-portal/services/api-gateway/internal/store"
 )
 
-func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService, appStore store.Store) *gin.Engine {
-	router := gin.Default()
-	ginTrustedProxies := make([]string, 0, len(cfg.TrustedProxies))
-	for _, proxy := range cfg.TrustedProxies {
-		if ip := net.ParseIP(proxy); ip != nil {
-			if ip.To4() != nil {
-				proxy += "/32"
-			} else {
-				proxy += "/128"
-			}
-		}
-		ginTrustedProxies = append(ginTrustedProxies, proxy)
-	}
-	if err := router.SetTrustedProxies(ginTrustedProxies); err != nil {
-		panic("invalid trusted proxy configuration: " + err.Error())
-	}
-
-	// Apply global middleware
-	router.Use(middleware.RequestID())
-	router.Use(middleware.EnforceHTTPS(cfg.HTTPSEnforced, cfg.TrustedProxies))
-	router.Use(middleware.SecurityHeaders())
-	router.Use(middleware.CORS(cfg.AllowedOrigins))
-	router.Use(middleware.CSRFTokenGenerator(cfg.AuthCookieSecure))                    // Generate CSRF tokens for all requests
-	router.Use(middleware.SharedRateLimit(appStore, cfg.GlobalRateLimit, time.Minute)) // Shared across API replicas
-
-	router.GET("/health", h.Health)
-
-	api := router.Group("/api")
+func registerAPIRoutes(api *gin.RouterGroup, cfg config.Config, h *handler.Handler, tokens *auth.TokenService, appStore store.Store) {
 	api.GET("/auth/csrf", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		c.JSON(200, gin.H{"ready": true})
+		c.JSON(http.StatusOK, gin.H{"ready": true})
 	})
 	api.POST("/auth/login", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), h.Login)
 	api.POST("/auth/refresh", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), middleware.CSRFProtection(), h.RefreshSession)
 	api.POST("/auth/logout", middleware.CSRFProtection(), h.Logout)
+	api.GET("/public/admission/config", h.PublicAdmissionConfig)
+	api.POST("/public/admission/register", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), middleware.CSRFProtection(), h.PublicRegisterApplicant)
 	api.GET("/i18n/:language", h.Translations)
-	api.GET("/public/overview", h.PublicOverview)
-	api.GET("/public/media/:filename", h.ServePublicMedia)
-	api.POST("/public/inquiries", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), h.SubmitPublicInquiry)
-	api.GET("/documents/verify/:code", h.VerifyIssuedDocument)
-	api.GET("/documents/verify/:code/pdf", h.DownloadVerifiedDocumentPDF)
+	api.GET("/documents/verify/:code", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), h.VerifyIssuedDocument)
+	api.GET("/documents/verify/:code/pdf", middleware.SharedRateLimit(appStore, cfg.LoginRateLimit, time.Minute), h.DownloadVerifiedDocumentPDF)
 
 	protected := api.Group("")
 	protected.Use(middleware.Authenticate(tokens, appStore))
-	protected.Use(middleware.CSRFProtection()) // Validate CSRF tokens on protected routes
+	protected.Use(middleware.PerUserRateLimit(appStore, 1000, time.Minute)) // 1000 req/min per user
+	protected.Use(middleware.CSRFProtection())                              // Validate CSRF tokens on protected routes
 	protected.GET("/users/me", h.Me)
 	protected.PUT("/users/me", h.UpdateOwnProfile)
 	protected.POST("/users/me/password", h.ChangePassword)
+	protected.GET("/users/me/mfa", h.MFAStatus)
+	protected.POST("/users/me/mfa/enroll", h.EnrollMFA)
+	protected.POST("/users/me/mfa/verify", h.VerifyMFA)
+	protected.POST("/users/me/mfa/disable", h.DisableMFA)
 	protected.GET("/notifications", middleware.RequirePermission(appStore, "notifications:view"), h.Notifications)
+	protected.GET("/notifications/stream", middleware.RequirePermission(appStore, "notifications:view"), h.NotificationStream)
 	protected.POST("/notifications/:notificationId/read", middleware.RequirePermission(appStore, "notifications:view"), h.MarkNotificationRead)
 	protected.POST("/notifications/read-all", middleware.RequirePermission(appStore, "notifications:view"), h.MarkAllNotificationsRead)
 
@@ -73,8 +54,11 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	protected.GET("/course-sections", h.CourseSections)
 	protected.GET("/course-results", h.CourseResults)
 	protected.GET("/registrations", middleware.RequirePermission(appStore, "registration:view_registrations"), h.Registrations)
-	protected.GET("/academic/lms/moodle-export", h.ExportMoodleRoster)
-	protected.GET("/academic/lms/canvas-export", h.ExportCanvasRoster)
+
+	lms := protected.Group("/academic/lms")
+	lms.Use(middleware.AllowRoles(domain.RoleRegistrarManager, domain.RoleRegistrationOfficer, domain.RoleDepartmentHead, domain.RoleInstructor))
+	lms.GET("/moodle-export", h.ExportMoodleRoster)
+	lms.GET("/canvas-export", h.ExportCanvasRoster)
 
 	student := protected.Group("/student")
 	student.Use(middleware.AllowRoles(domain.RoleStudent))
@@ -98,6 +82,9 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	student.GET("/admission/me", h.StudentAdmissionApplication)
 	student.PUT("/admission/me", h.SaveAdmissionApplication)
 	student.POST("/admission/me/submit", h.SubmitAdmissionApplication)
+	student.GET("/fayda/status", h.FaydaStatus)
+	student.POST("/fayda/otp/send", middleware.SharedRateLimit(appStore, 10, time.Minute), h.SendFaydaOTP)
+	student.POST("/fayda/otp/verify", middleware.SharedRateLimit(appStore, 10, time.Minute), h.VerifyFaydaOTP)
 	student.POST("/admission/documents/upload", h.UploadAdmissionDocument)
 	student.POST("/admission/documents/:document/upload", h.UploadAdmissionDocument)
 	student.GET("/admission/documents/:document/file", h.DownloadAdmissionDocument)
@@ -122,14 +109,13 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	registrarManager := protected.Group("/registrar")
 	registrarManager.Use(middleware.AllowRoles(domain.RoleRegistrarManager))
 	registrarManager.POST("/staff-accounts", middleware.RequirePermission(appStore, "registrar:manage_staff"), h.CreateRegistrarStaffAccount)
-	registrarManager.POST("/academic-units", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateAcademicUnit)
-	registrarManager.POST("/departments", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateDepartment)
-	registrarManager.POST("/programs", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.CreateProgram)
-	registrarManager.PUT("/public-content", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.UpdatePublicContent)
-	registrarManager.POST("/public-content/media", middleware.RequirePermission(appStore, "structure:manage_academic_units"), h.UploadPublicMedia)
+	registrarManager.POST("/academic-units", middleware.RequirePermission(appStore, "registrar:manage_structure"), h.CreateAcademicUnit)
+	registrarManager.POST("/departments", middleware.RequirePermission(appStore, "registrar:manage_structure"), h.CreateDepartment)
+	registrarManager.POST("/programs", middleware.RequirePermission(appStore, "registrar:manage_structure"), h.CreateProgram)
 
 	records := protected.Group("/registrar")
 	records.Use(middleware.AllowRoles(domain.RoleRegistrarManager, domain.RoleRecordsOfficer))
+	records.GET("/students/export", middleware.RequirePermission(appStore, "records:update_records"), h.ExportStudentsCSV)
 	records.PUT("/students/:studentId/profile", middleware.RequirePermission(appStore, "records:update_records"), h.UpdateStudentProfile)
 	records.PUT("/students/:studentId/status", middleware.RequirePermission(appStore, "records:update_records"), h.UpdateAcademicStatus)
 	records.GET("/transcript-requests", middleware.RequirePermission(appStore, "records:issue_documents"), h.TranscriptRequests)
@@ -171,7 +157,7 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	))
 	department.GET("/placement/applicants", h.DepartmentApplicants)
 	department.GET("/capacity", h.DepartmentCapacity)
-	department.POST("/placement/publish", middleware.RequirePermission(appStore, "placement:publish_results"), h.PublishPlacement)
+	department.POST("/placement/publish", middleware.RequirePermission(appStore, "registrar:publish_placement"), h.PublishPlacement)
 	department.GET("/students/:studentId/academic-history", h.StudentAcademicHistory)
 	department.POST("/course-sections", middleware.RequirePermission(appStore, "registration:assign_sections"), h.CreateCourseSection)
 	department.PUT("/course-sections/:sectionId/instructor", middleware.RequirePermission(appStore, "registration:assign_sections"), h.AssignSectionInstructor)
@@ -182,6 +168,8 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	department.GET("/course-sections/:sectionId/lms/canvas", h.ExportCanvasRoster)
 	department.POST("/course-results/:resultId/approve", middleware.RequirePermission(appStore, "department:approve_grades"), h.ApproveCourseResult)
 	department.POST("/course-results/:resultId/return", middleware.RequirePermission(appStore, "department:approve_grades"), h.ReturnCourseResult)
+	department.POST("/clearance/:studentId/approve", middleware.AllowRoles(domain.RoleDepartmentHead, domain.RoleRegistrarManager, domain.RoleRecordsOfficer), h.ApproveOfficeClearance)
+	department.POST("/clearance/:studentId/hold", middleware.AllowRoles(domain.RoleDepartmentHead, domain.RoleRegistrarManager, domain.RoleRecordsOfficer), h.HoldOfficeClearance)
 
 	departmentAccountRequests := protected.Group("/department")
 	departmentAccountRequests.Use(middleware.AllowRoles(domain.RoleDepartmentHead))
@@ -197,8 +185,18 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	finance := protected.Group("/finance")
 	finance.Use(middleware.AllowRoles(domain.RoleFinanceOfficer, domain.RoleRegistrarManager, domain.RoleRecordsOfficer))
 	finance.GET("/clearance", h.FinanceClearance)
+	protected.GET("/clearance/offices", middleware.AllowRoles(
+		domain.RoleDepartmentHead,
+		domain.RoleRegistrarManager,
+		domain.RoleRecordsOfficer,
+		domain.RoleFinanceOfficer,
+	), h.OfficeClearances)
+	finance.GET("/settings", h.FinanceSettings)
+	finance.PUT("/settings", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.UpdateFinanceSettings)
 	finance.GET("/tuition/:studentId", h.FinanceTuitionStatement)
+	finance.PUT("/tuition/:studentId/plan", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.UpdateStudentBillingPlan)
 	finance.POST("/pay", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.RecordFinancePayment)
+	finance.POST("/payments/:paymentId/verify", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.VerifyPaymentTransaction)
 	finance.GET("/payments", h.PaymentTransactions)
 	finance.POST("/clearance/:studentId/approve", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.ApproveFinance)
 	finance.POST("/clearance/:studentId/pending", middleware.RequirePermission(appStore, "finance:manage_clearance"), h.MarkFinancePending)
@@ -218,10 +216,69 @@ func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService,
 	admin.POST("/permissions", middleware.RequirePermission(appStore, "admin:manage_users"), h.CreatePermission)
 	admin.POST("/permissions/assign", middleware.RequirePermission(appStore, "admin:manage_users"), h.AssignPermission)
 	admin.GET("/audit-logs", middleware.RequirePermission(appStore, "admin:view_audit_logs"), h.AuditLogs)
+	admin.GET("/audit-logs/export", middleware.RequirePermission(appStore, "admin:view_audit_logs"), h.ExportAuditLogsCSV)
+	admin.GET("/security-events", middleware.RequirePermission(appStore, "admin:view_audit_logs"), h.SecurityEvents)
 	admin.GET("/settings", h.AdminSettings)
+	admin.PUT("/settings/public-signup", middleware.RequirePermission(appStore, "admin:manage_users"), h.UpdateAdminPublicSignupSettings)
 	admin.GET("/academic-years", h.AcademicYears)
 	admin.POST("/academic-years", middleware.RequirePermission(appStore, "admin:manage_academic_calendar"), h.CreateAcademicYear)
 	admin.PUT("/academic-years/:yearId/activate", middleware.RequirePermission(appStore, "admin:manage_academic_calendar"), h.ActivateAcademicYear)
+}
+
+func NewRouter(cfg config.Config, h *handler.Handler, tokens *auth.TokenService, appStore store.Store) *gin.Engine {
+	if strings.EqualFold(cfg.Environment, "production") {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	router := gin.New()
+	router.Use(gin.Recovery())
+	ginTrustedProxies := make([]string, 0, len(cfg.TrustedProxies))
+	for _, proxy := range cfg.TrustedProxies {
+		if ip := net.ParseIP(proxy); ip != nil {
+			if ip.To4() != nil {
+				proxy += "/32"
+			} else {
+				proxy += "/128"
+			}
+		}
+		ginTrustedProxies = append(ginTrustedProxies, proxy)
+	}
+	if err := router.SetTrustedProxies(ginTrustedProxies); err != nil {
+		panic("invalid trusted proxy configuration: " + err.Error())
+	}
+
+	// Apply global security & IDS middleware
+	router.Use(middleware.RequestID())
+	router.Use(middleware.RequestLogger())
+	router.Use(middleware.MetricsMiddleware())
+	router.Use(middleware.EnforceHTTPS(cfg.HTTPSEnforced, cfg.TrustedProxies))
+	router.Use(middleware.SecurityHeaders())
+	router.Use(middleware.CORS(cfg.AllowedOrigins))
+	router.Use(middleware.BodySizeLimit(1<<20, "/upload"))
+	router.Use(middleware.IDSProtection(appStore, cfg.IDSEnabled, cfg.IDSBurstThreshold))
+	router.Use(middleware.CSRFTokenGenerator(cfg.AuthCookieSecure))                    // Generate CSRF tokens for all requests
+	router.Use(middleware.SharedRateLimit(appStore, cfg.GlobalRateLimit, time.Minute)) // Shared across API replicas
+
+	router.GET("/health", h.Health)
+	router.GET("/metrics", middleware.MetricsAccess(cfg.Environment, cfg.MetricsAuthToken, cfg.MetricsPublic), metrics.Handler())
+
+	// Support both legacy /api/* and versioned /api/v1/* prefixes uniformly.
+	api := router.Group("/api")
+	api.Use(middleware.APIVersioning())
+	registerAPIRoutes(api, cfg, h, tokens, appStore)
+
+	v1 := router.Group("/api/v1")
+	v1.Use(middleware.APIVersioning())
+	registerAPIRoutes(v1, cfg, h, tokens, appStore)
+
+	router.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			middleware.APIVersioning()(c)
+			if c.IsAborted() {
+				return
+			}
+		}
+		handler.RespondNotFound(c, "endpoint not found")
+	})
 
 	return router
 }

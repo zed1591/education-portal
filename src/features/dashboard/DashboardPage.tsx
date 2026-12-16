@@ -27,8 +27,9 @@ import {
 import { usePortal } from '../../context/usePortal'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
+import { PendingMatriculationGate } from '../../components/ui/PendingMatriculationGate'
 import { Button } from '../../components/ui/Button'
-import { canAccess } from '../../app/navigation'
+import { canAccess, getSubItemsForRole } from '../../app/navigation'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { downloadCsv, downloadTextFile } from '../../lib/utils'
 import {
@@ -105,6 +106,7 @@ export function DashboardPage() {
     transcriptSummary,
     currentUser,
     refreshPortalData,
+    refreshAuditLogs,
   } = usePortal()
 
   const navigate = useNavigate()
@@ -114,15 +116,31 @@ export function DashboardPage() {
   const [managerMode, setManagerMode] = useState<'executive' | 'operational'>('executive')
   const [filters, setFilters] = useState<TelemetryFilterState>(INITIAL_FILTERS)
   const [showFilters, setShowFilters] = useState(false)
-  const [autoRefresh, setAutoRefresh] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
   )
 
+  const allowedOverviewTabs = useMemo(
+    () => new Set(getSubItemsForRole(role, 'overview').map((item) => item.id)),
+    [role],
+  )
+  const canViewAnalytics = allowedOverviewTabs.has('analytics')
+  const canViewActivityLog = allowedOverviewTabs.has('discover')
+
   const rawTab = searchParams.get('tab')
   const activeWorkspace: DashboardWorkspace =
-    rawTab === 'analytics' ? 'analytics' : rawTab === 'discover' ? 'discover' : 'summary'
+    rawTab === 'analytics' && canViewAnalytics
+      ? 'analytics'
+      : rawTab === 'discover' && canViewActivityLog
+        ? 'discover'
+        : 'summary'
+
+  useEffect(() => {
+    if (activeWorkspace === 'discover' && role === 'Admin') {
+      void refreshAuditLogs()
+    }
+  }, [activeWorkspace, refreshAuditLogs, role])
 
   const setWorkspace = (tab: DashboardWorkspace) => {
     if (tab === 'summary') {
@@ -141,14 +159,6 @@ export function DashboardPage() {
       setIsRefreshing(false)
     }
   }, [refreshPortalData])
-
-  useEffect(() => {
-    if (!autoRefresh || !isSignedIn) return undefined
-    const timer = window.setInterval(() => {
-      void handleManualRefresh()
-    }, 30000)
-    return () => window.clearInterval(timer)
-  }, [autoRefresh, isSignedIn, handleManualRefresh])
 
   const clearance = useMemo(() => clearanceProgress(clearanceRowsData), [clearanceRowsData])
   const placementRank = useMemo(
@@ -451,26 +461,30 @@ export function DashboardPage() {
               <Layers size={14} />
               Overview
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeWorkspace === 'analytics'}
-              className={`telemetry-tab-btn ${activeWorkspace === 'analytics' ? 'is-active' : ''}`}
-              onClick={() => setWorkspace('analytics')}
-            >
-              <BarChart3 size={14} />
-              Analytics
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeWorkspace === 'discover'}
-              className={`telemetry-tab-btn ${activeWorkspace === 'discover' ? 'is-active' : ''}`}
-              onClick={() => setWorkspace('discover')}
-            >
-              <Terminal size={14} />
-              Activity Log ({filteredEvents.length})
-            </button>
+            {canViewAnalytics && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeWorkspace === 'analytics'}
+                className={`telemetry-tab-btn ${activeWorkspace === 'analytics' ? 'is-active' : ''}`}
+                onClick={() => setWorkspace('analytics')}
+              >
+                <BarChart3 size={14} />
+                Analytics
+              </button>
+            )}
+            {canViewActivityLog && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeWorkspace === 'discover'}
+                className={`telemetry-tab-btn ${activeWorkspace === 'discover' ? 'is-active' : ''}`}
+                onClick={() => setWorkspace('discover')}
+              >
+                <Terminal size={14} />
+                Activity Log ({filteredEvents.length})
+              </button>
+            )}
           </div>
 
           <div className="telemetry-live-controls">
@@ -516,29 +530,26 @@ export function DashboardPage() {
             modules={availableModules}
             totalCount={allEvents.length}
             filteredCount={filteredEvents.length}
-            autoRefresh={autoRefresh}
-            isRefreshing={isRefreshing}
             lastUpdated={lastUpdated}
             onChange={updateFilters}
             onReset={resetFilters}
-            onRefresh={() => void handleManualRefresh()}
-            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-            onExportCsv={exportTelemetryCsv}
           />
         )}
 
-        {/* KPI Strip */}
-        <section className="telemetry-kpi-grid" aria-label="Portal KPI summary">
-          {kpiMetrics.map((metric) => (
-            <SparklineKpiCard
-              key={metric.id}
-              metric={metric}
-              onDrillDown={
-                metric.targetView ? handleGo(metric.targetView, metric.targetTab) : undefined
-              }
-            />
-          ))}
-        </section>
+        {/* KPI Strip (shown on Overview & Analytics, omitted on Activity Log) */}
+        {activeWorkspace !== 'discover' && (
+          <section className="telemetry-kpi-grid" aria-label="Portal KPI summary">
+            {kpiMetrics.map((metric) => (
+              <SparklineKpiCard
+                key={metric.id}
+                metric={metric}
+                onDrillDown={
+                  metric.targetView ? handleGo(metric.targetView, metric.targetTab) : undefined
+                }
+              />
+            ))}
+          </section>
+        )}
 
         {/* WORKSPACE 2: Visual Analytics Board */}
         {activeWorkspace === 'analytics' && (
@@ -713,6 +724,12 @@ export function DashboardPage() {
         {activeWorkspace === 'summary' && (
           <>
             {role === 'Student' ? (
+              !studentProfile.studentId ? (
+                <PendingMatriculationGate
+                  moduleName="Academic Dashboard & Semester Services"
+                  applicationStatus={studentProfile.academicStatus}
+                />
+              ) : (
               <>
                 <section className="split-grid">
                   <div className="panel">
@@ -758,6 +775,7 @@ export function DashboardPage() {
                   onGo={handleGo}
                 />
               </>
+              )
             ) : role === 'Registrar Manager' ? (
               <RegistrarManagerExecutiveCockpit
                 managerMode={managerMode}

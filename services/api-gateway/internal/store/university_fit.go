@@ -222,6 +222,12 @@ func (s *MemoryStore) ExportSectionGrades(user domain.User, sectionID string) (s
 	if !ok {
 		return "", errors.New("section not found")
 	}
+	if user.Role == domain.RoleInstructor && section.InstructorUserID != "" && section.InstructorUserID != user.ID && section.Instructor != user.FullName {
+		return "", errors.New("only the assigned instructor or department staff can export grades for this section")
+	}
+	if user.Role == domain.RoleDepartmentHead && user.Department != "" && section.Department != user.Department {
+		return "", errors.New("department heads can export only their own department sections")
+	}
 
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
@@ -236,14 +242,14 @@ func (s *MemoryStore) ExportSectionGrades(user domain.User, sectionID string) (s
 				gpStr = fmt.Sprintf("%.2f", result.GradePoint)
 			}
 			record := []string{
-				result.StudentID,
-				result.Student,
-				result.CourseCode,
-				result.Course,
+				sanitizeCSVCell(result.StudentID),
+				sanitizeCSVCell(result.Student),
+				sanitizeCSVCell(result.CourseCode),
+				sanitizeCSVCell(result.Course),
 				strconv.Itoa(result.Credit),
-				result.Grade,
+				sanitizeCSVCell(result.Grade),
 				gpStr,
-				result.Status,
+				sanitizeCSVCell(result.Status),
 			}
 			if err := writer.Write(record); err != nil {
 				return "", err
@@ -379,126 +385,7 @@ func (s *MemoryStore) ImportSectionGrades(user domain.User, sectionID string, re
 	return result, nil
 }
 
-func (s *MemoryStore) TuitionStatement(studentID string) (domain.TuitionStatement, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	student, ok := s.students[studentID]
-	if !ok {
-		return domain.TuitionStatement{}, errors.New("student record not found")
-	}
-
-	// Calculate total credits from registered courses
-	totalCredits := 0
-	for _, reg := range s.registrations {
-		if reg.StudentID == studentID && reg.Status != "Dropped" {
-			for _, course := range reg.Courses {
-				if course.Status == "Registered" || course.Status == "" {
-					totalCredits += course.Credit
-				}
-			}
-		}
-	}
-	if totalCredits == 0 {
-		// Fallback to active course results
-		for _, cr := range s.courseResults {
-			if cr.StudentID == studentID && cr.Status != "Dropped" {
-				totalCredits += cr.Credit
-			}
-		}
-	}
-	if totalCredits == 0 {
-		totalCredits = 15 // Standard university semester credit default
-	}
-
-	ratePerCredit := 350.0 // ETB per credit hour
-	tuitionFee := float64(totalCredits) * ratePerCredit
-	registrationFee := 500.0
-	techFee := 250.0
-	totalBilled := tuitionFee + registrationFee + techFee
-
-	transactions := s.paymentsByStudent[studentID]
-	var totalPaid float64
-	for _, tx := range transactions {
-		if tx.Status == "Completed" {
-			totalPaid += tx.Amount
-		}
-	}
-
-	currentBalance := totalBilled - totalPaid
-	if currentBalance < 0 {
-		currentBalance = 0
-	}
-
-	status := "Pending Payment"
-	if currentBalance == 0 {
-		status = "Cleared"
-	}
-
-	return domain.TuitionStatement{
-		StudentID:       studentID,
-		StudentName:     student.FullName,
-		Department:      student.Department,
-		TotalCredits:    totalCredits,
-		RatePerCredit:   ratePerCredit,
-		TuitionFee:      tuitionFee,
-		RegistrationFee: registrationFee,
-		TechFee:         techFee,
-		TotalBilled:     totalBilled,
-		TotalPaid:       totalPaid,
-		CurrentBalance:  currentBalance,
-		Status:          status,
-		Transactions:    transactions,
-	}, nil
-}
-
-func (s *MemoryStore) RecordPayment(actor domain.User, request domain.RecordPaymentRequest) (domain.PaymentTransaction, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	studentID := strings.ToUpper(strings.TrimSpace(request.StudentID))
-	student, ok := s.students[studentID]
-	if !ok {
-		return domain.PaymentTransaction{}, errors.New("student record not found")
-	}
-
-	if request.Amount <= 0 {
-		return domain.PaymentTransaction{}, errors.New("payment amount must be greater than zero")
-	}
-
-	method := strings.TrimSpace(request.Method)
-	if method == "" {
-		method = "Telebirr"
-	}
-
-	refCode := strings.TrimSpace(request.ReferenceCode)
-	if refCode == "" {
-		refCode = fmt.Sprintf("ET-%s-%d", strings.ToUpper(method[:3]), time.Now().Unix()%1000000)
-	}
-
-	txID := fmt.Sprintf("PAY-%d", s.nextPaymentNumber)
-	s.nextPaymentNumber++
-
-	tx := domain.PaymentTransaction{
-		ID:            txID,
-		StudentID:     studentID,
-		Amount:        request.Amount,
-		Currency:      "ETB",
-		Method:        method,
-		ReferenceCode: refCode,
-		Status:        "Completed",
-		RecordedAt:    time.Now().Format("2006-01-02 15:04"),
-		Description:   strings.TrimSpace(request.Description),
-		RecordedBy:    actor.FullName,
-	}
-	if tx.Description == "" {
-		tx.Description = fmt.Sprintf("Tuition and fees settlement via %s", method)
-	}
-
-	s.paymentsByStudent[studentID] = append(s.paymentsByStudent[studentID], tx)
-	s.allPayments = append([]domain.PaymentTransaction{tx}, s.allPayments...)
-
-	// Recalculate student balance
+func (s *MemoryStore) memoryStudentCreditsLocked(studentID string) int {
 	totalCredits := 0
 	for _, reg := range s.registrations {
 		if reg.StudentID == studentID && reg.Status != "Dropped" {
@@ -519,30 +406,31 @@ func (s *MemoryStore) RecordPayment(actor domain.User, request domain.RecordPaym
 	if totalCredits == 0 {
 		totalCredits = 15
 	}
+	return totalCredits
+}
 
-	totalBilled := (float64(totalCredits) * 350.0) + 500.0 + 250.0
-	var totalPaid float64
-	for _, t := range s.paymentsByStudent[studentID] {
-		if t.Status == "Completed" {
-			totalPaid += t.Amount
+func (s *MemoryStore) effectiveMemoryBillingPlanLocked(student domain.StudentProfile) domain.StudentBillingPlanRequest {
+	if plan, ok := s.studentBillingPlans[student.StudentID]; ok {
+		return plan
+	}
+	if strings.EqualFold(student.AdmissionType, "Regular undergraduate") && s.financeSettings.DefaultCostSharingPct > 0 {
+		return domain.StudentBillingPlanRequest{
+			FundingType:    "Cost-Sharing",
+			CostSharingPct: s.financeSettings.DefaultCostSharingPct,
 		}
 	}
+	return domain.StudentBillingPlanRequest{FundingType: "Self-Sponsored"}
+}
 
-	newBalance := totalBilled - totalPaid
-	if newBalance < 0 {
-		newBalance = 0
-	}
-
-	// Update Finance Clearance record
-	fc := s.financeClearance[studentID]
-	fc.StudentID = studentID
+func (s *MemoryStore) syncMemoryClearanceLocked(student domain.StudentProfile, statement domain.TuitionStatement) {
+	fc := s.financeClearance[student.StudentID]
+	fc.StudentID = student.StudentID
 	fc.Student = student.FullName
 	fc.Department = student.Department
-	fc.Balance = fmt.Sprintf("%.2f ETB", newBalance)
-	if newBalance <= 0 {
+	fc.Balance = fmt.Sprintf("%.2f ETB", statement.CurrentBalance)
+	if statement.CurrentBalance <= 0 {
 		fc.Status = "Cleared"
-		// Clear finance clearance in graduation records
-		if grad, exists := s.graduationRecords[studentID]; exists {
+		if grad, exists := s.graduationRecords[student.StudentID]; exists {
 			for i, cl := range grad.Clearance {
 				if cl.Office == "Finance" {
 					grad.Clearance[i].Status = "Cleared"
@@ -550,15 +438,175 @@ func (s *MemoryStore) RecordPayment(actor domain.User, request domain.RecordPaym
 					break
 				}
 			}
-			s.graduationRecords[studentID] = grad
+			s.graduationRecords[student.StudentID] = grad
 		}
 	} else {
 		fc.Status = "Outstanding balance"
 	}
-	s.financeClearance[studentID] = fc
+	s.financeClearance[student.StudentID] = fc
+}
 
-	s.appendAudit(actor.Username, fmt.Sprintf("Recorded payment %.2f ETB for %s via %s (Ref: %s)", request.Amount, studentID, method, refCode), "Completed")
+func (s *MemoryStore) FinanceSettings() domain.FinanceSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.financeSettings
+}
+
+func (s *MemoryStore) UpdateFinanceSettings(actor domain.User, settings domain.FinanceSettings) (domain.FinanceSettings, error) {
+	if settings.RatePerCredit <= 0 || settings.RegistrationFee < 0 || settings.TechFee < 0 {
+		return domain.FinanceSettings{}, errors.New("credit rate must be positive and fees cannot be negative")
+	}
+	if settings.DefaultCostSharingPct < 0 || settings.DefaultCostSharingPct > 100 {
+		return domain.FinanceSettings{}, errors.New("default cost sharing percentage must be between 0 and 100")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	settings.UpdatedBy = actor.FullName
+	settings.UpdatedAt = time.Now().Format("2006-01-02 15:04")
+	s.financeSettings = settings
+	s.appendAudit(actor.Username, fmt.Sprintf("Updated finance settings (Payments: %v, Rate: %.2f ETB)", settings.PaymentsEnabled, settings.RatePerCredit), "Updated")
+	return s.financeSettings, nil
+}
+
+func (s *MemoryStore) UpdateStudentBillingPlan(actor domain.User, studentID string, plan domain.StudentBillingPlanRequest) (domain.TuitionStatement, error) {
+	studentID = strings.ToUpper(strings.TrimSpace(studentID))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	student, ok := s.students[studentID]
+	if !ok {
+		return domain.TuitionStatement{}, errors.New("student record not found")
+	}
+	normalized, err := normalizeBillingPlan(plan, s.financeSettings.DefaultCostSharingPct)
+	if err != nil {
+		return domain.TuitionStatement{}, err
+	}
+	s.studentBillingPlans[studentID] = normalized
+	statement := buildTuitionStatement(studentID, student.FullName, student.Department, s.memoryStudentCreditsLocked(studentID), s.financeSettings, normalized, s.paymentsByStudent[studentID])
+	s.syncMemoryClearanceLocked(student, statement)
+	s.appendAudit(actor.Username, fmt.Sprintf("Updated billing plan for %s to %s (CS %.0f%% / Sch %.0f%%)", studentID, normalized.FundingType, normalized.CostSharingPct, normalized.ScholarshipPct), "Updated")
+	return statement, nil
+}
+
+func (s *MemoryStore) TuitionStatement(studentID string) (domain.TuitionStatement, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	studentID = strings.ToUpper(strings.TrimSpace(studentID))
+	student, ok := s.students[studentID]
+	if !ok {
+		return domain.TuitionStatement{}, errors.New("student record not found")
+	}
+
+	return buildTuitionStatement(
+		studentID,
+		student.FullName,
+		student.Department,
+		s.memoryStudentCreditsLocked(studentID),
+		s.financeSettings,
+		s.effectiveMemoryBillingPlanLocked(student),
+		s.paymentsByStudent[studentID],
+	), nil
+}
+
+func (s *MemoryStore) RecordPayment(actor domain.User, request domain.RecordPaymentRequest) (domain.PaymentTransaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	studentID := strings.ToUpper(strings.TrimSpace(request.StudentID))
+	student, ok := s.students[studentID]
+	if !ok {
+		return domain.PaymentTransaction{}, errors.New("student record not found")
+	}
+
+	if actor.Role == domain.RoleStudent && !s.financeSettings.PaymentsEnabled {
+		return domain.PaymentTransaction{}, errors.New("tuition payments are currently paused by the Finance Office")
+	}
+
+	if request.Amount <= 0 {
+		return domain.PaymentTransaction{}, errors.New("payment amount must be greater than zero")
+	}
+
+	method := strings.TrimSpace(request.Method)
+	if method == "" {
+		method = "Telebirr"
+	}
+
+	refCode := strings.TrimSpace(request.ReferenceCode)
+	if refCode == "" {
+		prefix := strings.ToUpper(method)
+		if len(prefix) > 3 {
+			prefix = prefix[:3]
+		}
+		refCode = fmt.Sprintf("ET-%s-%d", prefix, time.Now().Unix()%1000000)
+	}
+
+	status := "Completed"
+	if actor.Role == domain.RoleStudent {
+		status = "Pending Verification"
+	}
+
+	txID := fmt.Sprintf("PAY-%d", s.nextPaymentNumber)
+	s.nextPaymentNumber++
+
+	tx := domain.PaymentTransaction{
+		ID:            txID,
+		StudentID:     studentID,
+		Amount:        request.Amount,
+		Currency:      "ETB",
+		Method:        method,
+		ReferenceCode: refCode,
+		Status:        status,
+		RecordedAt:    time.Now().Format("2006-01-02 15:04"),
+		Description:   strings.TrimSpace(request.Description),
+		RecordedBy:    actor.FullName,
+	}
+	if tx.Description == "" {
+		tx.Description = fmt.Sprintf("Tuition and fees settlement via %s", method)
+	}
+
+	s.paymentsByStudent[studentID] = append([]domain.PaymentTransaction{tx}, s.paymentsByStudent[studentID]...)
+	s.allPayments = append([]domain.PaymentTransaction{tx}, s.allPayments...)
+
+	statement := buildTuitionStatement(studentID, student.FullName, student.Department, s.memoryStudentCreditsLocked(studentID), s.financeSettings, s.effectiveMemoryBillingPlanLocked(student), s.paymentsByStudent[studentID])
+	if status == "Completed" {
+		s.syncMemoryClearanceLocked(student, statement)
+	}
+
+	s.appendAudit(actor.Username, fmt.Sprintf("Recorded payment %.2f ETB for %s via %s (Ref: %s)", request.Amount, studentID, method, refCode), status)
 	return tx, nil
+}
+
+func (s *MemoryStore) VerifyPaymentTransaction(actor domain.User, paymentID string) (domain.PaymentTransaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var found domain.PaymentTransaction
+	foundIdx := -1
+	for i, tx := range s.allPayments {
+		if tx.ID == paymentID {
+			found = tx
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx < 0 {
+		return domain.PaymentTransaction{}, errors.New("payment transaction not found")
+	}
+	found.Status = "Completed"
+	s.allPayments[foundIdx] = found
+	for i, tx := range s.paymentsByStudent[found.StudentID] {
+		if tx.ID == paymentID {
+			s.paymentsByStudent[found.StudentID][i] = found
+			break
+		}
+	}
+	if student, ok := s.students[found.StudentID]; ok {
+		statement := buildTuitionStatement(student.StudentID, student.FullName, student.Department, s.memoryStudentCreditsLocked(student.StudentID), s.financeSettings, s.effectiveMemoryBillingPlanLocked(student), s.paymentsByStudent[student.StudentID])
+		s.syncMemoryClearanceLocked(student, statement)
+	}
+	s.appendAudit(actor.Username, fmt.Sprintf("Verified payment %s (%.2f ETB) for %s", paymentID, found.Amount, found.StudentID), "Completed")
+	return found, nil
 }
 
 func (s *MemoryStore) PaymentTransactions() []domain.PaymentTransaction {
@@ -580,7 +628,6 @@ func (s *MemoryStore) ExportMoodleRoster(user domain.User, sectionID string) (st
 
 	for _, result := range s.courseResults {
 		if (sectionID == "" || result.SectionID == sectionID) && result.Status != "Dropped" {
-			// Find username for student
 			username := strings.ToLower(strings.ReplaceAll(result.Student, " ", "."))
 			for _, u := range s.usersByID {
 				if u.StudentID == result.StudentID {
@@ -588,7 +635,7 @@ func (s *MemoryStore) ExportMoodleRoster(user domain.User, sectionID string) (st
 					break
 				}
 			}
-			if err := writer.Write([]string{username, result.CourseCode, "student"}); err != nil {
+			if err := writer.Write([]string{sanitizeCSVCell(username), sanitizeCSVCell(result.CourseCode), "student"}); err != nil {
 				return "", err
 			}
 		}
@@ -614,7 +661,7 @@ func (s *MemoryStore) ExportCanvasRoster(user domain.User, sectionID string) (st
 			if secID == "" {
 				secID = fmt.Sprintf("SEC-%s-A", result.CourseCode)
 			}
-			if err := writer.Write([]string{result.StudentID, result.CourseCode, secID, "student", "active"}); err != nil {
+			if err := writer.Write([]string{sanitizeCSVCell(result.StudentID), sanitizeCSVCell(result.CourseCode), sanitizeCSVCell(secID), "student", "active"}); err != nil {
 				return "", err
 			}
 		}

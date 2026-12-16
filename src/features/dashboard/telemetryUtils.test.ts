@@ -204,7 +204,7 @@ describe('dashboard telemetry utilities', () => {
     ])
   })
 
-  it('produces tailored KPI sparklines for every portal role', () => {
+  it('produces tailored KPI metrics for every portal role without synthetic curves', () => {
     const roles = [
       'Student',
       'Instructor',
@@ -220,8 +220,20 @@ describe('dashboard telemetry utilities', () => {
     for (const role of roles) {
       const kpis = buildRoleKpiMetrics(createBaseInput({ role }))
       expect(kpis.length).toBeGreaterThanOrEqual(3)
+      if (role === 'Admin') {
+        expect(kpis.some((kpi) => kpi.id === 'adm-alerts' || kpi.label === 'Unread Notifications')).toBe(false)
+      }
       for (const kpi of kpis) {
-        expect(kpi.sparkline.length).toBeGreaterThanOrEqual(4)
+        expect(kpi.label.length).toBeGreaterThan(0)
+        expect(kpi.value.length).toBeGreaterThan(0)
+        expect(['up', 'down', 'flat', 'attention']).toContain(kpi.trend)
+        if (kpi.sparkline) {
+          expect(kpi.sparkline.length).toBeGreaterThanOrEqual(2)
+        }
+        if (kpi.progress) {
+          expect(kpi.progress.max).toBeGreaterThan(0)
+          expect(kpi.progress.current).toBeGreaterThanOrEqual(0)
+        }
       }
     }
   })

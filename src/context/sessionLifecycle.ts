@@ -8,6 +8,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   '/',
   '/public',
   '/login',
+  '/apply',
   '/programs',
   '/admissions-guide',
   '/tuition-fees',

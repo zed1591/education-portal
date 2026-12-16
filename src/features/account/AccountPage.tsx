@@ -1,15 +1,17 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { KeyRound, Save, ShieldCheck, SquarePen, UserCog, XCircle } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { KeyRound, Save, ShieldCheck, Smartphone, SquarePen, UserCog, XCircle } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { DataTable } from '../../components/ui/DataTable'
 import { Input } from '../../components/ui/Input'
 import { PanelTitle } from '../../components/ui/PanelTitle'
+import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
 import { usePortal } from '../../context/usePortal'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { isStrongPassword, passwordRequirements } from '../../lib/password'
 import { isPortalEmailValid, PORTAL_EMAIL_HINT } from '../../lib/validation'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { ApiMFAEnrollResponse, ApiMFAStatus } from '../../lib/api/client'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
 
 export function AccountPage() {
@@ -41,7 +43,7 @@ export function AccountPage() {
           trend: 'up',
           tone: 'success',
           helper: 'Current portal credential state',
-          sparkline: [2, 3, 4, 4],
+          targetTab: 'profile',
         },
         {
           id: 'account-session-lock',
@@ -51,17 +53,15 @@ export function AccountPage() {
           trend: 'flat',
           tone: 'primary',
           helper: 'Automatic sign-out on inactivity or reload',
-          sparkline: [3, 3, 3, 3],
         },
         {
           id: 'account-pwd-policy',
           label: 'Password Policy',
           value: '12+ chars',
           delta: 'Enforced',
-          trend: 'flat',
+          trend: 'up',
           tone: 'purple',
           helper: 'Upper, lower, digit, and symbol required',
-          sparkline: [1, 2, 3, 4],
         },
       ]
     }
@@ -75,7 +75,6 @@ export function AccountPage() {
         trend: 'flat',
         tone: 'primary',
         helper: 'Active RBAC workspace scope',
-        sparkline: [2, 3, 3, 4],
       },
       {
         id: 'account-dept',
@@ -85,17 +84,16 @@ export function AccountPage() {
         trend: 'flat',
         tone: 'purple',
         helper: 'Assigned unit or university-wide scope',
-        sparkline: [1, 2, 2, 3],
       },
       {
         id: 'account-state',
         label: 'Profile Verification',
         value: currentUser?.status || 'Active',
         delta: currentUser?.email ? 'Email verified' : 'Pending',
-        trend: currentUser?.email ? 'up' : 'flat',
+        trend: currentUser?.email ? 'up' : 'attention',
         tone: 'success',
         helper: currentUser?.email || 'Institutional portal identity',
-        sparkline: [2, 3, 4, 5],
+        targetTab: 'security',
       },
     ]
   }, [activeSubView, currentUser])
@@ -127,28 +125,35 @@ export function AccountPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <section className="telemetry-kpi-grid" aria-label={`My Account ${activeSubView} metrics`}>
+      <section className="telemetry-kpi-grid" aria-label={`My Account ${activeSubView} summary`}>
         {tabKpiMetrics.map((metric) => (
-          <SparklineKpiCard key={metric.id} metric={metric} />
+          <SparklineKpiCard
+            key={metric.id}
+            metric={metric}
+            onDrillDown={metric.targetTab ? () => navigate(`/account?tab=${metric.targetTab}`) : undefined}
+          />
         ))}
       </section>
 
       {activeSubView === 'security' ? (
-        <section className="split-grid">
-          <PasswordSettings loading={loading} changePassword={changeOwnPassword} />
-          <div className="panel">
-            <PanelTitle icon={ShieldCheck} title="Session & Access Controls" />
-            <DataTable
-              headers={['Security Control', 'Policy']}
-              rows={[
-                ['Inactivity timeout', 'Automatic logout after 15 minutes idle'],
-                ['Session refresh', 'Secure session is restored when the portal reloads'],
-                ['Password complexity', '12+ characters with mixed classes'],
-                ['Account identity', `${currentUser?.username ?? '—'} (${currentUser?.role ?? 'User'})`],
-              ]}
-            />
-          </div>
-        </section>
+        <>
+          <section className="split-grid">
+            <PasswordSettings loading={loading} changePassword={changeOwnPassword} />
+            <div className="panel">
+              <PanelTitle icon={ShieldCheck} title="Session & Access Controls" />
+              <DataTable
+                headers={['Security Control', 'Policy']}
+                rows={[
+                  ['Inactivity timeout', 'Automatic logout after 15 minutes idle'],
+                  ['Session refresh', 'Secure session is restored when the portal reloads'],
+                  ['Password complexity', '12+ characters with mixed classes'],
+                  ['Account identity', `${currentUser?.username ?? '—'} (${currentUser?.role ?? 'User'})`],
+                ]}
+              />
+            </div>
+          </section>
+          <MfaSettings />
+        </>
       ) : (
         <section className="split-grid">
           <div className="panel">
@@ -302,6 +307,137 @@ function PasswordSettings({ loading, changePassword }: { loading: boolean; chang
           Change password
         </Button>
       </form>
+    </section>
+  )
+}
+
+function MfaSettings() {
+  const { getMfaStatus, enrollMfa, verifyMfa, disableMfa } = usePortal()
+  const [status, setStatus] = useState<ApiMFAStatus | null>(null)
+  const [enrollment, setEnrollment] = useState<ApiMFAEnrollResponse | null>(null)
+  const [verifyCode, setVerifyCode] = useState('')
+  const [disablePassword, setDisablePassword] = useState('')
+  const [disableCode, setDisableCode] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void getMfaStatus().then((res) => {
+      if (active && res) setStatus(res)
+    })
+    return () => {
+      active = false
+    }
+  }, [getMfaStatus])
+
+  async function handleStartEnroll() {
+    setBusy(true)
+    const res = await enrollMfa()
+    setBusy(false)
+    if (res) {
+      setEnrollment(res)
+      setVerifyCode('')
+    }
+  }
+
+  async function handleVerify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!verifyCode.trim()) return
+    setBusy(true)
+    const nextStatus = await verifyMfa(verifyCode.trim())
+    setBusy(false)
+    if (nextStatus) {
+      setStatus(nextStatus)
+      setEnrollment(null)
+      setVerifyCode('')
+    }
+  }
+
+  async function handleDisable(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!disablePassword || !disableCode.trim()) return
+    setBusy(true)
+    const nextStatus = await disableMfa(disablePassword, disableCode.trim())
+    setBusy(false)
+    if (nextStatus) {
+      setStatus(nextStatus)
+      setDisablePassword('')
+      setDisableCode('')
+    }
+  }
+
+  return (
+    <section className="panel account-security-panel">
+      <div className="section-head">
+        <PanelTitle icon={Smartphone} title="Two-Factor Authentication (TOTP)" />
+        {!status?.enabled && !enrollment && (
+          <Button type="button" size="sm" variant="primary" loading={busy} onClick={handleStartEnroll}>
+            Enable 2FA
+          </Button>
+        )}
+      </div>
+      <p className="text-muted">
+        {status?.enabled
+          ? `Two-factor authentication is active (${status.recoveryCodesRemaining} single-use recovery codes remaining).`
+          : 'Protect your account with an authenticator app (Google Authenticator, Authy, or Microsoft Authenticator).'}
+      </p>
+
+      {enrollment && !status?.enabled && (
+        <div className="mt-4 space-y-4">
+          <div className="flex flex-wrap items-start gap-6">
+            <QRCodeDisplay value={enrollment.otpauthUri} size={150} alt="TOTP Authenticator QR Code" />
+            <div className="space-y-2 text-sm">
+              <p><strong>1. Scan the QR code</strong> or enter the setup key manually:</p>
+              <code className="block p-2 rounded bg-slate-100 text-xs break-all">{enrollment.secret}</code>
+              <p><strong>2. Save your recovery codes</strong> in a secure place:</p>
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-xs">
+                {enrollment.recoveryCodes.map((code) => (
+                  <span key={code} className="px-2 py-1 rounded bg-slate-100">{code}</span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <form className="account-password-form" onSubmit={handleVerify}>
+            <Input
+              label="6-digit authenticator code"
+              value={verifyCode}
+              onChange={(event) => setVerifyCode(event.target.value)}
+              placeholder="123456"
+              required
+            />
+            <div className="button-row">
+              <Button type="button" size="sm" variant="outline" onClick={() => setEnrollment(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" loading={busy} disabled={busy || verifyCode.trim().length < 6}>
+                Verify & Activate 2FA
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {status?.enabled && (
+        <form className="account-password-form mt-4" onSubmit={handleDisable}>
+          <Input
+            label="Current password"
+            type="password"
+            value={disablePassword}
+            onChange={(event) => setDisablePassword(event.target.value)}
+            required
+          />
+          <Input
+            label="Authenticator or recovery code"
+            value={disableCode}
+            onChange={(event) => setDisableCode(event.target.value)}
+            required
+          />
+          <Button type="submit" size="sm" variant="outline" loading={busy} disabled={busy || !disablePassword || !disableCode.trim()}>
+            Disable 2FA
+          </Button>
+        </form>
+      )}
     </section>
   )
 }

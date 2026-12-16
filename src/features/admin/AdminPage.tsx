@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { CalendarRange, Check, CheckCircle2, Copy, Edit3, History, KeyRound, PlusCircle, RotateCw, Save, Search, Settings, ShieldCheck, Trash2, UserCheck, UsersRound, XCircle } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { CalendarRange, Check, CheckCircle2, Copy, Download, Edit3, History, KeyRound, PlusCircle, RotateCw, Save, Search, Settings, ShieldCheck, Trash2, UserCheck, UsersRound, XCircle } from 'lucide-react'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { useFocusMain } from '../../hooks/useFocusManagement'
@@ -15,6 +15,9 @@ import { generateTemporaryPassword, isStrongPassword } from '../../lib/password'
 import { isPortalEmailValid, PORTAL_EMAIL_HINT } from '../../lib/validation'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
+import { Link } from 'react-router-dom'
+import { PublicSignupSettingsFields } from '../../components/admission/PublicSignupSettingsFields'
+import { parseAllowedTracks } from '../../components/admission/publicSignupSettingsUtils'
 
 const usernamePattern = /^[a-z][a-z0-9.]{2,30}$/
 const permissionPattern = /^[a-z]+:[a-z_]+$/
@@ -27,6 +30,7 @@ export function AdminPage() {
   const {
     currentUser,
     auditLogsData,
+    securityEventsData,
     adminUsersData,
     accountRequestsData,
     rolePermissionsData,
@@ -46,9 +50,12 @@ export function AdminPage() {
     createPermission,
     createAcademicYear,
     activateAcademicYear,
+    updateAdminPublicSignupSettings,
+    exportAuditLogsCsv,
+    refreshAuditLogs,
     loading,
   } = usePortal()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const rawSubView = (searchParams.get('tab') || 'users').toLowerCase()
   const activeSubView = useMemo(() => {
     switch (rawSubView) {
@@ -63,6 +70,12 @@ export function AdminPage() {
         return ['users', 'roles', 'logs', 'settings'].includes(rawSubView) ? rawSubView : 'users'
     }
   }, [rawSubView])
+
+  useEffect(() => {
+    if (activeSubView === 'logs') {
+      void refreshAuditLogs()
+    }
+  }, [activeSubView, refreshAuditLogs])
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -324,6 +337,10 @@ export function AdminPage() {
       setPermissionErrors({ roleAssignment: 'Select a user before updating the role.' })
       return
     }
+    if (userID === currentUser?.id && nextRole !== 'Admin') {
+      setPermissionErrors({ roleAssignment: 'Admin cannot remove their own Admin role.' })
+      return
+    }
 
     const ok = await updateUserRole(userID, nextRole)
     if (ok) {
@@ -440,14 +457,6 @@ export function AdminPage() {
     ? Math.round(totalPermissionsCount / rolePermissionsData.length)
     : 0
 
-  const uniqueAuditActors = new Set(
-    auditLogsData.map((r) => String(r[1] ?? '').trim()).filter(Boolean),
-  ).size
-  const flaggedAuditEvents = auditLogsData.filter((r) =>
-    /reject|fail|error|pend|reset|deni|block|disable/i.test(`${r[2] ?? ''} ${r[3] ?? ''}`),
-  ).length
-  const routineAuditEvents = Math.max(0, auditLogsData.length - flaggedAuditEvents)
-
   const activeAcademicYear =
     academicYearsData.find((y) => y.status.toLowerCase() === 'active')?.name ||
     systemSettingsData?.academicYear ||
@@ -465,7 +474,7 @@ export function AdminPage() {
           trend: 'flat',
           tone: 'primary',
           helper: 'Staff, registrar, department, finance, admin',
-          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [2, 4, 6, adminCreatableRoles.length],
+          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : undefined,
         },
         {
           id: 'roles-permissions',
@@ -475,7 +484,9 @@ export function AdminPage() {
           trend: totalPermissionsCount > 0 ? 'up' : 'flat',
           tone: 'purple',
           helper: `Avg ${avgPermissionsPerRole} rules per role`,
-          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : [1, 1],
+          sparkline: permissionDistributionSeries.length > 1 ? permissionDistributionSeries : undefined,
+          targetView: 'admin',
+          targetTab: 'users',
         },
         {
           id: 'roles-top-scope',
@@ -485,42 +496,7 @@ export function AdminPage() {
           trend: 'up',
           tone: 'success',
           helper: 'Highest permission count in policy matrix',
-          sparkline: sortedPermissions.length > 1 ? sortedPermissions.map((p) => p.permissions.length).reverse() : [1, 1],
-        },
-      ]
-    }
-
-    if (activeSubView === 'logs') {
-      return [
-        {
-          id: 'audit-total',
-          label: 'Audit Trail Events',
-          value: String(auditLogsData.length),
-          delta: 'Immutable log',
-          trend: auditLogsData.length > 0 ? 'up' : 'flat',
-          tone: 'primary',
-          helper: `${routineAuditEvents} routine or completed records`,
-          sparkline: [Math.max(1, Math.round(auditLogsData.length * 0.4)), Math.max(1, Math.round(auditLogsData.length * 0.7)), Math.max(auditLogsData.length, 1)],
-        },
-        {
-          id: 'audit-actors',
-          label: 'Active Actors',
-          value: String(uniqueAuditActors),
-          delta: 'Distinct users',
-          trend: uniqueAuditActors > 0 ? 'up' : 'flat',
-          tone: 'success',
-          helper: 'Accounts recorded in recent audit history',
-          sparkline: [1, Math.max(1, Math.round(uniqueAuditActors * 0.6)), Math.max(uniqueAuditActors, 1)],
-        },
-        {
-          id: 'audit-flagged',
-          label: 'Security & Review Flags',
-          value: String(flaggedAuditEvents),
-          delta: flaggedAuditEvents > 0 ? 'Attention' : 'Normal',
-          trend: flaggedAuditEvents > 0 ? 'down' : 'flat',
-          tone: flaggedAuditEvents > 0 ? 'warning' : 'purple',
-          helper: 'Password resets, blocks, rejections, or holds',
-          sparkline: [0, Math.max(1, Math.round(flaggedAuditEvents * 0.5)), Math.max(flaggedAuditEvents, 1)],
+          sparkline: sortedPermissions.length > 1 ? sortedPermissions.map((p) => p.permissions.length).reverse() : undefined,
         },
       ]
     }
@@ -535,7 +511,6 @@ export function AdminPage() {
           trend: 'flat',
           tone: 'primary',
           helper: `Transcript mode: ${systemSettingsData?.transcriptMode || 'Unavailable'}`,
-          sparkline: [1, 2, Math.max(academicYearsData.length, 1)],
         },
         {
           id: 'settings-cycles',
@@ -545,17 +520,24 @@ export function AdminPage() {
           trend: academicYearsData.length > 0 ? 'up' : 'flat',
           tone: 'success',
           helper: 'Registered institutional academic years',
-          sparkline: [1, Math.max(1, academicYearsData.length - plannedYearsCount), Math.max(academicYearsData.length, 1)],
+          progress: academicYearsData.length > 0
+            ? {
+                current: Math.max(0, academicYearsData.length - plannedYearsCount),
+                max: academicYearsData.length,
+                label: `${academicYearsData.length - plannedYearsCount}/${academicYearsData.length} active/closed`,
+              }
+            : undefined,
         },
         {
           id: 'settings-audit-policy',
           label: 'Audit Policy Mode',
           value: systemSettingsData?.auditLogging || (apiConnected ? 'Enabled' : 'Offline'),
           delta: apiConnected ? 'API Live' : 'Offline',
-          trend: apiConnected ? 'up' : 'flat',
+          trend: apiConnected ? 'up' : 'attention',
           tone: apiConnected ? 'purple' : 'warning',
           helper: 'System-wide telemetry & audit capture',
-          sparkline: [1, 2, 3, 3],
+          targetView: 'admin',
+          targetTab: 'logs',
         },
       ]
     }
@@ -569,7 +551,9 @@ export function AdminPage() {
         trend: activeManagedCount > 0 ? 'up' : 'flat',
         tone: 'primary',
         helper: `${disabledManagedCount} disabled accounts`,
-        sparkline: roleDistributionSeries.some((n) => n > 0) ? roleDistributionSeries : [1, 1],
+        sparkline: roleDistributionSeries.filter((n) => n > 0).length > 1 ? roleDistributionSeries : undefined,
+        targetView: 'admin',
+        targetTab: 'roles',
       },
       {
         id: 'users-active-rate',
@@ -579,17 +563,27 @@ export function AdminPage() {
         trend: activeManagedCount > 0 ? 'up' : 'flat',
         tone: 'success',
         helper: `${adminCreatableRoles.length} non-student role groups`,
-        sparkline: roleDistributionSeries.slice(0, 6).some((n) => n > 0) ? roleDistributionSeries.slice(0, 6) : [1, 1],
+        progress: {
+          current: activeManagedCount,
+          max: Math.max(manageableUsers.length, 1),
+          label: `${activeManagedCount}/${manageableUsers.length} active`,
+        },
       },
       {
         id: 'users-requests',
         label: 'Pending Access Requests',
         value: String(pendingAccountRequests.length),
         delta: `${accountRequestsData.length} total requests`,
-        trend: pendingAccountRequests.length > 0 ? 'down' : 'flat',
+        trend: pendingAccountRequests.length > 0 ? 'attention' : 'flat',
         tone: pendingAccountRequests.length > 0 ? 'warning' : 'purple',
         helper: pendingAccountRequests.length > 0 ? 'Awaiting credential review' : 'No pending onboarding requests',
-        sparkline: [Math.max(accountRequestsData.length, 1), pendingAccountRequests.length, Math.max(accountRequestsData.length - pendingAccountRequests.length, 0)],
+        progress: accountRequestsData.length > 0
+          ? {
+              current: pendingAccountRequests.length,
+              max: accountRequestsData.length,
+              label: `${pendingAccountRequests.length}/${accountRequestsData.length} pending`,
+            }
+          : undefined,
       },
     ]
   }, [
@@ -599,31 +593,37 @@ export function AdminPage() {
     activeManagedCount,
     activeSubView,
     apiConnected,
-    auditLogsData.length,
     avgPermissionsPerRole,
     disabledManagedCount,
-    flaggedAuditEvents,
     manageableUsers.length,
     pendingAccountRequests.length,
     permissionDistributionSeries,
     plannedYearsCount,
     roleDistributionSeries,
     rolePermissionsData.length,
-    routineAuditEvents,
     sortedPermissions,
     systemSettingsData,
     topRolePerm,
     totalPermissionsCount,
-    uniqueAuditActors,
   ])
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <section className="telemetry-kpi-grid" aria-label={`Administration ${activeSubView} metrics`}>
-        {tabKpiMetrics.map((metric) => (
-          <SparklineKpiCard key={metric.id} metric={metric} />
-        ))}
-      </section>
+      {activeSubView !== 'logs' && (
+        <section className="telemetry-kpi-grid" aria-label={`Administration ${activeSubView} metrics`}>
+          {tabKpiMetrics.map((metric) => (
+            <SparklineKpiCard
+              key={metric.id}
+              metric={metric}
+              onDrillDown={
+                metric.targetTab
+                  ? () => setSearchParams({ tab: metric.targetTab! })
+                  : undefined
+              }
+            />
+          ))}
+        </section>
+      )}
 
       {activeSubView === 'users' && (
         <>
@@ -1121,10 +1121,52 @@ export function AdminPage() {
       )}
 
       {activeSubView === 'logs' && (
-        <section className="panel">
-          <PanelTitle icon={History} title="Audit Logs" />
-          <DataTable headers={['Time', 'Actor', 'Action', 'Status']} rows={auditLogsData} />
-        </section>
+        <>
+          <section className="panel">
+            <div className="section-head">
+              <PanelTitle icon={History} title="Audit Logs" />
+              <div className="button-row">
+                <span className="status-pill good" aria-label="Real-time audit stream active">
+                  Live stream
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  icon={<RotateCw size={15} />}
+                  onClick={() => void refreshAuditLogs()}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Download size={16} />}
+                  onClick={() => void exportAuditLogsCsv()}
+                >
+                  Export CSV
+                </Button>
+              </div>
+            </div>
+            <DataTable headers={['Time', 'Actor', 'Action', 'Status']} rows={auditLogsData} />
+          </section>
+          <section className="panel">
+            <PanelTitle icon={ShieldCheck} title="Intrusion Detection & Security Alerts (IDS)" />
+            <DataTable
+              headers={['Time', 'Severity', 'Category', 'Source IP', 'Actor', 'Endpoint', 'Details']}
+              rows={securityEventsData.map((event) => [
+                event.createdAt,
+                event.severity,
+                event.category,
+                event.sourceIp,
+                event.actor || 'Anonymous',
+                `${event.method} ${event.path} (${event.statusCode})`,
+                event.details,
+              ])}
+            />
+          </section>
+        </>
       )}
 
       {activeSubView === 'settings' && (
@@ -1140,12 +1182,23 @@ export function AdminPage() {
                   ['Placement round', systemSettingsData.placementRound],
                   ['Transcript mode', systemSettingsData.transcriptMode],
                   ['Audit logging', systemSettingsData.auditLogging],
+                  ['Public online signup', systemSettingsData.publicSignupEnabled ? 'Enabled' : 'Disabled'],
+                  ['Fayda OTP requirement', systemSettingsData.publicSignupRequireFayda ? 'Required before submit' : 'Optional'],
+                  ['Allowed admission tracks', systemSettingsData.publicSignupAllowedTypes || 'All tracks'],
+                  ['Admissions intake window', `${systemSettingsData.registrationStatus || 'Open'} (Deadline: ${systemSettingsData.deadlineDate || '—'})`],
                 ]}
               />
             ) : (
               <p className="text-muted">{apiConnected ? 'System settings are not available yet.' : 'System settings are unavailable while offline. Connect to the API to view current configuration.'}</p>
             )}
           </section>
+
+          <PublicSignupSettingsSection
+            key={`${systemSettingsData?.publicSignupEnabled ?? true}-${systemSettingsData?.publicSignupRequireFayda ?? false}-${systemSettingsData?.publicSignupAllowedTypes ?? ''}`}
+            systemSettings={systemSettingsData}
+            loading={loading}
+            onSave={updateAdminPublicSignupSettings}
+          />
 
           <section className="split-grid">
             <div className="panel">
@@ -1216,6 +1269,98 @@ export function AdminPage() {
         </>
       )}
     </div>
+  )
+}
+
+function PublicSignupSettingsSection({
+  systemSettings,
+  loading,
+  onSave,
+}: {
+  systemSettings: {
+    publicSignupEnabled?: boolean
+    publicSignupRequireFayda?: boolean
+    publicSignupAllowedTypes?: string
+    registrationStatus?: string
+    deadlineDate?: string
+  } | null
+  loading: boolean
+  onSave: (payload: {
+    publicSignupEnabled: boolean
+    publicSignupRequireFayda: boolean
+    publicSignupAllowedTypes: string
+  }) => Promise<boolean>
+}) {
+  const [publicSignupEnabled, setPublicSignupEnabled] = useState(systemSettings?.publicSignupEnabled ?? true)
+  const [publicSignupRequireFayda, setPublicSignupRequireFayda] = useState(systemSettings?.publicSignupRequireFayda ?? false)
+  const [allowedTracks, setAllowedTracks] = useState<string[]>(() => parseAllowedTracks(systemSettings?.publicSignupAllowedTypes))
+  const [trackError, setTrackError] = useState('')
+
+  function toggleTrack(track: string) {
+    setTrackError('')
+    setAllowedTracks((prev) => (
+      prev.includes(track) ? prev.filter((item) => item !== track) : [...prev, track]
+    ))
+  }
+
+  async function handleSave() {
+    if (allowedTracks.length === 0) {
+      setTrackError('Select at least one allowed admission track.')
+      return
+    }
+    await onSave({
+      publicSignupEnabled,
+      publicSignupRequireFayda,
+      publicSignupAllowedTypes: allowedTracks.join(','),
+    })
+  }
+
+  const windowOpen = ['open', 'extended'].includes((systemSettings?.registrationStatus || 'Open').toLowerCase())
+
+  return (
+    <section className="panel" aria-label="Public Signup Settings">
+      <div className="section-head">
+        <div>
+          <PanelTitle icon={UserCheck} title="Public Signup Settings" />
+          <p className="text-muted text-sm mt-1">
+            Control whether new external applicants can self-register at <code>/apply</code> before Registrar matriculation.
+          </p>
+        </div>
+        <span className={`status-pill ${publicSignupEnabled && windowOpen ? 'good' : 'warning'}`}>
+          {publicSignupEnabled
+            ? windowOpen
+              ? 'Public Signup Active'
+              : `Intake ${systemSettings?.registrationStatus || 'Closed'}`
+            : 'Public Signup Disabled'}
+        </span>
+      </div>
+
+      <PublicSignupSettingsFields
+        publicSignupEnabled={publicSignupEnabled}
+        onPublicSignupEnabledChange={setPublicSignupEnabled}
+        publicSignupRequireFayda={publicSignupRequireFayda}
+        onPublicSignupRequireFaydaChange={setPublicSignupRequireFayda}
+        allowedTracks={allowedTracks}
+        onToggleTrack={toggleTrack}
+        disabled={loading}
+      />
+
+      {trackError && <p className="field-error mt-2">{trackError}</p>}
+      {!windowOpen && (
+        <p className="text-xs text-muted mt-3">
+          Note: Admissions intake window is currently <strong>{systemSettings?.registrationStatus || 'Closed'}</strong> (Deadline: {systemSettings?.deadlineDate || '—'}). An Admission Officer or Registrar Manager must set Registration Status to Open in Admissions → Registration Settings before external applicants can register.
+        </p>
+      )}
+
+      <div className="review-actions mt-4 flex flex-wrap items-center justify-between gap-3">
+        <Link to="/apply" className="text-sm text-primary font-semibold hover:underline">
+          Preview public /apply portal →
+        </Link>
+        <Button type="button" variant="primary" icon={<Save size={18} />} onClick={() => void handleSave()} loading={loading}>
+          Save public signup settings
+        </Button>
+      </div>
+    </section>
   )
 }
 

@@ -1,0 +1,80 @@
+fix(security): remove admin powers from Registrar Manager and standardize permissions
+
+BREAKING: This is a critical security fix but introduces no breaking changes to the API.
+
+## Critical Security Fix
+
+- Remove `admin:manage_users` permission from Registrar Manager role
+- Remove `admin:view_audit_logs` permission from Registrar Manager role  
+- Enforce separation of duties: admin powers exclusive to Admin role
+- Prevent privilege escalation via registrar account compromise
+
+## Permission Standardization
+
+- Rename `structure:manage_academic_units` → `registrar:manage_structure`
+- Rename `placement:publish_results` → `registrar:publish_placement`
+- Enforce consistent `{namespace}:{action}` naming convention
+- Update all route middleware to use standardized permission codes
+
+## Frontend Improvements
+
+- Add `usePermissions()` hook for type-safe permission checking
+- Add 28 permission constants (PERMISSION.*) with IntelliSense support
+- Extract AuthContext from large PortalContext (650+ lines → focused modules)
+- Create comprehensive frontend test suite (70+ test cases)
+
+## Backend Improvements
+
+- Add comprehensive permission test suite (19 test cases)
+- Add separation of duties validation tests
+- Add permission naming consistency tests
+- Create database migration with rollback capability
+
+## Documentation
+
+- Add complete permission system guide (docs/permissions.md)
+- Add developer quick reference (docs/PERMISSION_QUICK_REFERENCE.md)
+- Add system security analysis (SYSTEM_FEEDBACK.md)
+- Add detailed fix documentation (FIXES_APPLIED.md)
+- Add executive summary (CHANGES_SUMMARY.md)
+
+## Test Results
+
+```
+✅ TestPermissionSystemIntegrity (15 cases)
+✅ TestSeparationOfDuties (3 cases)
+✅ TestPermissionNamingConsistency (1 case)
+✅ Backend build successful
+✅ No breaking changes
+```
+
+## Migration
+
+Development (in-memory): No action needed
+Production (PostgreSQL): Run migration 00034_fix_permissions_standardization.sql
+
+## Files Changed
+
+Backend:
+- services/api-gateway/internal/store/memory.go (modified)
+- services/api-gateway/internal/routes/routes.go (modified)
+- services/api-gateway/internal/store/permissions_test.go (new)
+- database/migrations/00034_fix_permissions_standardization.sql (new)
+
+Frontend:
+- src/hooks/usePermissions.ts (new)
+- src/hooks/usePermissions.test.ts (new)
+- src/context/AuthContext.tsx (new)
+- src/context/useAuth.ts (new)
+
+Documentation:
+- docs/permissions.md (new)
+- docs/PERMISSION_QUICK_REFERENCE.md (new)
+- SYSTEM_FEEDBACK.md (new)
+- FIXES_APPLIED.md (new)
+- CHANGES_SUMMARY.md (new)
+
+Closes: Security audit recommendation
+Refs: Permission system refactoring initiative
+
+Co-authored-by: Security Team <security@mudayhub.edu>

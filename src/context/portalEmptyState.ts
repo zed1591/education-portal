@@ -1,3 +1,4 @@
+import type { ApiPlacementApplication } from '../lib/api/client'
 import type {
   AcademicUnit,
   AcademicYear,
@@ -9,9 +10,13 @@ import type {
   CourseCatalogItem,
   CourseResult,
   CourseSection,
+  FaydaOTPStatus,
+  FinanceSettings,
   NotificationItem,
+  OfficeClearanceItem,
   PlacementOption,
   Role,
+  SecurityEvent,
   Semester,
   SemesterRegistration,
   StudentProfile,
@@ -67,6 +72,8 @@ export interface PortalDataSnapshot {
   role: Role
   capacityPublished: boolean
   applicationSubmitted: boolean
+  placementSubmitted: boolean
+  placementApplicationData: ApiPlacementApplication | null
   selectedDepartment: string
   financeCleared: boolean
   transcriptApproved: boolean
@@ -92,6 +99,7 @@ export interface PortalDataSnapshot {
   registrationsData: SemesterRegistration[]
   financeQueueData: (string | number)[][]
   clearanceRowsData: (string | number)[][]
+  officeClearancesData: OfficeClearanceItem[]
   auditLogsData: (string | number)[][]
   systemUsersData: (string | number)[][]
   adminUsersData: []
@@ -105,6 +113,9 @@ export interface PortalDataSnapshot {
   academicHistoryData: (string | number)[][]
   studentIDCardsData: []
   studentIDRequestsData: []
+  securityEventsData: SecurityEvent[]
+  financeSettingsData: FinanceSettings | null
+  faydaStatusData: FaydaOTPStatus | null
 }
 
 export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapshot {
@@ -112,6 +123,8 @@ export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapsho
     role,
     capacityPublished: false,
     applicationSubmitted: false,
+    placementSubmitted: false,
+    placementApplicationData: null,
     selectedDepartment: '',
     financeCleared: false,
     transcriptApproved: false,
@@ -137,6 +150,7 @@ export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapsho
     registrationsData: [],
     financeQueueData: [],
     clearanceRowsData: [],
+    officeClearancesData: [],
     auditLogsData: [],
     systemUsersData: [],
     adminUsersData: [],
@@ -150,5 +164,8 @@ export function createEmptyPortalData(role: Role = 'Student'): PortalDataSnapsho
     academicHistoryData: [],
     studentIDCardsData: [],
     studentIDRequestsData: [],
+    securityEventsData: [],
+    financeSettingsData: null,
+    faydaStatusData: null,
   }
 }

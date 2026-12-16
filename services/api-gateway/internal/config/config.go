@@ -32,10 +32,21 @@ type Config struct {
 	TrustedProxies           []string
 	CSRFEnabled              bool
 	GlobalRateLimit          int
+	FaydaOTPWebhookURL       string
+	FaydaAPIToken            string
+	RequireFaydaOTP          bool
+	IDSEnabled               bool
+	IDSBurstThreshold        int
+	MetricsAuthToken         string
+	MetricsPublic            bool
 }
 
 func Load() Config {
 	environment := env("APP_ENV", "development")
+	defaultBurstThreshold := 30
+	if environment != "production" {
+		defaultBurstThreshold = 250
+	}
 	cfg := Config{
 		Environment:              environment,
 		HTTPAddr:                 env("HTTP_ADDR", ":8080"),
@@ -60,6 +71,13 @@ func Load() Config {
 		CSRFEnabled:              envBool("CSRF_ENABLED", true),
 		GlobalRateLimit:          envInt("GLOBAL_RATE_LIMIT_PER_MINUTE", 100),
 		AuthCookieSecure:         envBool("AUTH_COOKIE_SECURE", environment == "production"),
+		FaydaOTPWebhookURL:       strings.TrimSpace(os.Getenv("FAYDA_OTP_WEBHOOK_URL")),
+		FaydaAPIToken:            strings.TrimSpace(os.Getenv("FAYDA_API_TOKEN")),
+		RequireFaydaOTP:          envBool("REQUIRE_FAYDA_OTP", false),
+		IDSEnabled:               envBool("IDS_ENABLED", true),
+		IDSBurstThreshold:        envInt("IDS_BURST_THRESHOLD", defaultBurstThreshold),
+		MetricsAuthToken:         strings.TrimSpace(os.Getenv("METRICS_AUTH_TOKEN")),
+		MetricsPublic:            envBool("METRICS_PUBLIC", environment != "production"),
 	}
 	for _, proxy := range cfg.TrustedProxies {
 		if net.ParseIP(proxy) != nil {
@@ -76,8 +94,14 @@ func Load() Config {
 		if len(cfg.JWTSecret) < 32 {
 			panic("JWT_SECRET must be at least 32 characters in production")
 		}
+		if cfg.BootstrapAdminPassword != "" && (len(cfg.BootstrapAdminPassword) < 12 || cfg.BootstrapAdminPassword == "AdminPassword2026!") {
+			panic("BOOTSTRAP_ADMIN_PASSWORD must be a unique strong password (>= 12 chars) in production")
+		}
 		if cfg.DatabaseURL == "" {
 			panic("DATABASE_URL is required in production")
+		}
+		if strings.TrimSpace(cfg.AllowedOrigins) == "" {
+			panic("ALLOWED_ORIGINS must contain the production web origin")
 		}
 		origins := strings.Split(cfg.AllowedOrigins, ",")
 		if len(origins) == 0 {
@@ -85,7 +109,7 @@ func Load() Config {
 		}
 		for _, origin := range origins {
 			origin = strings.TrimSpace(origin)
-			if !strings.HasPrefix(origin, "https://") {
+			if origin == "" || !strings.HasPrefix(origin, "https://") {
 				panic("ALLOWED_ORIGINS must use HTTPS in production")
 			}
 		}

@@ -11,12 +11,16 @@ import (
 )
 
 func (s *MemoryStore) appendAudit(actor, action, status string) {
-	s.auditLogs = append([]domain.AuditLog{{
-		Time:   time.Now().Format("2006-01-02 15:04"),
+	entry := domain.AuditLog{
+		Time:   time.Now().UTC().Format(time.RFC3339),
 		Actor:  actor,
 		Action: action,
 		Status: status,
-	}}, s.auditLogs...)
+	}
+	s.auditLogs = append([]domain.AuditLog{entry}, s.auditLogs...)
+	if s.auditObserver != nil {
+		go s.auditObserver(entry)
+	}
 }
 
 func (s *MemoryStore) appendAuditLocked(actor domain.Role, action, status string) {
@@ -119,7 +123,7 @@ func (s *MemoryStore) AdmissionSettings() domain.AdmissionSettings {
 }
 
 func (s *MemoryStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error) {
-	if err := validateAdmissionSettings(settings); err != nil {
+	if err := validateAdmissionSettings(&settings); err != nil {
 		return domain.AdmissionSettings{}, err
 	}
 	s.mu.Lock()
@@ -127,6 +131,113 @@ func (s *MemoryStore) UpdateAdmissionSettings(settings domain.AdmissionSettings)
 	s.admissionSettings = settings
 	s.appendAudit("Registrar", "Updated admission registration settings", "Success")
 	return s.admissionSettings, nil
+}
+
+func (s *MemoryStore) UpdatePublicSignupSettings(actor domain.User, update domain.PublicSignupSettingsUpdate) (domain.AdmissionSettings, error) {
+	allowedCSV, _, err := normalizeAllowedAdmissionTypes(update.PublicSignupAllowedTypes)
+	if err != nil {
+		return domain.AdmissionSettings{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admissionSettings.PublicSignupEnabled = update.PublicSignupEnabled
+	s.admissionSettings.PublicSignupRequireFayda = update.PublicSignupRequireFayda
+	s.admissionSettings.PublicSignupAllowedTypes = allowedCSV
+	s.appendAudit(actor.Username, "Updated public signup settings", "Success")
+	return s.admissionSettings, nil
+}
+
+func (s *MemoryStore) RegisterPublicApplicant(req domain.PublicRegisterApplicantRequest) (domain.User, domain.AdmissionApplication, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.admissionSettings.PublicSignupEnabled {
+		return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDisabled
+	}
+	activeApplicants := 0
+	for _, existing := range s.admissionApplications {
+		if existing.Status != "Draft" {
+			activeApplicants++
+		}
+	}
+	if err := AdmissionClosedReason(s.admissionSettings, activeApplicants); err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	admissionType := strings.TrimSpace(req.AdmissionType)
+	if admissionType == "" {
+		admissionType = "Regular undergraduate"
+	}
+	allowedTypes := SplitAllowedAdmissionTypes(s.admissionSettings.PublicSignupAllowedTypes)
+	if !isAdmissionTypeAllowed(admissionType, allowedTypes) {
+		return domain.User{}, domain.AdmissionApplication{}, errors.New("selected admission type is not open for public online signup")
+	}
+
+	preferredProgram := strings.TrimSpace(req.PreferredProgram)
+	programMatched := len(s.placementOptions) == 0 && len(s.programNames) == 0
+	for _, option := range s.placementOptions {
+		if strings.EqualFold(option.Program, preferredProgram) {
+			preferredProgram = option.Program
+			programMatched = true
+			break
+		}
+	}
+	if !programMatched && s.programNames[strings.ToLower(preferredProgram)] {
+		programMatched = true
+	}
+	if !programMatched {
+		return domain.User{}, domain.AdmissionApplication{}, errors.New("selected program is not available for admission")
+	}
+
+	username := strings.ToLower(strings.TrimSpace(req.Username))
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if _, exists := s.accountsByUsername[username]; exists {
+		return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+	}
+	for _, u := range s.usersByID {
+		if strings.EqualFold(u.Email, email) {
+			return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+		}
+	}
+	for _, existingApp := range s.admissionApplications {
+		if strings.EqualFold(existingApp.Email, email) {
+			return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+		}
+	}
+
+	user := domain.User{
+		ID:                 fmt.Sprintf("user-applicant-%d", len(s.usersByID)+1),
+		Username:           username,
+		FullName:           strings.TrimSpace(req.FullName),
+		Email:              email,
+		Role:               domain.RoleStudent,
+		Status:             "active",
+		MustChangePassword: false,
+	}
+	s.usersByID[user.ID] = user
+	s.accountsByUsername[username] = memoryAccount{User: user, Password: req.Password}
+
+	applicantID := generateApplicantID()
+	s.admissionByUserID[user.ID] = applicantID
+	app := domain.AdmissionApplication{
+		ApplicantID:       applicantID,
+		UserID:            user.ID,
+		FullName:          user.FullName,
+		Phone:             strings.TrimSpace(req.Phone),
+		Email:             email,
+		NationalID:        strings.ToUpper(strings.TrimSpace(req.NationalID)),
+		Grade12Result:     strings.TrimSpace(req.Grade12Result),
+		PreferredProgram:  preferredProgram,
+		AdmissionType:     admissionType,
+		Status:            "Draft",
+		DocumentsUploaded: map[string]bool{},
+		DocumentsVerified: map[string]bool{},
+	}
+	s.admissionApplications[applicantID] = app
+	s.appendAudit(username, "Self-registered online admission applicant "+applicantID, "Draft")
+	s.notifyRoleLocked(domain.RoleAdmissionOfficer, "New Online Applicant", fmt.Sprintf("%s (%s) created an online admission application.", user.FullName, applicantID))
+	s.notifyRoleLocked(domain.RoleRegistrarManager, "New Online Applicant", fmt.Sprintf("%s (%s) created an online admission application.", user.FullName, applicantID))
+	return user, app, nil
 }
 
 func (s *MemoryStore) StudentAdmissionApplication(userID string) (domain.AdmissionApplication, bool) {
@@ -169,10 +280,15 @@ func (s *MemoryStore) SaveAdmissionApplication(userID string, request domain.Adm
 		app.DocumentsVerified = map[string]bool{}
 	}
 
+	nextNat := strings.TrimSpace(request.NationalID)
+	if app.NationalID != nextNat {
+		app.FaydaVerified = false
+		app.FaydaVerifiedAt = ""
+	}
 	app.FullName = strings.TrimSpace(request.FullName)
 	app.Phone = strings.TrimSpace(request.Phone)
 	app.Email = strings.TrimSpace(request.Email)
-	app.NationalID = strings.TrimSpace(request.NationalID)
+	app.NationalID = nextNat
 	app.Grade12Result = strings.TrimSpace(request.Grade12Result)
 	app.PreferredProgram = strings.TrimSpace(request.PreferredProgram)
 	if request.AdmissionType != "" {
@@ -213,7 +329,7 @@ func (s *MemoryStore) SubmitAdmissionApplication(userID string) (domain.Admissio
 			activeApplicants++
 		}
 	}
-	if err := admissionClosedReason(s.admissionSettings, activeApplicants); err != nil {
+	if err := AdmissionClosedReason(s.admissionSettings, activeApplicants); err != nil {
 		return domain.AdmissionApplication{}, err
 	}
 	for _, document := range RequiredAdmissionDocuments {

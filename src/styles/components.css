@@ -4504,22 +4504,28 @@ tbody tr:hover td {
 /* ==========================================================================
    NOTIFICATION CENTER ENHANCEMENTS
    ========================================================================== */
-.notification-badge-pulse {
+.notification-button .notification-badge-pulse {
   position: absolute;
-  top: -3px;
-  right: -3px;
-  display: flex;
+  top: -5px;
+  right: -5px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
-  height: 17px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   font-size: 10px;
-  font-weight: 400;
+  font-weight: 700;
   color: #ffffff;
-  background: #0f766e;
+  background: var(--color-error, #dc2626);
   border-radius: 9999px;
   border: 2px solid #ffffff;
+  box-shadow: 0 2px 4px rgba(220, 38, 38, 0.35);
+}
+
+.notification-button .notification-badge-pulse.is-clear {
+  background: #64748b;
+  box-shadow: none;
 }
 
 .notification-panel-enhanced {

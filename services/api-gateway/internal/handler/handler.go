@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -18,16 +17,23 @@ import (
 	"github.com/gin-gonic/gin"
 	"trustnil-portal/services/api-gateway/internal/auth"
 	"trustnil-portal/services/api-gateway/internal/domain"
+	"trustnil-portal/services/api-gateway/internal/metrics"
 	"trustnil-portal/services/api-gateway/internal/middleware"
+	"trustnil-portal/services/api-gateway/internal/realtime"
 	"trustnil-portal/services/api-gateway/internal/store"
 )
 
 type Handler struct {
 	store              store.Store
 	tokens             *auth.TokenService
+	hub                *realtime.Hub
 	secureCookies      bool
 	projectRoot        string
 	sessionIdleTimeout time.Duration
+	environment        string
+	faydaWebhookURL    string
+	faydaAPIToken      string
+	requireFaydaOTP    bool
 }
 
 var (
@@ -42,7 +48,31 @@ var (
 const refreshCookieName = "trustnil.refreshToken"
 
 func New(store store.Store, tokens *auth.TokenService, secureCookies bool) *Handler {
-	return &Handler{store: store, tokens: tokens, secureCookies: secureCookies, projectRoot: "."}
+	hub := realtime.NewHub()
+	if observable, ok := store.(interface {
+		SetAuditObserver(func(domain.AuditLog))
+		SetSecurityObserver(func(domain.SecurityEvent))
+	}); ok {
+		observable.SetAuditObserver(func(entry domain.AuditLog) {
+			hub.Publish(realtime.AdminAuditChannel, realtime.Event{
+				Type:      "audit_log",
+				Timestamp: entry.Time,
+				Data:      entry,
+			})
+		})
+		observable.SetSecurityObserver(func(ev domain.SecurityEvent) {
+			hub.Publish(realtime.AdminAuditChannel, realtime.Event{
+				Type:      "security_event",
+				Timestamp: ev.CreatedAt,
+				Data:      ev,
+			})
+		})
+	}
+	return &Handler{store: store, tokens: tokens, hub: hub, secureCookies: secureCookies, projectRoot: "."}
+}
+
+func (h *Handler) Hub() *realtime.Hub {
+	return h.hub
 }
 
 func (h *Handler) SetProjectRoot(root string) {
@@ -55,6 +85,13 @@ func (h *Handler) SetSessionIdleTimeout(timeout time.Duration) {
 	if timeout > 0 {
 		h.sessionIdleTimeout = timeout
 	}
+}
+
+func (h *Handler) SetSecurityOptions(environment, faydaWebhookURL, faydaAPIToken string, requireFaydaOTP bool) {
+	h.environment = strings.TrimSpace(environment)
+	h.faydaWebhookURL = strings.TrimSpace(faydaWebhookURL)
+	h.faydaAPIToken = strings.TrimSpace(faydaAPIToken)
+	h.requireFaydaOTP = requireFaydaOTP
 }
 
 func (h *Handler) effectiveSessionExpiresAt() time.Time {
@@ -73,189 +110,151 @@ func (h *Handler) audit(c *gin.Context, action, entityType, entityID, status str
 	h.store.AppendAudit(actor, action, entityType, entityID, status)
 }
 
-func (h *Handler) Health(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "trustnil-api-gateway"})
-}
-
-func isSyntheticTestRecord(values ...string) bool {
-	for _, value := range values {
-		upper := strings.ToUpper(strings.TrimSpace(value))
-		if strings.HasPrefix(upper, "E2E ") || strings.HasPrefix(upper, "UI FACULTY ") || strings.HasPrefix(upper, "UI DEPARTMENT ") || strings.HasPrefix(upper, "UI PROGRAM ") {
-			return true
-		}
-	}
-	return false
-}
-
-func (h *Handler) PublicOverview(c *gin.Context) {
-	rawUnits := h.store.AcademicUnits()
-	units := make([]domain.AcademicUnit, 0, len(rawUnits))
-	for _, unit := range rawUnits {
-		if !isSyntheticTestRecord(unit.Name, unit.ParentUnit) {
-			units = append(units, unit)
-		}
-	}
-
-	rawOptions := h.store.PlacementOptions()
-	options := make([]domain.PlacementOption, 0, len(rawOptions))
-	for _, option := range rawOptions {
-		if !isSyntheticTestRecord(option.Department, option.Program) {
-			options = append(options, option)
-		}
-	}
-
-	rawCourses := h.store.CourseCatalog()
-	courses := make([]domain.CourseCatalogItem, 0, len(rawCourses))
-	for _, course := range rawCourses {
-		if !isSyntheticTestRecord(course.Department, course.Program, course.Title) {
-			courses = append(courses, course)
-		}
-	}
-
-	years := h.store.AcademicYears()
-	settings := h.store.AdmissionSettings()
-	content := h.store.PublicContent()
-
-	c.JSON(http.StatusOK, gin.H{
-		"academicUnits":        units,
-		"placementOptions":     options,
-		"courseCatalog":        courses,
-		"academicYears":        years,
-		"admissionSettings":    settings,
-		"requiredDocuments":    store.RequiredAdmissionDocuments,
-		"foundedYear":          content.FoundedYear,
-		"foundedEthiopianYear": content.FoundedEthiopianYear,
-		"graduatedStudents":    content.GraduatedStudents,
-		"campusLocation":       content.CampusLocation,
-		"historyDocumentUrl":   content.HistoryDocumentURL,
-		"videoUrl":             content.VideoURL,
-		"tuitionSchedule":      content.TuitionSchedule,
-		"slides":               content.Slides,
-		"videoChapters":        content.VideoChapters,
-		"announcements":        content.Announcements,
-	})
-}
-
-type publicInquiryRequest struct {
-	FullName         string `json:"fullName"`
-	Email            string `json:"email"`
-	Phone            string `json:"phone"`
-	PreferredProgram string `json:"preferredProgram"`
-	AdmissionType    string `json:"admissionType"`
-	Notes            string `json:"notes"`
-}
-
-func (h *Handler) SubmitPublicInquiry(c *gin.Context) {
-	var req publicInquiryRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid inquiry payload"})
-		return
-	}
-	req.FullName = strings.TrimSpace(req.FullName)
-	req.Email = strings.TrimSpace(req.Email)
-	req.Phone = strings.TrimSpace(req.Phone)
-	req.PreferredProgram = strings.TrimSpace(req.PreferredProgram)
-	req.AdmissionType = strings.TrimSpace(req.AdmissionType)
-	if req.FullName == "" || !emailPattern.MatchString(req.Email) || req.PreferredProgram == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "full name, valid email, and preferred program are required"})
-		return
-	}
-
-	var idBytes [3]byte
-	_, _ = rand.Read(idBytes[:])
-	inquiryID := "INQ-2026-" + strings.ToUpper(hex.EncodeToString(idBytes[:]))
-	h.store.AppendAudit(
-		domain.User{Username: "public.applicant", FullName: req.FullName, Role: domain.RoleAdmissionOfficer},
-		fmt.Sprintf("Public admission inquiry submitted by %s (%s) for %s", req.FullName, req.Email, req.PreferredProgram),
-		"public_inquiry",
-		inquiryID,
-		"Received",
-	)
-	c.JSON(http.StatusCreated, gin.H{
-		"inquiryId":   inquiryID,
-		"status":      "Received",
-		"submittedAt": time.Now().Format("2006-01-02 15:04"),
-		"message":     "Your admission inquiry has been logged with the Admissions Office.",
-	})
-}
-
 func (h *Handler) Login(c *gin.Context) {
 	var request domain.LoginRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Username = strings.TrimSpace(request.Username)
 	if !usernamePattern.MatchString(request.Username) || strings.TrimSpace(request.Password) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
+		metrics.RecordAuthAttempt("failure")
+		RespondUnauthorized(c, "invalid username or password")
 		return
 	}
 
 	user, ok := h.store.Authenticate(request.Username, request.Password)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
+		metrics.RecordAuthAttempt("failure")
+		h.store.AppendAudit(
+			domain.User{Username: request.Username, FullName: request.Username, Role: domain.Role("Unauthenticated")},
+			"Failed sign-in attempt for "+request.Username,
+			"auth_session",
+			request.Username,
+			"Failed",
+		)
+		h.store.RecordSecurityEvent(domain.SecurityEvent{
+			Severity:   "Medium",
+			Category:   "Authentication Failure",
+			SourceIP:   c.ClientIP(),
+			Actor:      request.Username,
+			Method:     c.Request.Method,
+			Path:       c.Request.URL.Path,
+			StatusCode: http.StatusUnauthorized,
+			Details:    "Failed login attempt for username " + request.Username,
+			CreatedAt:  time.Now().Format("2006-01-02 15:04:05"),
+		})
+		RespondUnauthorized(c, "invalid username or password")
 		return
 	}
 
+	mfaStatus, mfaErr := h.store.MFAStatus(user.ID)
+	if mfaErr != nil {
+		RespondInternalMessage(c, "failed to check MFA status")
+		return
+	}
+	if mfaStatus.Enabled {
+		if strings.TrimSpace(request.TOTPCode) == "" && strings.TrimSpace(request.RecoveryCode) == "" {
+			metrics.RecordAuthAttempt("mfa_required")
+			RespondError(c, http.StatusUnauthorized, ErrCodeMFARequired, "multi-factor authentication code required")
+			return
+		}
+		usedRecovery, validMFA, err := h.store.ValidateMFAChallenge(user.ID, request.TOTPCode, request.RecoveryCode, time.Now())
+		if err != nil {
+			RespondInternalMessage(c, "failed to validate MFA code")
+			return
+		}
+		if !validMFA {
+			metrics.RecordAuthAttempt("mfa_failure")
+			h.store.RecordSecurityEvent(domain.SecurityEvent{
+				Severity:   "High",
+				Category:   "MFA Verification Failure",
+				SourceIP:   c.ClientIP(),
+				Actor:      user.Username,
+				Method:     c.Request.Method,
+				Path:       c.Request.URL.Path,
+				StatusCode: http.StatusUnauthorized,
+				Details:    "Invalid MFA code for username " + user.Username,
+				CreatedAt:  time.Now().Format("2006-01-02 15:04:05"),
+			})
+			RespondUnauthorized(c, "invalid multi-factor authentication code")
+			return
+		}
+		if usedRecovery {
+			h.store.AppendAudit(user, "Signed in using single-use MFA recovery code", "user_mfa", user.ID, "Verified")
+		}
+	}
+
+	if resp, ok := h.issueAuthSession(c, user); ok {
+		h.store.AppendAudit(user, "Signed in to portal", "auth_session", user.ID, "Success")
+		c.JSON(http.StatusOK, resp)
+	}
+}
+
+func (h *Handler) issueAuthSession(c *gin.Context, user domain.User) (domain.LoginResponse, bool) {
 	sessionID, err := newAuthSessionID()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
-		return
+		RespondInternalMessage(c, "failed to create session")
+		return domain.LoginResponse{}, false
 	}
 	accessToken, err := h.tokens.Issue(user, sessionID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
-		return
+		RespondInternalMessage(c, "failed to issue token")
+		return domain.LoginResponse{}, false
 	}
 	refreshToken, err := h.tokens.IssueRefresh(user, sessionID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue session"})
-		return
+		RespondInternalMessage(c, "failed to issue session")
+		return domain.LoginResponse{}, false
 	}
 	if err := h.store.CreateAuthSession(user.ID, sessionID, hashToken(refreshToken), h.effectiveSessionExpiresAt()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create session"})
-		return
+		RespondInternalMessage(c, "failed to create session")
+		return domain.LoginResponse{}, false
 	}
 	h.setRefreshCookie(c, refreshToken)
+	metrics.RecordAuthAttempt("success")
 
-	c.JSON(http.StatusOK, domain.LoginResponse{
+	return domain.LoginResponse{
 		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   h.tokens.TTLSeconds(),
 		User:        user,
-	})
+	}, true
 }
 
 func (h *Handler) RefreshSession(c *gin.Context) {
 	rawToken, err := c.Cookie(refreshCookieName)
 	if err != nil || strings.TrimSpace(rawToken) == "" {
+		metrics.RecordAuthAttempt("refresh_failure")
 		h.clearRefreshCookie(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh session is missing"})
+		RespondUnauthorized(c, "refresh session is missing")
 		return
 	}
 
 	claims, err := h.tokens.ParseRefresh(rawToken)
 	if err != nil {
+		metrics.RecordAuthAttempt("refresh_failure")
 		h.clearRefreshCookie(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh session is invalid or expired"})
+		RespondUnauthorized(c, "refresh session is invalid or expired")
 		return
 	}
 
 	user, ok := h.store.UserByID(claims.UserID)
 	if !ok || !canUseSession(user.Status) {
+		metrics.RecordAuthAttempt("refresh_failure")
 		h.clearRefreshCookie(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh session is no longer valid"})
+		RespondUnauthorized(c, "refresh session is no longer valid")
 		return
 	}
 
 	accessToken, err := h.tokens.Issue(user, claims.SessionID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to issue token"})
+		RespondInternalMessage(c, "failed to issue token")
 		return
 	}
 	nextRefreshToken, err := h.tokens.IssueRefresh(user, claims.SessionID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to refresh session"})
+		RespondInternalMessage(c, "failed to refresh session")
 		return
 	}
 	rotated, err := h.store.RotateAuthSession(
@@ -266,15 +265,17 @@ func (h *Handler) RefreshSession(c *gin.Context) {
 		h.effectiveSessionExpiresAt(),
 	)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not validate session; retry shortly"})
+		RespondServiceUnavailable(c, "could not validate session; retry shortly")
 		return
 	}
 	if !rotated {
+		metrics.RecordAuthAttempt("refresh_failure")
 		h.clearRefreshCookie(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "session has expired or was already used; sign in again"})
+		RespondUnauthorized(c, "session has expired or was already used; sign in again")
 		return
 	}
 	h.setRefreshCookie(c, nextRefreshToken)
+	metrics.RecordAuthAttempt("refresh_success")
 
 	c.JSON(http.StatusOK, domain.LoginResponse{
 		AccessToken: accessToken,
@@ -288,8 +289,11 @@ func (h *Handler) Logout(c *gin.Context) {
 	if rawToken, err := c.Cookie(refreshCookieName); err == nil {
 		if claims, parseErr := h.tokens.ParseRefresh(rawToken); parseErr == nil {
 			if revokeErr := h.store.RevokeAuthSession(claims.UserID, claims.SessionID); revokeErr != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke session; retry shortly"})
+				RespondServiceUnavailable(c, "could not revoke session; retry shortly")
 				return
+			}
+			if user, ok := h.store.UserByID(claims.UserID); ok {
+				h.store.AppendAudit(user, "Signed out of portal", "auth_session", user.ID, "Signed out")
 			}
 		}
 	}
@@ -300,7 +304,7 @@ func (h *Handler) Logout(c *gin.Context) {
 func (h *Handler) Me(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	c.JSON(http.StatusOK, user)
@@ -309,35 +313,35 @@ func (h *Handler) Me(c *gin.Context) {
 func (h *Handler) ChangePassword(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.PasswordChangeRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	if err := validatePasswordStrength(request.NewPassword); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if request.NewPassword == request.CurrentPassword {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "new password must be different from current password"})
+		RespondBadRequest(c, "new password must be different from current password")
 		return
 	}
 	if strings.Contains(strings.ToLower(request.NewPassword), strings.ToLower(user.Username)) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "password must not contain your username"})
+		RespondBadRequest(c, "password must not contain your username")
 		return
 	}
 
 	updatedUser, err := h.store.ChangePassword(user.ID, request.CurrentPassword, request.NewPassword, middleware.CurrentSessionID(c))
 	if err != nil {
 		if err.Error() == "current password is incorrect" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "current password is incorrect"})
+			RespondUnauthorized(c, "current password is incorrect")
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to change password"})
+			RespondInternalMessage(c, "failed to change password")
 		}
 		return
 	}
@@ -347,18 +351,14 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 }
 
 func (h *Handler) setRefreshCookie(c *gin.Context, refreshToken string) {
-	sameSite := http.SameSiteLaxMode
-	if h.secureCookies {
-		sameSite = http.SameSiteNoneMode
-	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     refreshCookieName,
 		Value:    refreshToken,
-		Path:     "/api/auth",
+		Path:     "/api",
 		MaxAge:   0,
 		HttpOnly: true,
 		Secure:   h.secureCookies,
-		SameSite: sameSite,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -376,18 +376,14 @@ func hashToken(token string) string {
 }
 
 func (h *Handler) clearRefreshCookie(c *gin.Context) {
-	sameSite := http.SameSiteLaxMode
-	if h.secureCookies {
-		sameSite = http.SameSiteNoneMode
-	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     refreshCookieName,
 		Value:    "",
-		Path:     "/api/auth",
+		Path:     "/api",
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   h.secureCookies,
-		SameSite: sameSite,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -399,7 +395,7 @@ func canUseSession(status string) bool {
 func (h *Handler) Notifications(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	c.JSON(http.StatusOK, h.store.Notifications(user.ID))
@@ -408,12 +404,12 @@ func (h *Handler) Notifications(c *gin.Context) {
 func (h *Handler) MarkNotificationRead(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	notification, err := h.store.MarkNotificationRead(user.ID, c.Param("notificationId"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, notification)
@@ -422,11 +418,11 @@ func (h *Handler) MarkNotificationRead(c *gin.Context) {
 func (h *Handler) MarkAllNotificationsRead(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if err := h.store.MarkAllNotificationsRead(user.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		RespondInternalMessage(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -435,23 +431,23 @@ func (h *Handler) MarkAllNotificationsRead(c *gin.Context) {
 func (h *Handler) UpdateOwnProfile(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.OwnProfileUpdateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if err := validateOwnProfileRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	updatedUser, err := h.store.UpdateOwnProfile(user.ID, request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -470,14 +466,14 @@ func (h *Handler) PlacementOptions(c *gin.Context) {
 func (h *Handler) StudentProfile(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	studentID := user.StudentID
 	if requested := strings.ToUpper(strings.TrimSpace(c.Param("studentId"))); requested != "" {
 		if !canViewStudentRecords(user.Role) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "student records are restricted to registrar records and registration staff"})
+			RespondForbidden(c, "student records are restricted to registrar records and registration staff")
 			return
 		}
 		studentID = requested
@@ -485,7 +481,7 @@ func (h *Handler) StudentProfile(c *gin.Context) {
 
 	profile, exists := h.store.StudentProfile(studentID)
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "student profile not found"})
+		RespondNotFound(c, "student profile not found")
 		return
 	}
 
@@ -495,12 +491,12 @@ func (h *Handler) StudentProfile(c *gin.Context) {
 func (h *Handler) StudentIDCards(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok || user.Role != domain.RoleStudent {
-		c.JSON(http.StatusForbidden, gin.H{"error": "student account required"})
+		RespondForbidden(c, "student account required")
 		return
 	}
 	cards, err := h.store.StudentIDCardsForUser(user.ID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, cards)
@@ -509,23 +505,27 @@ func (h *Handler) StudentIDCards(c *gin.Context) {
 func (h *Handler) RequestStudentID(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok || user.Role != domain.RoleStudent {
-		c.JSON(http.StatusForbidden, gin.H{"error": "student account required"})
+		RespondForbidden(c, "student account required")
+		return
+	}
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment to unlock student ID requests")
 		return
 	}
 	var request domain.StudentIDRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Reason = strings.TrimSpace(request.Reason)
 	request.Details = strings.TrimSpace(request.Details)
 	if len(request.Details) > 500 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "request details cannot exceed 500 characters"})
+		RespondBadRequest(c, "request details cannot exceed 500 characters")
 		return
 	}
 	card, err := h.store.RequestStudentID(user.ID, request.Reason, request.Details)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Requested student ID: "+request.Reason, "student_id_card", card.ID, "Pending")
@@ -536,7 +536,7 @@ func (h *Handler) RegistrarStudentIDCards(c *gin.Context) {
 	studentID := strings.ToUpper(strings.TrimSpace(c.Param("studentId")))
 	cards, err := h.store.StudentIDCards(studentID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, cards)
@@ -545,7 +545,7 @@ func (h *Handler) RegistrarStudentIDCards(c *gin.Context) {
 func (h *Handler) RegistrarStudentIDRequests(c *gin.Context) {
 	cards, err := h.store.StudentIDRequests()
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "student ID requests are unavailable"})
+		RespondServiceUnavailable(c, "student ID requests are unavailable")
 		return
 	}
 	c.JSON(http.StatusOK, cards)
@@ -554,69 +554,75 @@ func (h *Handler) RegistrarStudentIDRequests(c *gin.Context) {
 func (h *Handler) IssueStudentID(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	var request domain.StudentIDIssueRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Note = strings.TrimSpace(request.Note)
 	if len(request.Note) > 500 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "decision note cannot exceed 500 characters"})
+		RespondBadRequest(c, "decision note cannot exceed 500 characters")
 		return
 	}
 	expiresAt, err := time.Parse("2006-01-02", request.ExpiresAt)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expiry date must use YYYY-MM-DD format"})
+		RespondBadRequest(c, "expiry date must use YYYY-MM-DD format")
 		return
 	}
 	expiresAt = expiresAt.UTC().Add(24*time.Hour - time.Nanosecond)
 	if expiresAt.After(time.Now().AddDate(5, 0, 0)) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expiry date cannot be more than five years away"})
+		RespondBadRequest(c, "expiry date cannot be more than five years away")
 		return
 	}
 	card, err := h.store.IssueStudentID(c.Param("requestId"), user.ID, expiresAt, request.Note)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Issued student ID for "+card.StudentID, "student_id_card", card.ID, "Active")
+	h.notifyStudentUser(card.StudentID, "student_id_issued", "Student ID Card Issued", "Your student ID card ("+card.CardNumber+") has been issued.")
 	c.JSON(http.StatusOK, card)
 }
 
 func (h *Handler) RejectStudentID(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	var request struct {
 		Note string `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Note = strings.TrimSpace(request.Note)
 	if request.Note == "" || len(request.Note) > 500 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "a decision note between 1 and 500 characters is required"})
+		RespondBadRequest(c, "a decision note between 1 and 500 characters is required")
 		return
 	}
 	card, err := h.store.RejectStudentID(c.Param("requestId"), user.ID, request.Note)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Rejected student ID request for "+card.StudentID, "student_id_card", card.ID, "Rejected")
+	h.notifyStudentUser(card.StudentID, "student_id_rejected", "Student ID Request Rejected", "Your student ID request ("+card.ID+") was rejected: "+card.DecisionNote)
 	c.JSON(http.StatusOK, card)
 }
 
 func (h *Handler) StudentPlacement(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
-	if !ok || user.StudentID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "student account required"})
+	if !ok {
+		RespondUnauthorized(c, "student account required")
+		return
+	}
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment to unlock department placement")
 		return
 	}
 
@@ -630,20 +636,24 @@ func (h *Handler) StudentPlacement(c *gin.Context) {
 
 func (h *Handler) ApplyForPlacement(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
-	if !ok || user.StudentID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "student account required"})
+	if !ok {
+		RespondUnauthorized(c, "student account required")
+		return
+	}
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment before applying for department placement")
 		return
 	}
 
 	var request domain.PlacementApplicationRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	application, err := h.store.ApplyForPlacement(user.StudentID, request.Preferences)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Submitted placement preferences for "+user.StudentID, "placement_application", user.StudentID, "Submitted")
@@ -652,8 +662,12 @@ func (h *Handler) ApplyForPlacement(c *gin.Context) {
 
 func (h *Handler) StudentTranscript(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
-	if !ok || user.StudentID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "student account required"})
+	if !ok {
+		RespondUnauthorized(c, "student account required")
+		return
+	}
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment to view academic transcripts")
 		return
 	}
 
@@ -661,7 +675,7 @@ func (h *Handler) StudentTranscript(c *gin.Context) {
 	if !exists {
 		profile, profileExists := h.store.StudentProfile(user.StudentID)
 		if !profileExists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "student profile not found"})
+			RespondNotFound(c, "student profile not found")
 			return
 		}
 		c.JSON(http.StatusOK, domain.Transcript{
@@ -681,15 +695,19 @@ func (h *Handler) StudentTranscript(c *gin.Context) {
 
 func (h *Handler) StudentGraduation(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
-	if !ok || user.StudentID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "student account required"})
+	if !ok {
+		RespondUnauthorized(c, "student account required")
+		return
+	}
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment to view graduation clearance")
 		return
 	}
 
 	record, exists := h.store.GraduationRecord(user.StudentID)
 	if !exists {
 		if _, profileExists := h.store.StudentProfile(user.StudentID); !profileExists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "student profile not found"})
+			RespondNotFound(c, "student profile not found")
 			return
 		}
 		c.JSON(http.StatusOK, domain.GraduationRecord{
@@ -713,11 +731,11 @@ func (h *Handler) StudentGraduation(c *gin.Context) {
 func (h *Handler) RegistrarStudents(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if !canViewStudentRecords(user.Role) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "student directory access is restricted to registrar records and registration staff"})
+		RespondForbidden(c, "student directory access is restricted to registrar records and registration staff")
 		return
 	}
 	c.JSON(http.StatusOK, h.store.Students())
@@ -730,13 +748,13 @@ func (h *Handler) RegistrarStaff(c *gin.Context) {
 func (h *Handler) UpdateStudentProfile(c *gin.Context) {
 	var request domain.StudentProfileUpdateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	profile, err := h.store.UpdateStudentProfile(c.Param("studentId"), request)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
@@ -747,13 +765,13 @@ func (h *Handler) UpdateStudentProfile(c *gin.Context) {
 func (h *Handler) UpdateAcademicStatus(c *gin.Context) {
 	var request domain.AcademicStatusRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	profile, err := h.store.UpdateAcademicStatus(c.Param("studentId"), request.Status)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
@@ -764,7 +782,7 @@ func (h *Handler) UpdateAcademicStatus(c *gin.Context) {
 func (h *Handler) CreateAcademicUnit(c *gin.Context) {
 	var request domain.AcademicUnitCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Name = strings.TrimSpace(request.Name)
@@ -776,17 +794,17 @@ func (h *Handler) CreateAcademicUnit(c *gin.Context) {
 	}
 	validTypes := map[string]bool{"College": true, "Faculty": true, "School": true, "Institute": true, "Academy": true}
 	if request.Name == "" || !validTypes[request.Type] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "academic unit type and name are required"})
+		RespondBadRequest(c, "academic unit type and name are required")
 		return
 	}
 	if request.ParentUnit == request.Name {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "an academic unit cannot be its own parent"})
+		RespondBadRequest(c, "an academic unit cannot be its own parent")
 		return
 	}
 
 	unit, err := h.store.CreateAcademicUnit(request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -797,18 +815,18 @@ func (h *Handler) CreateAcademicUnit(c *gin.Context) {
 func (h *Handler) CreateDepartment(c *gin.Context) {
 	var request domain.DepartmentCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.AcademicUnit = strings.TrimSpace(request.AcademicUnit)
 	request.Name = strings.TrimSpace(request.Name)
 	if request.AcademicUnit == "" || request.Name == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "academic unit and department name are required"})
+		RespondBadRequest(c, "academic unit and department name are required")
 		return
 	}
 
 	if err := h.store.CreateDepartment(request); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -819,18 +837,18 @@ func (h *Handler) CreateDepartment(c *gin.Context) {
 func (h *Handler) CreateProgram(c *gin.Context) {
 	var request domain.ProgramCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Department = strings.TrimSpace(request.Department)
 	request.Name = strings.TrimSpace(request.Name)
 	request.DegreeLevel = strings.TrimSpace(request.DegreeLevel)
 	if request.Department == "" || request.Name == "" || request.DegreeLevel == "" || request.DurationYears < 1 || request.RequiredCredits < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "department, program name, degree level, duration, and required credits are required"})
+		RespondBadRequest(c, "department, program name, degree level, duration, and required credits are required")
 		return
 	}
 	if err := h.store.CreateProgram(request); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Registered program "+request.Name+" under "+request.Department, "program", request.Name, "Created")
@@ -841,25 +859,37 @@ func (h *Handler) TranscriptRequests(c *gin.Context) {
 	c.JSON(http.StatusOK, h.store.TranscriptRequests())
 }
 
+func (h *Handler) notifyStudentUser(studentID, eventType, title, body string) {
+	if h.hub == nil || strings.TrimSpace(studentID) == "" {
+		return
+	}
+	for _, user := range h.store.Users() {
+		if user.StudentID == studentID {
+			h.publishNotificationEvent(user.ID, eventType, title, body)
+		}
+	}
+}
+
 func (h *Handler) ApproveTranscript(c *gin.Context) {
 	request, err := h.store.ApproveTranscript(c.Param("requestId"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Approved transcript request for "+request.StudentID, "transcript_request", request.ID, "Approved")
+	h.notifyStudentUser(request.StudentID, "transcript_approved", "Transcript Approved", "Your transcript request ("+request.ID+") was approved.")
 	c.JSON(http.StatusOK, request)
 }
 
 func (h *Handler) CourseResults(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if !canViewCourseResults(user.Role) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "course results are restricted to students and academic grading staff"})
+		RespondForbidden(c, "course results are restricted to students and academic grading staff")
 		return
 	}
 
@@ -869,11 +899,11 @@ func (h *Handler) CourseResults(c *gin.Context) {
 func (h *Handler) Registrations(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if user.Role == domain.RoleAdmin || user.Role == domain.RoleFinanceOfficer || user.Role == domain.RoleInstructor || user.Role == domain.RoleAdmissionOfficer {
-		c.JSON(http.StatusForbidden, gin.H{"error": "registration records are restricted to students and academic records staff"})
+		RespondForbidden(c, "registration records are restricted to students and academic records staff")
 		return
 	}
 
@@ -898,11 +928,11 @@ func (h *Handler) CourseCatalog(c *gin.Context) {
 func (h *Handler) AcademicStudents(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if user.Role == domain.RoleStudent || user.Role == domain.RoleFinanceOfficer || user.Role == domain.RoleAdmin || user.Role == domain.RoleAdmissionOfficer {
-		c.JSON(http.StatusForbidden, gin.H{"error": "academic staff access required"})
+		RespondForbidden(c, "academic staff access required")
 		return
 	}
 
@@ -923,11 +953,11 @@ func (h *Handler) AcademicStudents(c *gin.Context) {
 func (h *Handler) Instructors(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	if user.Role != domain.RoleRegistrarManager && user.Role != domain.RoleRegistrationOfficer && user.Role != domain.RoleDepartmentHead {
-		c.JSON(http.StatusForbidden, gin.H{"error": "academic staff access required"})
+		RespondForbidden(c, "academic staff access required")
 		return
 	}
 
@@ -947,11 +977,11 @@ func (h *Handler) Instructors(c *gin.Context) {
 func (h *Handler) CourseSections(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
-	if !canViewCourseSetup(user.Role) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "course section access is restricted to registration and teaching staff"})
+	if !canViewCourseSections(user.Role) {
+		RespondForbidden(c, "course section access is restricted to enrolled students and academic staff")
 		return
 	}
 
@@ -961,26 +991,26 @@ func (h *Handler) CourseSections(c *gin.Context) {
 func (h *Handler) CreateCourseSection(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.CourseSectionCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.CourseCode = strings.ToUpper(strings.TrimSpace(request.CourseCode))
 	request.Department = strings.TrimSpace(request.Department)
 	request.SectionCode = strings.ToUpper(strings.TrimSpace(request.SectionCode))
 	if request.CourseCode == "" || request.Department == "" || request.SectionCode == "" || request.Capacity <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "course, department, section code, and positive capacity are required"})
+		RespondBadRequest(c, "course, department, section code, and positive capacity are required")
 		return
 	}
 
 	section, err := h.store.CreateCourseSection(user, request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Created course section "+section.CourseCode+" "+section.SectionCode, "course_section", section.ID, "Created")
@@ -990,24 +1020,24 @@ func (h *Handler) CreateCourseSection(c *gin.Context) {
 func (h *Handler) AssignSectionInstructor(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.CourseSectionInstructorRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.InstructorUserID = strings.TrimSpace(request.InstructorUserID)
 	if request.InstructorUserID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "instructor is required"})
+		RespondBadRequest(c, "instructor is required")
 		return
 	}
 
 	section, err := h.store.AssignSectionInstructor(user, c.Param("sectionId"), request.InstructorUserID)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Assigned instructor to section "+section.SectionCode, "course_section", section.ID, "Updated")
@@ -1017,24 +1047,24 @@ func (h *Handler) AssignSectionInstructor(c *gin.Context) {
 func (h *Handler) EnrollStudentInSection(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.SectionEnrollmentRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.StudentID = strings.ToUpper(strings.TrimSpace(request.StudentID))
 	if request.StudentID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student is required"})
+		RespondBadRequest(c, "student is required")
 		return
 	}
 
 	result, err := h.store.EnrollStudentInSection(user, c.Param("sectionId"), request.StudentID)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Enrolled "+result.StudentID+" in "+result.CourseCode, "course_result", result.ID, "Created")
@@ -1044,7 +1074,7 @@ func (h *Handler) EnrollStudentInSection(c *gin.Context) {
 func (h *Handler) DropStudentFromSection(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
@@ -1052,13 +1082,13 @@ func (h *Handler) DropStudentFromSection(c *gin.Context) {
 	_ = c.ShouldBindJSON(&request)
 	studentID := strings.ToUpper(strings.TrimSpace(c.Param("studentId")))
 	if studentID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student is required"})
+		RespondBadRequest(c, "student is required")
 		return
 	}
 
 	result, err := h.store.DropStudentFromSection(user, c.Param("sectionId"), studentID, request.Reason)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Dropped "+result.StudentID+" from "+result.CourseCode, "course_result", result.ID, "Dropped")
@@ -1068,16 +1098,16 @@ func (h *Handler) DropStudentFromSection(c *gin.Context) {
 func (h *Handler) StudentEnrollCourseSection(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
-	studentID := user.StudentID
-	if studentID == "" {
-		studentID = user.Username
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment before registering for course sections")
+		return
 	}
-	result, err := h.store.EnrollStudentInSection(user, c.Param("sectionId"), studentID)
+	result, err := h.store.EnrollStudentInSection(user, c.Param("sectionId"), user.StudentID)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Student self-enrolled in "+result.CourseCode, "course_result", result.ID, "Created")
@@ -1087,18 +1117,18 @@ func (h *Handler) StudentEnrollCourseSection(c *gin.Context) {
 func (h *Handler) StudentDropCourseSection(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
-	studentID := user.StudentID
-	if studentID == "" {
-		studentID = user.Username
+	if user.StudentID == "" {
+		RespondForbidden(c, "complete admission enrollment before modifying course sections")
+		return
 	}
 	var request domain.SectionDropRequest
 	_ = c.ShouldBindJSON(&request)
-	result, err := h.store.DropStudentFromSection(user, c.Param("sectionId"), studentID, request.Reason)
+	result, err := h.store.DropStudentFromSection(user, c.Param("sectionId"), user.StudentID, request.Reason)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Student self-dropped "+result.CourseCode, "course_result", result.ID, "Dropped")
@@ -1108,24 +1138,24 @@ func (h *Handler) StudentDropCourseSection(c *gin.Context) {
 func (h *Handler) UpdateCourseResultGrade(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	var request domain.CourseResultGradeRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Grade = strings.ToUpper(strings.TrimSpace(request.Grade))
 	if !validLetterGrade(request.Grade) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "grade must be one of A, A-, B+, B, B-, C+, C, D, F"})
+		RespondBadRequest(c, "grade must be one of A, A-, B+, B, B-, C+, C, D, F")
 		return
 	}
 
 	result, err := h.store.UpdateCourseResultGrade(user, c.Param("resultId"), request.Grade)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -1136,13 +1166,13 @@ func (h *Handler) UpdateCourseResultGrade(c *gin.Context) {
 func (h *Handler) SubmitCourseResult(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	result, err := h.store.SubmitCourseResult(user, c.Param("resultId"))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -1153,13 +1183,13 @@ func (h *Handler) SubmitCourseResult(c *gin.Context) {
 func (h *Handler) ApproveCourseResult(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	result, err := h.store.ApproveCourseResult(user, c.Param("resultId"))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -1170,7 +1200,7 @@ func (h *Handler) ApproveCourseResult(c *gin.Context) {
 func (h *Handler) ReturnCourseResult(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
@@ -1179,7 +1209,7 @@ func (h *Handler) ReturnCourseResult(c *gin.Context) {
 
 	result, err := h.store.ReturnCourseResult(user, c.Param("resultId"), strings.TrimSpace(request.Reason))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -1190,28 +1220,30 @@ func (h *Handler) ReturnCourseResult(c *gin.Context) {
 func (h *Handler) PostCourseResult(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	result, err := h.store.PostCourseResult(user, c.Param("resultId"))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Posted grade for "+result.StudentID+" in "+result.CourseCode, "course_result", result.ID, "Posted")
+	h.notifyStudentUser(result.StudentID, "grade_posted", "Course Grade Posted", "Your official grade for "+result.CourseCode+" ("+result.Grade+") has been posted.")
 	c.JSON(http.StatusOK, result)
 }
 
 func (h *Handler) ApproveGraduation(c *gin.Context) {
 	record, err := h.store.ApproveGraduation(c.Param("studentId"))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Approved graduation for "+record.StudentID, "graduation", record.StudentID, "Approved")
+	h.notifyStudentUser(record.StudentID, "graduation_approved", "Graduation Approved", "Your graduation clearance and eligibility have been approved.")
 	c.JSON(http.StatusOK, record)
 }
 
@@ -1254,7 +1286,7 @@ func (h *Handler) DepartmentCapacity(c *gin.Context) {
 func (h *Handler) PublishPlacement(c *gin.Context) {
 	rankings, err := h.store.PublishPlacementResults()
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Published final placement results", "placement", "active", "Published")
@@ -1272,29 +1304,82 @@ func (h *Handler) FinanceClearance(c *gin.Context) {
 func (h *Handler) ApproveFinance(c *gin.Context) {
 	record, err := h.store.ApproveFinance(c.Param("studentId"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Approved finance clearance for "+record.StudentID, "finance_clearance", record.StudentID, "Cleared")
+	h.notifyStudentUser(record.StudentID, "finance_cleared", "Finance Clearance Approved", "Your financial clearance has been marked cleared.")
 	c.JSON(http.StatusOK, record)
 }
 
 func (h *Handler) MarkFinancePending(c *gin.Context) {
 	var request domain.PendingBalanceRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	record, err := h.store.MarkFinancePending(c.Param("studentId"), request.Balance)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Marked finance clearance pending for "+record.StudentID, "finance_clearance", record.StudentID, "Pending")
 	c.JSON(http.StatusOK, record)
+}
+
+func (h *Handler) OfficeClearances(c *gin.Context) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		RespondUnauthorized(c, "user not found")
+		return
+	}
+	c.JSON(http.StatusOK, h.store.OfficeClearances(user))
+}
+
+func (h *Handler) ApproveOfficeClearance(c *gin.Context) {
+	h.handleOfficeClearanceDecision(c, true)
+}
+
+func (h *Handler) HoldOfficeClearance(c *gin.Context) {
+	h.handleOfficeClearanceDecision(c, false)
+}
+
+func (h *Handler) handleOfficeClearanceDecision(c *gin.Context, approved bool) {
+	user, ok := middleware.CurrentUser(c)
+	if !ok {
+		RespondUnauthorized(c, "user not found")
+		return
+	}
+	var req domain.OfficeClearanceDecisionRequest
+	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
+		RespondBadRequest(c, err.Error())
+		return
+	}
+	office := strings.TrimSpace(req.Office)
+	if office == "" {
+		office = strings.TrimSpace(c.Query("office"))
+	}
+
+	item, err := h.store.SetOfficeClearance(user, c.Param("studentId"), office, approved, req.Reason)
+	if err != nil {
+		RespondConflict(c, err.Error())
+		return
+	}
+
+	actionStatus := "Cleared"
+	title := item.Office + " Clearance Approved"
+	body := "Your " + strings.ToLower(item.Office) + " clearance has been marked cleared."
+	if !approved {
+		actionStatus = "Hold"
+		title = item.Office + " Clearance Hold"
+		body = "A hold was placed on your " + strings.ToLower(item.Office) + " clearance (" + item.Status + ")."
+	}
+	h.audit(c, "Updated "+strings.ToLower(item.Office)+" clearance for "+item.StudentID, "office_clearance", item.StudentID, actionStatus)
+	h.notifyStudentUser(item.StudentID, "office_clearance_updated", title, body)
+	c.JSON(http.StatusOK, item)
 }
 
 func (h *Handler) AdminUsers(c *gin.Context) {
@@ -1304,24 +1389,24 @@ func (h *Handler) AdminUsers(c *gin.Context) {
 func (h *Handler) CreateUser(c *gin.Context) {
 	var request domain.CreateUserRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	normalizeCreateUserRequest(&request)
 
 	if err := validateCreateUserRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if request.Role == domain.RoleStudent {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student accounts must be issued from admission or registrar student-account workflows"})
+		RespondBadRequest(c, "student accounts must be issued from admission or registrar student-account workflows")
 		return
 	}
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
 		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	currentUser, _ := middleware.CurrentUser(c)
@@ -1333,24 +1418,24 @@ func (h *Handler) CreateUser(c *gin.Context) {
 func (h *Handler) CreateRegistrarStaffAccount(c *gin.Context) {
 	var request domain.CreateUserRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	normalizeCreateUserRequest(&request)
 
 	if !isRegistrarManagedStaffRole(request.Role) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "registrar manager can only create registrar office staff accounts"})
+		RespondBadRequest(c, "registrar manager can only create registrar office staff accounts")
 		return
 	}
 	if err := validateCreateUserRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
 		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	currentUser, _ := middleware.CurrentUser(c)
@@ -1362,29 +1447,29 @@ func (h *Handler) CreateRegistrarStaffAccount(c *gin.Context) {
 func (h *Handler) CreateStudentAccount(c *gin.Context) {
 	var request domain.CreateUserRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	normalizeCreateUserRequest(&request)
 
 	currentUser, _ := middleware.CurrentUser(c)
 	if !canGenerateStudentAccounts(currentUser.Role) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "student account generation is limited to Admission Officer and Registrar Manager"})
+		RespondForbidden(c, "student account generation is limited to Admission Officer and Registrar Manager")
 		return
 	}
 	if request.Role != domain.RoleStudent {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student account generation requires the Student role"})
+		RespondBadRequest(c, "student account generation requires the Student role")
 		return
 	}
 	if err := validateCreateUserRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	user, err := h.store.CreateUser(request)
 	if err != nil {
 		log.Printf("CreateStudentAccount error: %v, request: %+v", err, request)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.store.AppendAudit(currentUser, "Generated student login for "+request.StudentID, "student", request.StudentID, "Created")
@@ -1395,18 +1480,18 @@ func (h *Handler) CreateStudentAccount(c *gin.Context) {
 func (h *Handler) RequestInstructorAccount(c *gin.Context) {
 	var request domain.InstructorAccountRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if err := validateInstructorAccountRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	currentUser, _ := middleware.CurrentUser(c)
 	created, err := h.store.CreateInstructorAccountRequest(currentUser, request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusAccepted, created)
@@ -1419,24 +1504,24 @@ func (h *Handler) AccountRequests(c *gin.Context) {
 func (h *Handler) ApproveAccountRequest(c *gin.Context) {
 	var request domain.AccountRequestApproval
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Username = strings.ToLower(strings.TrimSpace(request.Username))
 	request.TemporaryPassword = strings.TrimSpace(request.TemporaryPassword)
 	if !usernamePattern.MatchString(request.Username) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "username must start with a lowercase letter and use 3-31 lowercase letters, numbers, or dots"})
+		RespondBadRequest(c, "username must start with a lowercase letter and use 3-31 lowercase letters, numbers, or dots")
 		return
 	}
 	if !strongPassword(request.TemporaryPassword) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol"})
+		RespondBadRequest(c, "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol")
 		return
 	}
 
 	currentUser, _ := middleware.CurrentUser(c)
 	user, err := h.store.ApproveAccountRequest(currentUser, c.Param("requestId"), request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, user)
@@ -1445,13 +1530,13 @@ func (h *Handler) ApproveAccountRequest(c *gin.Context) {
 func (h *Handler) RejectAccountRequest(c *gin.Context) {
 	var request domain.AccountRequestRejection
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	currentUser, _ := middleware.CurrentUser(c)
 	updated, err := h.store.RejectAccountRequest(currentUser, c.Param("requestId"), request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, updated)
@@ -1460,37 +1545,37 @@ func (h *Handler) RejectAccountRequest(c *gin.Context) {
 func (h *Handler) UpdateUser(c *gin.Context) {
 	var request domain.UserUpdateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	normalizeUserUpdateRequest(&request)
 	if err := validateUpdateUserRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 
 	currentUser, _ := middleware.CurrentUser(c)
 	if currentUser.ID == c.Param("userId") && request.Role != domain.RoleAdmin {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "admin cannot remove their own admin role"})
+		RespondBadRequest(c, "admin cannot remove their own admin role")
 		return
 	}
 	existingUser, exists := h.store.UserByID(c.Param("userId"))
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		RespondNotFound(c, "user not found")
 		return
 	}
 	if existingUser.Role != request.Role && (existingUser.Role == domain.RoleStudent || request.Role == domain.RoleStudent) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student roles are managed through admission or registrar student-account workflows"})
+		RespondBadRequest(c, "student roles are managed through admission or registrar student-account workflows")
 		return
 	}
 
 	user, err := h.store.UpdateUser(c.Param("userId"), request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account updated but existing sessions could not be revoked"})
+		RespondServiceUnavailable(c, "account updated but existing sessions could not be revoked")
 		return
 	}
 	h.store.AppendAudit(currentUser, "Updated account "+user.Username, "user", user.ID, "Updated")
@@ -1501,17 +1586,17 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 func (h *Handler) DeleteUser(c *gin.Context) {
 	currentUser, _ := middleware.CurrentUser(c)
 	if currentUser.ID == c.Param("userId") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "admin cannot deactivate their own account"})
+		RespondBadRequest(c, "admin cannot deactivate their own account")
 		return
 	}
 
 	user, err := h.store.DeleteUser(c.Param("userId"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "account disabled but existing sessions could not be revoked"})
+		RespondServiceUnavailable(c, "account disabled but existing sessions could not be revoked")
 		return
 	}
 	h.store.AppendAudit(currentUser, "Deactivated account "+user.Username, "user", user.ID, "Disabled")
@@ -1599,7 +1684,7 @@ func normalizeAdmissionApplicationRequest(request *domain.AdmissionApplicationRe
 	request.AdmissionType = strings.TrimSpace(request.AdmissionType)
 }
 
-func validateAdmissionApplicationRequest(request domain.AdmissionApplicationRequest) error {
+func validateAdmissionBioAndScore(request domain.AdmissionApplicationRequest) error {
 	if !validPersonName(request.FullName) {
 		return errValidation("full name must contain 2 to 80 letters and valid name punctuation")
 	}
@@ -1615,6 +1700,13 @@ func validateAdmissionApplicationRequest(request domain.AdmissionApplicationRequ
 	score, err := strconv.ParseFloat(request.Grade12Result, 64)
 	if err != nil || score < 0 || score > 700 {
 		return errValidation("grade 12 exam score must be a number from 0 to 700")
+	}
+	return nil
+}
+
+func validateAdmissionApplicationRequest(request domain.AdmissionApplicationRequest) error {
+	if err := validateAdmissionBioAndScore(request); err != nil {
+		return err
 	}
 	if !validAdmissionProgram(request.PreferredProgram) {
 		return errValidation("preferred program is not available for this admission round")
@@ -1757,33 +1849,37 @@ func validLetterGrade(grade string) bool {
 func (h *Handler) UpdateUserRole(c *gin.Context) {
 	var request domain.RoleUpdateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if !validRole(request.Role) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid role"})
+		RespondBadRequest(c, "invalid role")
 		return
 	}
 	existingUser, exists := h.store.UserByID(c.Param("userId"))
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		RespondNotFound(c, "user not found")
+		return
+	}
+	currentUser, _ := middleware.CurrentUser(c)
+	if currentUser.ID == c.Param("userId") && request.Role != domain.RoleAdmin {
+		RespondBadRequest(c, "admin cannot remove their own admin role")
 		return
 	}
 	if existingUser.Role != request.Role && (existingUser.Role == domain.RoleStudent || request.Role == domain.RoleStudent) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "student roles are managed through admission or registrar student-account workflows"})
+		RespondBadRequest(c, "student roles are managed through admission or registrar student-account workflows")
 		return
 	}
 
 	user, err := h.store.UpdateUserRole(c.Param("userId"), request.Role)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "role updated but existing sessions could not be revoked"})
+		RespondServiceUnavailable(c, "role updated but existing sessions could not be revoked")
 		return
 	}
-	currentUser, _ := middleware.CurrentUser(c)
 	h.store.AppendAudit(currentUser, "Changed role for "+user.Username+" to "+string(request.Role), "user", user.ID, "Updated")
 
 	c.JSON(http.StatusOK, user)
@@ -1792,28 +1888,28 @@ func (h *Handler) UpdateUserRole(c *gin.Context) {
 func (h *Handler) ResetUserPassword(c *gin.Context) {
 	var request domain.UserPasswordResetRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.TemporaryPassword = strings.TrimSpace(request.TemporaryPassword)
 	if !strongPassword(request.TemporaryPassword) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol"})
+		RespondBadRequest(c, "temporary password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol")
 		return
 	}
 
 	currentUser, _ := middleware.CurrentUser(c)
 	if currentUser.ID == c.Param("userId") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "admin cannot reset their own password from user management"})
+		RespondBadRequest(c, "admin cannot reset their own password from user management")
 		return
 	}
 
 	user, err := h.store.ResetUserPassword(c.Param("userId"), request.TemporaryPassword)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	if err := h.store.RevokeOtherAuthSessions(user.ID, ""); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "password reset but existing sessions could not be revoked"})
+		RespondServiceUnavailable(c, "password reset but existing sessions could not be revoked")
 		return
 	}
 	h.store.AppendAudit(currentUser, "Reset temporary password for "+user.Username, "user", user.ID, "Temporary password issued")
@@ -1828,23 +1924,23 @@ func (h *Handler) RolePermissions(c *gin.Context) {
 func (h *Handler) CreatePermission(c *gin.Context) {
 	var request domain.PermissionCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if err := validatePermissionRequest(request.Code, request.Description); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	for _, role := range request.Roles {
 		if !validRole(role) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid role"})
+			RespondBadRequest(c, "invalid role")
 			return
 		}
 	}
 
 	permission, err := h.store.CreatePermission(request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
@@ -1855,20 +1951,20 @@ func (h *Handler) CreatePermission(c *gin.Context) {
 func (h *Handler) AssignPermission(c *gin.Context) {
 	var request domain.PermissionAssignRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if !permissionPattern.MatchString(strings.TrimSpace(request.Code)) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "permission code must use module:action_name format"})
+		RespondBadRequest(c, "permission code must use module:action_name format")
 		return
 	}
 	if !validRole(request.Role) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid role"})
+		RespondBadRequest(c, "invalid role")
 		return
 	}
 
 	if err := h.store.AssignPermission(request.Role, strings.TrimSpace(request.Code)); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 
@@ -1922,6 +2018,10 @@ func canViewCourseSetup(role domain.Role) bool {
 	}
 }
 
+func canViewCourseSections(role domain.Role) bool {
+	return canViewCourseSetup(role) || role == domain.RoleStudent
+}
+
 func isRegistrarManagedStaffRole(role domain.Role) bool {
 	switch role {
 	case domain.RoleAdmissionOfficer, domain.RoleRegistrationOfficer, domain.RoleRecordsOfficer:
@@ -1956,12 +2056,38 @@ func (h *Handler) AdminSettings(c *gin.Context) {
 			}
 		}
 	}
+	adm := h.store.AdmissionSettings()
 	c.JSON(http.StatusOK, gin.H{
-		"academicYear":   activeYear,
-		"placementRound": "Regular undergraduate 2026",
-		"transcriptMode": "approval required",
-		"auditLogging":   "enabled",
+		"academicYear":             activeYear,
+		"placementRound":           "Regular undergraduate 2026",
+		"transcriptMode":           "approval required",
+		"auditLogging":             "enabled",
+		"publicSignupEnabled":      adm.PublicSignupEnabled,
+		"publicSignupRequireFayda": adm.PublicSignupRequireFayda,
+		"publicSignupAllowedTypes": adm.PublicSignupAllowedTypes,
+		"registrationStatus":       adm.RegistrationStatus,
+		"deadlineDate":             adm.DeadlineDate,
 	})
+}
+
+func (h *Handler) UpdateAdminPublicSignupSettings(c *gin.Context) {
+	actor, ok := middleware.CurrentUser(c)
+	if !ok {
+		RespondUnauthorized(c, "user not found")
+		return
+	}
+	var request domain.PublicSignupSettingsUpdate
+	if err := c.ShouldBindJSON(&request); err != nil {
+		RespondBadRequest(c, err.Error())
+		return
+	}
+	updated, err := h.store.UpdatePublicSignupSettings(actor, request)
+	if err != nil {
+		RespondBadRequest(c, err.Error())
+		return
+	}
+	h.audit(c, "Updated public signup settings", "admission_settings", "public_signup", "Updated")
+	c.JSON(http.StatusOK, updated)
 }
 
 func (h *Handler) AcademicYears(c *gin.Context) {
@@ -1971,18 +2097,18 @@ func (h *Handler) AcademicYears(c *gin.Context) {
 func (h *Handler) CreateAcademicYear(c *gin.Context) {
 	var request domain.AcademicYearCreateRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	if err := validateAcademicYearRequest(request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		RespondBadRequest(c, err.Error())
 		return
 	}
 	request.Name = strings.TrimSpace(request.Name)
 
 	year, err := h.store.CreateAcademicYear(request)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 	h.audit(c, "Created academic year "+year.Name, "academic_year", year.ID, "Created")
@@ -1992,7 +2118,7 @@ func (h *Handler) CreateAcademicYear(c *gin.Context) {
 func (h *Handler) ActivateAcademicYear(c *gin.Context) {
 	year, err := h.store.ActivateAcademicYear(c.Param("yearId"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		RespondNotFound(c, err.Error())
 		return
 	}
 	h.audit(c, "Activated academic year "+year.Name, "academic_year", year.ID, "Activated")

@@ -28,12 +28,15 @@ import { DataTable } from '../../components/ui/DataTable'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
+import { SearchableRecordPicker } from '../../components/ui/SearchableRecordPicker'
 import { Stepper } from '../../components/ui/Stepper'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { AdmissionApplication, Role, StudentProfile } from '../../types'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
+import { PublicSignupSettingsFields } from '../../components/admission/PublicSignupSettingsFields'
+import { parseAllowedTracks } from '../../components/admission/publicSignupSettingsUtils'
 
 const steps = [
   { id: 'info', label: 'Personal Info' },
@@ -58,7 +61,7 @@ export function AdmissionPage() {
     placementOptionsData,
   } = usePortal()
   const ref = useFocusMain()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const activeSubView = searchParams.get('tab') || 'queue'
 
   const [currentStep, setCurrentStep] = useState(0)
@@ -96,7 +99,7 @@ export function AdmissionPage() {
     }
   }, [activeApplicantId, selectAdmissionApplicant])
 
-  const settingsKey = `${admissionSettingsData?.registrationStatus ?? 'default'}-${admissionSettingsData?.deadlineDate ?? 'default'}`
+  const settingsKey = `${admissionSettingsData?.registrationStatus ?? 'default'}-${admissionSettingsData?.deadlineDate ?? 'default'}-${admissionSettingsData?.publicSignupEnabled ?? true}-${admissionSettingsData?.publicSignupRequireFayda ?? false}-${admissionSettingsData?.publicSignupAllowedTypes ?? ''}`
 
   function toggleApplicantRow(applicantId: string) {
     setSelectedApplicantIds((prev) => {
@@ -211,12 +214,18 @@ export function AdmissionPage() {
     deadlineDate: string
     maxApplicants: string
     lateFeeApplied: string
+    publicSignupEnabled: boolean
+    publicSignupRequireFayda: boolean
+    publicSignupAllowedTypes: string
   }) {
     await updateAdmissionSettings({
       registrationStatus: settings.registrationStatus,
       deadlineDate: settings.deadlineDate,
       maxApplicants: Number(settings.maxApplicants) || 5000,
       lateFeeApplied: settings.lateFeeApplied === 'Yes',
+      publicSignupEnabled: settings.publicSignupEnabled,
+      publicSignupRequireFayda: settings.publicSignupRequireFayda,
+      publicSignupAllowedTypes: settings.publicSignupAllowedTypes,
     })
   }
 
@@ -364,17 +373,20 @@ export function AdmissionPage() {
           trend: isEnrolled ? 'up' : 'flat',
           tone: isEnrolled ? 'success' : 'primary',
           helper: admissionApplication.preferredProgram || 'Select preferred program',
-          sparkline: [1, 2, 3, isEnrolled ? 5 : 3],
         },
         {
           id: 'admission-my-docs',
           label: 'Documents Uploaded',
           value: `${uploadedCount}/${requiredAdmissionDocuments.length}`,
           delta: `${admissionDocumentsData.filter((d) => d.applicantId === admissionApplication.applicantId && d.status === 'Verified').length} verified`,
-          trend: uploadedCount >= requiredAdmissionDocuments.length ? 'up' : 'flat',
+          trend: uploadedCount >= requiredAdmissionDocuments.length ? 'up' : 'attention',
           tone: 'purple',
           helper: 'Required admission dossier files',
-          sparkline: [1, 2, Math.max(1, uploadedCount), requiredAdmissionDocuments.length],
+          progress: {
+            current: uploadedCount,
+            max: Math.max(requiredAdmissionDocuments.length, 1),
+            label: `${uploadedCount}/${requiredAdmissionDocuments.length}`,
+          },
         },
         {
           id: 'admission-window',
@@ -384,7 +396,6 @@ export function AdmissionPage() {
           trend: 'flat',
           tone: 'success',
           helper: admissionSettingsData?.maxApplicants ? `Quota ${admissionSettingsData.maxApplicants} seats` : 'Current admission cycle',
-          sparkline: [3, 3, 4, 4],
         },
       ]
     }
@@ -399,7 +410,7 @@ export function AdmissionPage() {
         trend: admissionApplicationsData.length > 0 ? 'up' : 'flat',
         tone: 'primary',
         helper: 'Submitted and draft intake records',
-        sparkline: [1, 2, Math.max(2, admissionApplicationsData.length), Math.max(2, admissionApplicationsData.length + 1)],
+        targetTab: 'queue',
       },
       {
         id: 'admission-enrolled',
@@ -409,17 +420,31 @@ export function AdmissionPage() {
         trend: enrolledCount > 0 ? 'up' : 'flat',
         tone: 'success',
         helper: 'Matriculated into student directory',
-        sparkline: [1, 2, Math.max(2, enrolledCount), Math.max(2, enrolledCount + 1)],
+        progress: admissionApplicationsData.length > 0
+          ? {
+              current: enrolledCount,
+              max: admissionApplicationsData.length,
+              label: `${enrolledCount}/${admissionApplicationsData.length} enrolled`,
+            }
+          : undefined,
+        targetTab: 'queue',
       },
       {
         id: 'admission-docs-verified',
         label: 'Verified Documents',
         value: `${verifiedDocs}/${admissionDocumentsData.length || 0}`,
         delta: admissionSettingsData?.registrationStatus || 'Open',
-        trend: verifiedDocs > 0 ? 'up' : 'flat',
+        trend: verifiedDocs > 0 ? 'up' : 'attention',
         tone: 'purple',
         helper: 'Applicant file verification progress',
-        sparkline: [1, 2, Math.max(2, verifiedDocs), Math.max(2, admissionDocumentsData.length)],
+        progress: admissionDocumentsData.length > 0
+          ? {
+              current: verifiedDocs,
+              max: admissionDocumentsData.length,
+              label: `${verifiedDocs}/${admissionDocumentsData.length} verified`,
+            }
+          : undefined,
+        targetTab: 'docs',
       },
     ]
   }, [
@@ -437,7 +462,15 @@ export function AdmissionPage() {
     <div className="view-stack" ref={ref} tabIndex={-1}>
       <section className="telemetry-kpi-grid" aria-label="Admissions telemetry metrics">
         {admissionKpiMetrics.map((metric) => (
-          <SparklineKpiCard key={metric.id} metric={metric} />
+          <SparklineKpiCard
+            key={metric.id}
+            metric={metric}
+            onDrillDown={
+              canStaffReview(role) && metric.targetTab && metric.targetTab !== activeSubView
+                ? () => setSearchParams({ tab: metric.targetTab! })
+                : undefined
+            }
+          />
         ))}
       </section>
       {!apiConnected && (
@@ -715,31 +748,8 @@ export function AdmissionPage() {
               </div>
             )}
 
-            <DataTable
-              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID', 'Action']}
-              rows={registrarQueueRows}
-              selectable={true}
-              selectedRowIds={selectedApplicantIds}
-              onToggleRow={toggleApplicantRow}
-              onToggleAllRows={toggleAllApplicantRows}
-              onRowClick={(row) => {
-                const id = String(row[0])
-                setSelectedApplicantId(id)
-                selectAdmissionApplicant(id)
-                setIsDetailOpen(true)
-              }}
-              onRowDoubleClick={(row) => {
-                const id = String(row[0])
-                setSelectedApplicantId(id)
-                selectAdmissionApplicant(id)
-                setIsDetailOpen(true)
-              }}
-              activeRowId={activeApplicantId}
-              emptyMessage="No submitted applications match the selected criteria."
-            />
-
             {registrarQueueRows.length > 0 && (
-              <div className="admission-filter-bar mt-4 mb-3" style={{ background: 'var(--surface-raised)', border: '1px solid var(--border)' }}>
+              <div className="admission-filter-bar mt-3 mb-3" style={{ background: 'var(--surface-raised)', border: '1px solid var(--border)' }}>
                 <div className="flex items-center gap-2">
                   <Eye size={16} className="text-primary" />
                   <span className="text-xs font-semibold text-muted uppercase tracking-wider">
@@ -751,20 +761,19 @@ export function AdmissionPage() {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2" style={{ minWidth: 260 }}>
-                  <Select
+                <div className="flex items-center gap-2">
+                  <SearchableRecordPicker
                     label="Selected applicant"
                     value={activeApplicantId}
-                    onChange={(event) => {
-                      setSelectedApplicantId(event.target.value)
-                      selectAdmissionApplicant(event.target.value)
+                    searchPlaceholder="Type applicant ID or name..."
+                    onChange={(val) => {
+                      setSelectedApplicantId(val)
+                      selectAdmissionApplicant(val)
                       setIsDetailOpen(true)
                     }}
-                    options={admissionApplicationsData.length > 0 ? admissionApplicationsData.map((app) => app.applicantId) : registrarQueueRows.map((row) => String(row[0]))}
-                    getOptionLabel={(option) => {
-                      const app = admissionApplicationsData.find((item) => item.applicantId === option)
-                      return app ? `${app.applicantId} — ${app.fullName}` : option
-                    }}
+                    options={(admissionApplicationsData.length > 0
+                      ? admissionApplicationsData.map((app) => ({ value: app.applicantId, label: `${app.applicantId} — ${app.fullName}` }))
+                      : registrarQueueRows.map((row) => ({ value: String(row[0]), label: String(row[0]) })))}
                   />
                 </div>
               </div>
@@ -963,7 +972,12 @@ export function AdmissionPage() {
                   </div>
                   <div className="dossier-item">
                     <span>National ID / Fayda</span>
-                    <strong>{selectedStaffApplication.nationalId || '—'}</strong>
+                    <strong>
+                      {selectedStaffApplication.nationalId || '—'}{' '}
+                      <span className={selectedStaffApplication.faydaVerified ? 'status-pill good' : 'status-pill'}>
+                        {selectedStaffApplication.faydaVerified ? 'Fayda OTP Verified' : 'Unverified'}
+                      </span>
+                    </strong>
                   </div>
                   <div className="dossier-item">
                     <span>Phone Number</span>
@@ -1009,6 +1023,29 @@ export function AdmissionPage() {
                 </div>
               </div>
             )}
+
+            <DataTable
+              headers={['Applicant ID', 'Name', 'Program', 'Score', 'Documents', 'Status', 'Student ID', 'Action']}
+              rows={registrarQueueRows}
+              selectable={true}
+              selectedRowIds={selectedApplicantIds}
+              onToggleRow={toggleApplicantRow}
+              onToggleAllRows={toggleAllApplicantRows}
+              onRowClick={(row) => {
+                const id = String(row[0])
+                setSelectedApplicantId(id)
+                selectAdmissionApplicant(id)
+                setIsDetailOpen(true)
+              }}
+              onRowDoubleClick={(row) => {
+                const id = String(row[0])
+                setSelectedApplicantId(id)
+                selectAdmissionApplicant(id)
+                setIsDetailOpen(true)
+              }}
+              activeRowId={activeApplicantId}
+              emptyMessage="No submitted applications match the selected criteria."
+            />
           </section>
           <section className="panel">
             <div className="section-head">
@@ -1194,6 +1231,14 @@ function EnrolledAdmissionDossier({
             <strong>{studentProfile.department || 'Enrolled Department'}</strong>
           </div>
           <div>
+            <span>Placement Stage</span>
+            <strong>
+              {studentProfile.department && studentProfile.department !== 'Freshman' && studentProfile.department !== 'Placement pending'
+                ? `Placed (${studentProfile.department})`
+                : 'Awaiting Department Placement'}
+            </strong>
+          </div>
+          <div>
             <span>Program</span>
             <strong>{program}</strong>
           </div>
@@ -1203,7 +1248,10 @@ function EnrolledAdmissionDossier({
           </div>
           <div>
             <span>National / Fayda ID</span>
-            <strong>{nationalId}</strong>
+            <strong>
+              {nationalId}{' '}
+              {admissionApplication.faydaVerified && <span className="status-pill good">Fayda Verified</span>}
+            </strong>
           </div>
           <div>
             <span>Grade 12 Score</span>
@@ -1212,6 +1260,14 @@ function EnrolledAdmissionDossier({
         </div>
 
         <div className="button-row">
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<ExternalLink size={16} />}
+            onClick={() => navigate('/placement?tab=ranking')}
+          >
+            Department Placement & Ranking
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -1297,9 +1353,39 @@ function StudentAdmissionWizard({
   onUpload: (document: string, file: File) => Promise<boolean>
   onDownload: (document: string) => Promise<boolean>
 }) {
+  const { sendFaydaOTP, verifyFaydaOTP, faydaStatusData, admissionSettingsData } = usePortal()
   const [draftApplication, setDraftApplication] = useState(admissionApplication)
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({})
   const [uploadError, setUploadError] = useState('')
+  const [faydaChannel, setFaydaChannel] = useState<'sms' | 'email'>('sms')
+  const [faydaOtpCode, setFaydaOtpCode] = useState('')
+  const [faydaDemoHint, setFaydaDemoHint] = useState('')
+  const [faydaHintTarget, setFaydaHintTarget] = useState('')
+
+  const isFaydaVerifiedForCurrentId = Boolean(
+    (admissionApplication.faydaVerified && admissionApplication.nationalId === draftApplication.nationalId.trim().toUpperCase())
+    || (faydaStatusData?.verified && faydaStatusData.nationalId === draftApplication.nationalId.trim().toUpperCase()),
+  )
+
+  async function handleSendFaydaOtp() {
+    const nat = draftApplication.nationalId.trim().toUpperCase()
+    if (!nat) return
+    const resp = await sendFaydaOTP(nat, faydaChannel, faydaChannel === 'email' ? draftApplication.email : draftApplication.phone)
+    if (resp) {
+      setFaydaHintTarget(resp.destinationHint)
+      setFaydaDemoHint(resp.demoOtp || '')
+    }
+  }
+
+  async function handleVerifyFaydaOtp() {
+    const nat = draftApplication.nationalId.trim().toUpperCase()
+    if (!nat || !faydaOtpCode.trim()) return
+    const status = await verifyFaydaOTP(nat, faydaOtpCode.trim())
+    if (status?.verified) {
+      setFaydaOtpCode('')
+      setFaydaDemoHint('')
+    }
+  }
 
   function updateDraft(field: keyof AdmissionApplication, value: string) {
     setDraftApplication((prev) => ({ ...prev, [field]: value }))
@@ -1378,6 +1464,66 @@ function StudentAdmissionWizard({
               options={['Regular undergraduate', 'Extension', 'Distance', 'Transfer', 'Postgraduate']}
               required
             />
+          </div>
+
+          <div className="mt-5 p-4 border rounded-lg bg-surface" aria-label="Fayda ID OTP Verification">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <strong className="text-sm flex items-center gap-1.5">
+                  <ShieldCheck size={16} /> Fayda National ID OTP Verification (eKYC)
+                </strong>
+                <p className="text-xs text-muted mt-0.5">
+                  {admissionSettingsData?.publicSignupRequireFayda
+                    ? 'Required before submission: Verify your Ethiopian Fayda FAN/FIN via one-time passcode.'
+                    : 'Verify your Ethiopian Fayda FAN/FIN via one-time passcode before review.'}
+                </p>
+              </div>
+              <span className={isFaydaVerifiedForCurrentId ? 'status-pill good' : 'status-pill'}>
+                {isFaydaVerifiedForCurrentId ? 'Fayda Verified' : 'OTP Not Verified'}
+              </span>
+            </div>
+            {!isFaydaVerifiedForCurrentId && (
+              <div className="flex flex-wrap items-end gap-2">
+                <Select
+                  label="OTP Channel"
+                  value={faydaChannel}
+                  onChange={(e) => setFaydaChannel(e.target.value === 'email' ? 'email' : 'sms')}
+                  options={['sms', 'email']}
+                  getOptionLabel={(opt) => (opt === 'email' ? 'Email address' : 'SMS to phone')}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleSendFaydaOtp()}
+                  disabled={loading || draftApplication.nationalId.trim().length < 6}
+                >
+                  Send Fayda OTP
+                </Button>
+                <Input
+                  label="6-digit OTP"
+                  placeholder="123456"
+                  maxLength={6}
+                  value={faydaOtpCode}
+                  onChange={(e) => setFaydaOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleVerifyFaydaOtp()}
+                  disabled={loading || faydaOtpCode.trim().length !== 6}
+                >
+                  Verify Fayda OTP
+                </Button>
+              </div>
+            )}
+            {faydaHintTarget && !isFaydaVerifiedForCurrentId && (
+              <p className="text-xs text-muted mt-2">
+                OTP sent to <strong>{faydaHintTarget}</strong>.
+                {faydaDemoHint ? ` Sandbox preview OTP: ${faydaDemoHint}` : ''}
+              </p>
+            )}
           </div>
           <div className="button-row mt-6">
             <Button variant="secondary" onClick={() => void persistDraft()} loading={loading}>
@@ -1514,6 +1660,9 @@ function RegistrationConfigForm({
     deadlineDate: string
     maxApplicants: number
     lateFeeApplied: boolean
+    publicSignupEnabled?: boolean
+    publicSignupRequireFayda?: boolean
+    publicSignupAllowedTypes?: string
   } | null
   loading: boolean
   onSave: (settings: {
@@ -1521,12 +1670,26 @@ function RegistrationConfigForm({
     deadlineDate: string
     maxApplicants: string
     lateFeeApplied: string
+    publicSignupEnabled: boolean
+    publicSignupRequireFayda: boolean
+    publicSignupAllowedTypes: string
   }) => Promise<void>
 }) {
   const [registrationStatus, setRegistrationStatus] = useState(initialSettings?.registrationStatus ?? 'Open')
   const [deadlineDate, setDeadlineDate] = useState(initialSettings?.deadlineDate ?? '2026-08-15')
   const [maxApplicants, setMaxApplicants] = useState(String(initialSettings?.maxApplicants ?? 5000))
   const [lateFeeApplied, setLateFeeApplied] = useState(initialSettings?.lateFeeApplied ? 'Yes' : 'No')
+  const [publicSignupEnabled, setPublicSignupEnabled] = useState(initialSettings?.publicSignupEnabled ?? true)
+  const [publicSignupRequireFayda, setPublicSignupRequireFayda] = useState(initialSettings?.publicSignupRequireFayda ?? false)
+  const [allowedTracks, setAllowedTracks] = useState<string[]>(() => parseAllowedTracks(initialSettings?.publicSignupAllowedTypes))
+  const [trackError, setTrackError] = useState('')
+
+  function toggleTrack(track: string) {
+    setTrackError('')
+    setAllowedTracks((prev) => (
+      prev.includes(track) ? prev.filter((item) => item !== track) : [...prev, track]
+    ))
+  }
 
   return (
     <section className="panel">
@@ -1547,11 +1710,43 @@ function RegistrationConfigForm({
           onChange={(event) => setLateFeeApplied(event.target.value)}
         />
       </div>
+
+      <div className="mt-6 pt-5 border-t">
+        <PanelTitle icon={ShieldCheck} title="Public Signup Section" />
+        <p className="text-xs text-muted mt-1">
+          Configure external applicant self-registration on <code>/apply</code> and identity verification enforcement.
+        </p>
+        <PublicSignupSettingsFields
+          publicSignupEnabled={publicSignupEnabled}
+          onPublicSignupEnabledChange={setPublicSignupEnabled}
+          publicSignupRequireFayda={publicSignupRequireFayda}
+          onPublicSignupRequireFaydaChange={setPublicSignupRequireFayda}
+          allowedTracks={allowedTracks}
+          onToggleTrack={toggleTrack}
+          disabled={loading}
+        />
+        {trackError && <p className="field-error mt-2">{trackError}</p>}
+      </div>
+
       <div className="review-actions">
         <Button
           variant="primary"
           icon={<Save size={18} />}
-          onClick={() => void onSave({ registrationStatus, deadlineDate, maxApplicants, lateFeeApplied })}
+          onClick={() => {
+            if (allowedTracks.length === 0) {
+              setTrackError('Select at least one allowed public application track.')
+              return
+            }
+            void onSave({
+              registrationStatus,
+              deadlineDate,
+              maxApplicants,
+              lateFeeApplied,
+              publicSignupEnabled,
+              publicSignupRequireFayda,
+              publicSignupAllowedTypes: allowedTracks.join(','),
+            })
+          }}
           loading={loading}
         >
           Save settings

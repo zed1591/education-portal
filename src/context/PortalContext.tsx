@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from 'react'
 import type {
   AcademicUnit,
   AcademicYear,
@@ -20,6 +20,12 @@ import type {
   IssuedDocument,
   TranscriptRequest,
   PaymentTransaction,
+  FaydaOTPStatus,
+  FinanceSettings,
+  OfficeClearanceItem,
+  PublicRegisterApplicantRequest,
+  PublicSignupSettingsUpdate,
+  SecurityEvent,
 } from '../types'
 import type { ToastMessage, ToastType } from '../components/ui/Toast'
 import {
@@ -48,9 +54,9 @@ import {
   type ApiInstructorAccountRequest,
   type ApiIssuedDocument,
   type ApiNotification,
+  type ApiPlacementApplication,
   type ApiPlacementRanking,
   type ApiOwnProfileUpdateRequest,
-  type ApiPublicPortalContent,
   type ApiStaffRecord,
   type ApiStudentProfile,
   type ApiStudentIDCard,
@@ -61,41 +67,121 @@ import {
   type ApiUser,
 } from '../lib/api/client'
 import { PortalContext } from './portalContext'
-import { downloadBlob, downloadTextFile } from '../lib/utils'
-import {
-  ACTIVITY_HEARTBEAT_MS,
-  IDLE_TIMEOUT_MS,
-  SESSION_ACTIVE_STORAGE_KEY,
-  clearSessionLifecycleStorage,
-  hasStoredActiveSession,
-  isIdleExpired,
-  markSessionActivity,
-  readLastActivityTimestamp,
-  shouldSlidingRefresh,
-} from './sessionLifecycle'
+import { AuthProvider } from './AuthContext'
+import { useAuth } from './useAuth'
+import { subscribeNotificationStream } from '../lib/realtime'
+import { downloadBlob, downloadTextFile, formatAuditTimestamp } from '../lib/utils'
 
-const legacyTokenStorageKey = 'mudayhub.accessToken'
 const emptyData = createEmptyPortalData()
 
 export function PortalProvider({ children }: { children: ReactNode }) {
-  const [role, setRole] = useState<Role>('Student')
-  const [currentUser, setCurrentUser] = useState<ApiUser | null>(null)
-  const [isSignedIn, setIsSignedIn] = useState(false)
   const [apiConnected, setApiConnected] = useState(false)
-  const [requiresPasswordChange, setRequiresPasswordChange] = useState(false)
-  const [accessToken, setAccessToken] = useState<string | null>(null)
-  const accessTokenRef = useRef<string | null>(null)
-  const didInitLifecycleRef = useRef(false)
-  const lastSlidingRefreshRef = useRef<number>(0)
-  const lastActivityWriteRef = useRef<number>(0)
-
-  useEffect(() => {
-    accessTokenRef.current = accessToken
-  }, [accessToken])
   const [notice, setNotice] = useState('Sign in to access university records.')
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const onLoadingRef = useRef<(nextLoading: boolean) => void>(() => {})
+  const onSessionRestoredRef = useRef<((user: ApiUser, token: string) => Promise<void>) | null>(null)
+  const onSessionEndedRef = useRef<(() => void) | null>(null)
+
+  const handleLoading = useCallback((nextLoading: boolean) => {
+    onLoadingRef.current(nextLoading)
+  }, [])
+
+  const removeToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id))
+  }, [])
+
+  const show = useCallback((message: string, type: ToastType = 'info') => {
+    setNotice(message)
+    const id = Math.random().toString(36).substring(2, 9)
+    setToasts((prev) => [...prev, { id, message, type }])
+  }, [])
+
+  const handleSessionRestored = useCallback(async (user: ApiUser, token: string) => {
+    if (onSessionRestoredRef.current) {
+      await onSessionRestoredRef.current(user, token)
+    }
+  }, [])
+
+  const handleSessionEnded = useCallback(() => {
+    onSessionEndedRef.current?.()
+  }, [])
+
+  return (
+    <AuthProvider
+      onMessage={show}
+      onNotice={setNotice}
+      onLoading={handleLoading}
+      onApiConnected={setApiConnected}
+      onSessionRestored={handleSessionRestored}
+      onSessionEnded={handleSessionEnded}
+    >
+      <PortalStateProvider
+        apiConnected={apiConnected}
+        notice={notice}
+        show={show}
+        toasts={toasts}
+        removeToast={removeToast}
+        onLoadingRef={onLoadingRef}
+        onSessionRestoredRef={onSessionRestoredRef}
+        onSessionEndedRef={onSessionEndedRef}
+      >
+        {children}
+      </PortalStateProvider>
+    </AuthProvider>
+  )
+}
+
+interface PortalStateProviderProps {
+  children: ReactNode
+  apiConnected: boolean
+  notice: string
+  show: (message: string, type?: ToastType) => void
+  toasts: ToastMessage[]
+  removeToast: (id: string) => void
+  onLoadingRef: MutableRefObject<(nextLoading: boolean) => void>
+  onSessionRestoredRef: MutableRefObject<((user: ApiUser, token: string) => Promise<void>) | null>
+  onSessionEndedRef: MutableRefObject<(() => void) | null>
+}
+
+function PortalStateProvider({
+  children,
+  apiConnected,
+  notice,
+  show,
+  toasts,
+  removeToast,
+  onLoadingRef,
+  onSessionRestoredRef,
+  onSessionEndedRef,
+}: PortalStateProviderProps) {
+  const [loading, setLoading] = useState(false)
+  const {
+    role,
+    setRole,
+    currentUser,
+    setCurrentUser,
+    isSignedIn,
+    sessionRestoring,
+    accessToken,
+    requiresPasswordChange,
+    mfaChallengeRequired,
+    setRequiresPasswordChange,
+    clearMfaChallenge,
+    signIn,
+    establishSession,
+    signOut,
+    refreshAccessToken,
+  } = useAuth()
+
+  useEffect(() => {
+    onLoadingRef.current = setLoading
+  }, [onLoadingRef])
+
   const [capacityPublished, setCapacityPublished] = useState(emptyData.capacityPublished)
   const [applicationSubmitted, setApplicationSubmitted] = useState(emptyData.applicationSubmitted)
+  const [placementSubmitted, setPlacementSubmitted] = useState(emptyData.placementSubmitted)
+  const [placementApplicationData, setPlacementApplicationData] = useState<ApiPlacementApplication | null>(emptyData.placementApplicationData)
   const [selectedDepartment, setSelectedDepartment] = useState(emptyData.selectedDepartment)
   const [financeCleared, setFinanceCleared] = useState(emptyData.financeCleared)
   const [transcriptApproved, setTranscriptApproved] = useState(emptyData.transcriptApproved)
@@ -105,7 +191,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [documentsApproved, setDocumentsApproved] = useState(emptyData.documentsApproved)
   const [applicantEnrolled, setApplicantEnrolled] = useState(emptyData.applicantEnrolled)
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
   const [academicUnitsData, setAcademicUnitsData] = useState<AcademicUnit[]>(emptyData.academicUnitsData)
   const [academicYearsData, setAcademicYearsData] = useState<AcademicYear[]>(emptyData.academicYearsData)
   const [placementOptionsData, setPlacementOptionsData] = useState<PlacementOption[]>(emptyData.placementOptionsData)
@@ -125,6 +210,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   const [registrationsData, setRegistrationsData] = useState<SemesterRegistration[]>(emptyData.registrationsData)
   const [financeQueueData, setFinanceQueueData] = useState<(string | number)[][]>(emptyData.financeQueueData)
   const [clearanceRowsData, setClearanceRowsData] = useState<(string | number)[][]>(emptyData.clearanceRowsData)
+  const [officeClearancesData, setOfficeClearancesData] = useState<OfficeClearanceItem[]>(emptyData.officeClearancesData)
   const [auditLogsData, setAuditLogsData] = useState<(string | number)[][]>(emptyData.auditLogsData)
   const [systemUsersData, setSystemUsersData] = useState<(string | number)[][]>(emptyData.systemUsersData)
   const [adminUsersData, setAdminUsersData] = useState<ApiUser[]>(emptyData.adminUsersData)
@@ -136,11 +222,19 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     placementRound: string
     transcriptMode: string
     auditLogging: string
+    publicSignupEnabled?: boolean
+    publicSignupRequireFayda?: boolean
+    publicSignupAllowedTypes?: string
+    registrationStatus?: string
+    deadlineDate?: string
   } | null>(emptyData.systemSettingsData)
   const [admissionApplicationsData, setAdmissionApplicationsData] = useState<AdmissionApplication[]>(emptyData.admissionApplicationsData)
   const [admissionDocumentsData, setAdmissionDocumentsData] = useState<AdmissionDocumentRecord[]>(emptyData.admissionDocumentsData)
   const [admissionSettingsData, setAdmissionSettingsData] = useState<AdmissionSettings | null>(emptyData.admissionSettingsData)
   const [academicHistoryData, setAcademicHistoryData] = useState<(string | number)[][]>(emptyData.academicHistoryData)
+  const [securityEventsData, setSecurityEventsData] = useState<SecurityEvent[]>(emptyData.securityEventsData)
+  const [financeSettingsData, setFinanceSettingsData] = useState<FinanceSettings | null>(emptyData.financeSettingsData)
+  const [faydaStatusData, setFaydaStatusData] = useState<FaydaOTPStatus | null>(emptyData.faydaStatusData)
 
   const applyAdmissionState = useCallback((app: ApiAdmissionApplication) => {
     const normalized = toAdmissionApplication(app)
@@ -152,9 +246,12 @@ export function PortalProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const resetPortalData = useCallback((nextRole: Role = 'Student') => {
+    void nextRole
     const cleared = createEmptyPortalData(nextRole)
     setCapacityPublished(cleared.capacityPublished)
     setApplicationSubmitted(cleared.applicationSubmitted)
+    setPlacementSubmitted(cleared.placementSubmitted)
+    setPlacementApplicationData(cleared.placementApplicationData)
     setSelectedDepartment(cleared.selectedDepartment)
     setFinanceCleared(cleared.financeCleared)
     setTranscriptApproved(cleared.transcriptApproved)
@@ -182,6 +279,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setRegistrationsData(cleared.registrationsData)
     setFinanceQueueData(cleared.financeQueueData)
     setClearanceRowsData(cleared.clearanceRowsData)
+    setOfficeClearancesData(cleared.officeClearancesData)
     setAuditLogsData(cleared.auditLogsData)
     setSystemUsersData(cleared.systemUsersData)
     setAdminUsersData(cleared.adminUsersData)
@@ -193,16 +291,9 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setAdmissionDocumentsData(cleared.admissionDocumentsData)
     setAdmissionSettingsData(cleared.admissionSettingsData)
     setAcademicHistoryData(cleared.academicHistoryData)
-  }, [])
-
-  const removeToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id))
-  }, [])
-
-  const show = useCallback((message: string, type: ToastType = 'info') => {
-    setNotice(message)
-    const id = Math.random().toString(36).substring(2, 9)
-    setToasts((prev) => [...prev, { id, message, type }])
+    setSecurityEventsData(cleared.securityEventsData)
+    setFinanceSettingsData(cleared.financeSettingsData)
+    setFaydaStatusData(cleared.faydaStatusData)
   }, [])
 
   const hydrateRoleData = useCallback(async (client: ApiClient, activeRole: Role) => {
@@ -217,12 +308,74 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     setNotificationsData((notifications ?? []).map(toNotification))
 
     if (activeRole === 'Student') {
-      const [profile, placement, transcript, graduation, admission, requests, documents, history, courseResults, registrations, sections, catalog, idCards] = await Promise.all([
+      const [me, admission, faydaStatus, publicConfig] = await Promise.all([
+        client.me().catch(() => null),
+        client.studentAdmissionApplication(),
+        client.faydaStatus().catch(() => null),
+        client.publicAdmissionConfig().catch(() => null),
+      ])
+      if (me) {
+        setCurrentUser(me)
+      }
+      setFaydaStatusData(faydaStatus)
+      if (publicConfig) {
+        setAdmissionSettingsData({
+          registrationStatus: publicConfig.registrationStatus,
+          deadlineDate: publicConfig.deadlineDate,
+          maxApplicants: publicConfig.maxApplicants,
+          lateFeeApplied: false,
+          publicSignupEnabled: publicConfig.publicSignupEnabled,
+          publicSignupRequireFayda: publicConfig.publicSignupRequireFayda,
+          publicSignupAllowedTypes: publicConfig.allowedAdmissionTypes.join(','),
+        })
+      }
+      if (admission) applyAdmissionState(admission)
+
+      if (!me?.studentId) {
+        setStudentProfile({
+          studentId: '',
+          fullName: me?.fullName || admission?.fullName || '',
+          phone: admission?.phone || '',
+          email: me?.email || admission?.email || '',
+          emergencyContact: '',
+          address: '',
+          admissionType: admission?.admissionType || 'Regular undergraduate',
+          academicUnit: '',
+          department: 'Admission Pending',
+          program: admission?.preferredProgram || '',
+          yearLevel: 'Applicant',
+          academicStatus: admission?.status || 'Draft',
+          portalUsername: me?.username,
+          hasAccount: true,
+          accountStatus: me?.status || 'active',
+        })
+        setStudentProfilesData([])
+        setStudentRowsData([])
+        setApplicantsData([])
+        setSemestersData([])
+        setTranscriptSummary(emptyData.transcriptSummary)
+        setTranscriptRequestsData([])
+        setIssuedDocumentsData([])
+        setTranscriptApproved(false)
+        setPlacementSubmitted(false)
+        setPlacementApplicationData(null)
+        setSelectedDepartment('')
+        setClearanceRowsData([])
+        setFinanceCleared(false)
+        setAcademicHistoryData([])
+        setCourseResultsData([])
+        setRegistrationsData([])
+        setCourseSectionsData([])
+        setCourseCatalogData([])
+        setStudentIDCardsData([])
+        return
+      }
+
+      const [profile, placement, transcript, graduation, requests, documents, history, courseResults, registrations, sections, catalog, idCards] = await Promise.all([
         client.studentProfile(),
         client.studentPlacement(),
         client.studentTranscript(),
         client.studentGraduation(),
-        client.studentAdmissionApplication(),
         client.studentTranscriptRequests(),
         client.studentDocuments(),
         client.studentAcademicHistory(),
@@ -244,13 +397,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         String(transcript?.status ?? '').toLowerCase().includes('approved')
         || (requests ?? []).some((request) => String(request.status).toLowerCase().includes('approved')),
       )
-      setApplicationSubmitted(Boolean(placement?.application?.preferences?.length))
+      const hasPlacementApp = Boolean(placement?.application?.preferences?.length)
+      setPlacementSubmitted(hasPlacementApp)
+      setPlacementApplicationData(hasPlacementApp ? placement.application : null)
       setSelectedDepartment(placement?.application?.preferences?.[0] ?? profile?.department ?? '')
       setClearanceRowsData(toClearanceRows(graduation))
       setFinanceCleared((graduation?.clearance ?? []).some((item) => (
         item.office === 'Finance' && String(item.status).toLowerCase().includes('cleared')
       )))
-      if (admission) applyAdmissionState(admission)
       setAcademicHistoryData(toHistoryRows(history ?? []))
       setCourseResultsData((courseResults ?? []).map(toCourseResult))
       setRegistrationsData((registrations ?? []).map(toSemesterRegistration))
@@ -260,12 +414,13 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
 
     if (activeRole === 'Registrar Manager') {
-      const [studentProfiles, staffRecords, requests, issuedDocuments, clearances, rankings, applications, documents, settings, courses, sections, instructors, courseResults, registrations, idRequests] = await Promise.all([
+      const [studentProfiles, staffRecords, requests, issuedDocuments, clearances, officeClearances, rankings, applications, documents, settings, courses, sections, instructors, courseResults, registrations, idRequests] = await Promise.all([
         client.registrarStudents(),
         client.registrarStaff(),
         client.transcriptRequests(),
         client.issuedDocuments(),
         client.financeClearance(),
+        client.officeClearances().catch(() => [] as OfficeClearanceItem[]),
         client.departmentApplicants(),
         client.admissionApplications(),
         client.admissionDocumentQueue(),
@@ -284,6 +439,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setIssuedDocumentsData(issuedDocuments.map(toIssuedDocument))
       setTranscriptApproved(requests.some((request) => String(request.status).toLowerCase().includes('approved')))
       setFinanceQueueData((clearances ?? []).map(toFinanceRow))
+      setOfficeClearancesData(officeClearances ?? [])
       setFinanceCleared((clearances ?? []).some((item) => String(item.status).toLowerCase().includes('cleared')))
       setApplicantsData((rankings ?? []).map(toApplicant))
       setAdmissionApplicationsData((applications ?? []).map(toAdmissionApplication))
@@ -331,13 +487,14 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
 
     if (activeRole === 'Records Officer') {
-      const [studentProfiles, requests, issuedDocuments, courseResults, registrations, clearances, idRequests] = await Promise.all([
+      const [studentProfiles, requests, issuedDocuments, courseResults, registrations, clearances, officeClearances, idRequests] = await Promise.all([
         client.registrarStudents(),
         client.transcriptRequests(),
         client.issuedDocuments(),
         client.courseResults(),
         client.registrations(),
         client.financeClearance(),
+        client.officeClearances().catch(() => [] as OfficeClearanceItem[]),
         client.registrarStudentIDRequests().catch(() => [] as ApiStudentIDCard[]),
       ])
       setStudentProfilesData(studentProfiles)
@@ -348,12 +505,13 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setCourseResultsData(courseResults.map(toCourseResult))
       setRegistrationsData(registrations.map(toSemesterRegistration))
       setFinanceQueueData(clearances.map(toFinanceRow))
+      setOfficeClearancesData(officeClearances ?? [])
       setFinanceCleared(clearances.some((item) => String(item.status).toLowerCase().includes('cleared')))
       setStudentIDRequestsData((idRequests ?? []).map(toStudentIDCard))
     }
 
     if (activeRole === 'Department Head') {
-      const [rankings, options, studentProfiles, courses, sections, instructors, courseResults, registrations] = await Promise.all([
+      const [rankings, options, studentProfiles, courses, sections, instructors, courseResults, registrations, officeClearances] = await Promise.all([
         client.departmentApplicants(),
         client.departmentCapacity(),
         client.academicStudents(),
@@ -362,6 +520,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         client.instructors(),
         client.courseResults(),
         client.registrations(),
+        client.officeClearances().catch(() => [] as OfficeClearanceItem[]),
       ])
       setApplicantsData((rankings ?? []).map(toApplicant))
       setPlacementOptionsData(options)
@@ -372,6 +531,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setStaffRowsData(instructors.map(toInstructorStaffRow))
       setCourseResultsData(courseResults.map(toCourseResult))
       setRegistrationsData(registrations.map(toSemesterRegistration))
+      setOfficeClearancesData(officeClearances ?? [])
     }
 
     if (activeRole === 'Instructor') {
@@ -384,19 +544,26 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
 
     if (activeRole === 'Finance Officer') {
-      const clearances = await client.financeClearance()
+      const [clearances, officeClearances, finSettings] = await Promise.all([
+        client.financeClearance(),
+        client.officeClearances().catch(() => [] as OfficeClearanceItem[]),
+        client.financeSettings().catch(() => null),
+      ])
       setFinanceQueueData(clearances.map(toFinanceRow))
+      setOfficeClearancesData(officeClearances ?? [])
       setFinanceCleared(clearances.some((item) => String(item.status).toLowerCase().includes('cleared')))
+      setFinanceSettingsData(finSettings)
     }
 
     if (activeRole === 'Admin') {
-      const [users, logs, permissions, accountRequests, settings, years] = await Promise.all([
+      const [users, logs, permissions, accountRequests, settings, years, secEvents] = await Promise.all([
         client.adminUsers(),
         client.auditLogs(),
         client.rolePermissions(),
         client.accountRequests(),
         client.adminSettings(),
         client.academicYears(),
+        client.securityEvents().catch(() => [] as SecurityEvent[]),
       ])
       setAdminUsersData(users)
       setSystemUsersData(users.map(toSystemUserRow))
@@ -405,111 +572,18 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setAccountRequestsData(accountRequests.map(toAccountRequest))
       setSystemSettingsData(settings)
       setAcademicYearsData(years)
+      setSecurityEventsData(secEvents.map(toSecurityEvent))
     }
-  }, [applyAdmissionState])
+  }, [applyAdmissionState, setCurrentUser])
 
-  const restoreSession = useCallback(async (legacyToken?: string) => {
-    setLoading(true)
-    try {
-      const anonymousClient = createApiClient(() => null)
-      const session = legacyToken
-        ? {
-            accessToken: legacyToken,
-            user: await createApiClient(() => legacyToken).me(),
-          }
-        : await anonymousClient.refreshSession()
-      setAccessToken(session.accessToken)
-      setCurrentUser(session.user)
-      setRole(session.user.role)
-      setRequiresPasswordChange(session.user.mustChangePassword)
-      if (session.user.mustChangePassword) {
-        show('Please change your temporary password to continue.', 'warning')
-      }
-      await hydrateRoleData(createApiClient(() => session.accessToken), session.user.role)
-      lastSlidingRefreshRef.current = Date.now()
-      markSessionActivity(Date.now())
-      setApiConnected(true)
-      setIsSignedIn(true)
-      setNotice('Connected to live university records.')
-    } catch {
-      clearSessionLifecycleStorage()
-      window.localStorage.removeItem(legacyTokenStorageKey)
-      setApiConnected(false)
-      setAccessToken(null)
-      setCurrentUser(null)
-      setIsSignedIn(false)
-      setRequiresPasswordChange(false)
-      setNotice('Sign in required.')
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    onSessionRestoredRef.current = async (user, token) => {
+      await hydrateRoleData(createApiClient(() => token), user.role)
     }
-  }, [hydrateRoleData, show])
-
-  const endAuthenticatedSession = useCallback((message: string, navigateToLogin: boolean, showToast = true) => {
-    const token = accessTokenRef.current
-    clearSessionLifecycleStorage()
-    window.localStorage.removeItem(legacyTokenStorageKey)
-    void createApiClient(() => token).logout().catch(() => undefined)
-    setIsSignedIn(false)
-    setAccessToken(null)
-    setCurrentUser(null)
-    setApiConnected(false)
-    setRequiresPasswordChange(false)
-    resetPortalData('Student')
-    if (navigateToLogin && window.location.pathname !== '/login') {
-      window.history.replaceState(null, '', '/login')
-      window.dispatchEvent(new PopStateEvent('popstate'))
+    onSessionEndedRef.current = () => {
+      resetPortalData('Student')
     }
-    setNotice(message)
-    if (showToast) {
-      show(message, 'warning')
-    }
-  }, [resetPortalData, show])
-
-  const signIn = useCallback(async (username: string, password: string) => {
-    setLoading(true)
-    try {
-      const loginClient = createApiClient(() => null)
-      const session = await loginClient.login(username.trim(), password)
-      window.localStorage.removeItem(legacyTokenStorageKey)
-      setAccessToken(session.accessToken)
-      setCurrentUser(session.user)
-      setRole(session.user.role)
-      
-      // Check if user must change password
-      if (session.user.mustChangePassword) {
-        setRequiresPasswordChange(true)
-        show('Please change your temporary password to continue.', 'warning')
-      } else {
-        setRequiresPasswordChange(false)
-      }
-
-      const authedClient = createApiClient(() => session.accessToken)
-      await hydrateRoleData(authedClient, session.user.role)
-      lastSlidingRefreshRef.current = Date.now()
-      markSessionActivity(Date.now())
-      setApiConnected(true)
-      setIsSignedIn(true)
-      show('Signed in successfully.', 'success')
-      return true
-    } catch {
-      clearSessionLifecycleStorage()
-      window.localStorage.removeItem(legacyTokenStorageKey)
-      setAccessToken(null)
-      setCurrentUser(null)
-      setApiConnected(false)
-      setIsSignedIn(false)
-      setRequiresPasswordChange(false)
-      show('Invalid credentials or API unavailable.', 'error')
-      return false
-    } finally {
-      setLoading(false)
-    }
-  }, [hydrateRoleData, show])
-
-  const signOut = useCallback(() => {
-    endAuthenticatedSession('Session ended.', true, true)
-  }, [endAuthenticatedSession])
+  }, [hydrateRoleData, onSessionEndedRef, onSessionRestoredRef, resetPortalData])
 
   const updateStudentRecord = useCallback(async (profile: StudentProfile) => {
     setLoading(true)
@@ -647,42 +721,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, show])
 
-  const updatePublicPortalContent = useCallback(async (payload: ApiPublicPortalContent) => {
-    if (!accessToken) {
-      show('Sign in as Registrar Manager to update public portal content.', 'warning')
-      return null
-    }
-    setLoading(true)
-    try {
-      const updated = await createApiClient(() => accessToken).updatePublicContent(payload)
-      show('Public portal content saved.', 'success')
-      return updated
-    } catch (error) {
-      show(error instanceof ApiError ? error.message : 'Unable to save public portal content.', 'error')
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }, [accessToken, show])
-
-  const uploadPublicPortalMedia = useCallback(async (file: File) => {
-    if (!accessToken) {
-      show('Sign in as Registrar Manager to upload media files.', 'warning')
-      return null
-    }
-    setLoading(true)
-    try {
-      const res = await createApiClient(() => accessToken).uploadPublicMedia(file)
-      show(`Uploaded ${file.name}.`, 'success')
-      return res.url
-    } catch (error) {
-      show(error instanceof ApiError ? error.message : 'Unable to upload media file.', 'error')
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }, [accessToken, show])
-
   const createAcademicYear = useCallback(async (request: ApiCreateAcademicYearRequest) => {
     if (!accessToken) {
       show('Sign in is required before creating academic years.', 'warning')
@@ -755,6 +793,23 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     await hydrateRoleData(client, role)
   }, [accessToken, hydrateRoleData, role])
 
+  const refreshAuditLogs = useCallback(async () => {
+    if (!accessToken || role !== 'Admin') return
+    try {
+      const client = createApiClient(() => accessToken)
+      const [logs, secEvents] = await Promise.all([
+        client.auditLogs(),
+        client.securityEvents().catch(() => null),
+      ])
+      setAuditLogsData(logs.map(toAuditRow))
+      if (secEvents) {
+        setSecurityEventsData(secEvents.map(toSecurityEvent))
+      }
+    } catch {
+      // Preserve last known audit snapshot on transient network hiccups
+    }
+  }, [accessToken, role])
+
   const updateOwnProfile = useCallback(async (request: ApiOwnProfileUpdateRequest) => {
     if (!accessToken) {
       show('Sign in is required before updating your profile.', 'warning')
@@ -767,6 +822,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       const updatedUser = await client.updateOwnProfile(request)
       setCurrentUser(updatedUser)
       setRole(updatedUser.role)
+      void refreshAuditLogs()
       show('Profile updated.', 'success')
       return true
     } catch (error) {
@@ -776,7 +832,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [accessToken, show])
+  }, [accessToken, refreshAuditLogs, setCurrentUser, setRole, show])
 
   const changeOwnPassword = useCallback(async (currentPassword: string, newPassword: string) => {
     if (!accessToken) {
@@ -803,7 +859,23 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [accessToken, hydrateRoleData, show])
+  }, [accessToken, hydrateRoleData, setCurrentUser, setRequiresPasswordChange, show])
+
+  const refreshAdminUsers = useCallback(async (client: ApiClient) => {
+    const [users, logs] = await Promise.all([
+      client.adminUsers(),
+      client.auditLogs().catch(() => null),
+    ])
+    setAdminUsersData(users)
+    setSystemUsersData(users.map(toSystemUserRow))
+    if (logs) {
+      setAuditLogsData(logs.map(toAuditRow))
+    }
+    if (role === 'Registrar Manager') {
+      setStaffRowsData((await client.registrarStaff()).map(toStaffRow))
+    }
+    return users
+  }, [role])
 
   const createUserAccount = useCallback(async (request: ApiCreateUserRequest) => {
     if (!accessToken) {
@@ -815,9 +887,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     try {
       const client = createApiClient(() => accessToken)
       const user = await client.createUser(request)
-      const users = await client.adminUsers()
-      setAdminUsersData(users)
-      setSystemUsersData(users.map(toSystemUserRow))
+      await refreshAdminUsers(client)
       show(`Initial account created for ${request.fullName}.`, 'success')
       return user
     } catch (error) {
@@ -829,7 +899,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false)
     }
-  }, [accessToken, show])
+  }, [accessToken, refreshAdminUsers, show])
 
   const createRegistrarStaffAccount = useCallback(async (request: ApiCreateUserRequest) => {
     if (!accessToken) {
@@ -958,14 +1028,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       setLoading(false)
     }
   }, [accessToken, show])
-
-  const refreshAdminUsers = useCallback(async (client: ApiClient) => {
-    const users = await client.adminUsers()
-    setAdminUsersData(users)
-    setSystemUsersData(users.map(toSystemUserRow))
-    setStaffRowsData((await client.registrarStaff()).map(toStaffRow))
-    return users
-  }, [])
 
   const updateUserAccount = useCallback(async (userID: string, request: ApiUpdateUserRequest) => {
     if (!accessToken) {
@@ -1133,7 +1195,12 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     try {
       const client = createApiClient(() => accessToken)
       await client.createPermission(request)
-      setRolePermissionsData(await client.rolePermissions())
+      const [permissions, logs] = await Promise.all([
+        client.rolePermissions(),
+        client.auditLogs().catch(() => null),
+      ])
+      setRolePermissionsData(permissions)
+      if (logs) setAuditLogsData(logs.map(toAuditRow))
       show('Permission saved and assigned.', 'success')
       return true
     } catch (error) {
@@ -1155,7 +1222,12 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     try {
       const client = createApiClient(() => accessToken)
       await client.assignPermission(nextRole, code)
-      setRolePermissionsData(await client.rolePermissions())
+      const [permissions, logs] = await Promise.all([
+        client.rolePermissions(),
+        client.auditLogs().catch(() => null),
+      ])
+      setRolePermissionsData(permissions)
+      if (logs) setAuditLogsData(logs.map(toAuditRow))
       show('Permission assigned.', 'success')
       return true
     } catch (error) {
@@ -1193,15 +1265,17 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, show])
 
-  const submitPlacementApplication = useCallback(async (firstChoice?: string) => {
+  const submitPlacementApplication = useCallback(async (firstChoice?: string, secondChoice?: string) => {
     const chosenProgram = firstChoice ?? selectedDepartment
+    const chosenSecond = secondChoice && secondChoice !== chosenProgram ? secondChoice : ''
     setSelectedDepartment(chosenProgram)
 
+    const orderedChoices = [chosenProgram, chosenSecond].filter(Boolean)
     const preferences = [
-      chosenProgram,
+      ...orderedChoices,
       ...placementOptionsData
         .map((item) => item.program)
-        .filter((program) => program !== chosenProgram),
+        .filter((program) => !orderedChoices.includes(program)),
     ].slice(0, 3)
 
     if (!apiConnected || !accessToken) {
@@ -1211,9 +1285,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
     try {
       const client = createApiClient(() => accessToken)
-      await client.applyForPlacement(preferences)
+      const savedApplication = await client.applyForPlacement(preferences)
+      setPlacementApplicationData(savedApplication)
+      setPlacementSubmitted(true)
       await hydrateRoleData(client, role)
-      setApplicationSubmitted(true)
       show(`Placement application submitted with ${chosenProgram} as first choice.`, 'success')
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Placement application could not be saved. Try again after reconnecting.', 'error')
@@ -1265,6 +1340,39 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       show('Finance clearance could not be updated. Try again after reconnecting.', 'error')
     }
   }, [accessToken, apiConnected, hydrateRoleData, role, show])
+
+  const decideOfficeClearance = useCallback(async (studentId: string, office: string, approved: boolean, reason = '') => {
+    if (!apiConnected || !accessToken) {
+      show('Sign in is required before updating office clearance.', 'warning')
+      return false
+    }
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const updated = approved
+        ? await client.approveOfficeClearance(studentId, office)
+        : await client.holdOfficeClearance(studentId, office, reason)
+      setOfficeClearancesData((prev) => {
+        const filtered = prev.filter((item) => !(item.studentId === updated.studentId && item.office === updated.office))
+        return [updated, ...filtered]
+      })
+      show(`${updated.office} clearance updated to ${updated.status}.`, 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Office clearance could not be updated.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, apiConnected, show])
+
+  const approveOfficeClearance = useCallback((studentId: string, office: string) => (
+    decideOfficeClearance(studentId, office, true)
+  ), [decideOfficeClearance])
+
+  const holdOfficeClearance = useCallback((studentId: string, office: string, reason: string) => (
+    decideOfficeClearance(studentId, office, false, reason)
+  ), [decideOfficeClearance])
 
   const approveTranscriptRequest = useCallback(async (requestId?: string) => {
     const targetRequestId = requestId ?? transcriptRequestsData[0]?.id
@@ -1804,6 +1912,41 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, show])
 
+  const updateAdminPublicSignupSettings = useCallback(async (settings: PublicSignupSettingsUpdate) => {
+    if (!accessToken) return false
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const saved = await client.updateAdminPublicSignupSettings(settings)
+      setAdmissionSettingsData(saved)
+      const refreshedSettings = await client.adminSettings().catch(() => null)
+      if (refreshedSettings) setSystemSettingsData(refreshedSettings)
+      show('Public signup settings saved.', 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Public signup settings could not be saved.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const registerPublicApplicant = useCallback(async (request: PublicRegisterApplicantRequest) => {
+    setLoading(true)
+    try {
+      const publicClient = createApiClient(() => null)
+      const session = await publicClient.publicRegisterApplicant(request)
+      await establishSession(session)
+      show('Applicant account created. Upload your required documents to submit your application.', 'success')
+      return true
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Online application registration could not be completed.', 'error')
+      return false
+    } finally {
+      setLoading(false)
+    }
+  }, [establishSession, show])
+
   const requestTranscript = useCallback(async () => {
     if (!accessToken) {
       show('Sign in is required before requesting a transcript.', 'warning')
@@ -1993,7 +2136,11 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         })
       }
       await hydrateRoleData(client, role)
-      show(`Payment of ${tx.amount.toFixed(2)} ETB via ${tx.method} recorded. Ref: ${tx.referenceCode}`, 'success')
+      if (tx.status === 'Pending Verification') {
+        show(`Payment proof of ${tx.amount.toFixed(2)} ETB via ${tx.method} submitted for Finance verification (Ref: ${tx.referenceCode}).`, 'info')
+      } else {
+        show(`Payment of ${tx.amount.toFixed(2)} ETB via ${tx.method} recorded. Ref: ${tx.referenceCode}`, 'success')
+      }
       return tx
     } catch (error) {
       show(error instanceof ApiError ? error.message : 'Payment recording failed.', 'error')
@@ -2003,144 +2150,244 @@ export function PortalProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken, hydrateRoleData, role, show])
 
-  const exportLmsRoster = useCallback(async (format: 'moodle' | 'canvas', sectionId?: string) => {
+  const verifyPaymentTransaction = useCallback(async (paymentId: string) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const tx = await client.verifyPaymentTransaction(paymentId)
+      await hydrateRoleData(client, role)
+      show(`Payment ${tx.id} (${tx.amount.toFixed(2)} ETB) verified and completed.`, 'success')
+      return tx
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not verify payment.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
+  const updateFinanceSettings = useCallback(async (settings: FinanceSettings) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const updated = await client.updateFinanceSettings(settings)
+      setFinanceSettingsData(updated)
+      show(`Finance settings saved (Student payments ${updated.paymentsEnabled ? 'enabled' : 'paused'}).`, 'success')
+      return updated
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Failed to update finance settings.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const updateStudentBillingPlan = useCallback(async (studentId: string, payload: { fundingType: string; costSharingPct: number; scholarshipPct: number; notes?: string }) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const updated = await client.updateStudentBillingPlan(studentId, payload)
+      await hydrateRoleData(client, role)
+      show(`Updated ${studentId} funding plan to ${updated.fundingType}.`, 'success')
+      return updated
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Failed to update billing plan.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
+  const sendFaydaOTP = useCallback(async (nationalId: string, channel: 'sms' | 'email' = 'sms', destination?: string) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const resp = await client.sendFaydaOTP({ nationalId, channel, destination })
+      show(`Fayda verification OTP sent to ${resp.destinationHint}.`, 'info')
+      return resp
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not send Fayda verification OTP.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, show])
+
+  const verifyFaydaOTP = useCallback(async (nationalId: string, otp: string) => {
+    if (!accessToken) return null
+    setLoading(true)
+    try {
+      const client = createApiClient(() => accessToken)
+      const status = await client.verifyFaydaOTP({ nationalId, otp })
+      setFaydaStatusData(status)
+      await hydrateRoleData(client, role)
+      show(`Fayda ID ${status.nationalId} verified via OTP.`, 'success')
+      return status
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Fayda OTP verification failed.', 'error')
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }, [accessToken, hydrateRoleData, role, show])
+
+  const runCsvExport = useCallback(async (
+    fetchCsv: (client: ApiClient) => Promise<string>,
+    filename: string,
+    successMessage: string,
+    failureMessage: string,
+  ) => {
     if (!accessToken) return false
     try {
       const client = createApiClient(() => accessToken)
-      const csv = format === 'moodle'
-        ? await client.exportMoodleRoster(sectionId)
-        : await client.exportCanvasRoster(sectionId)
-      downloadTextFile(`${format}_roster_${sectionId || 'all'}.csv`, csv, 'text/csv;charset=utf-8')
-      show(`${format === 'moodle' ? 'Moodle' : 'Canvas SIS'} roster downloaded.`, 'success')
+      const csv = await fetchCsv(client)
+      downloadTextFile(filename, csv, 'text/csv;charset=utf-8')
+      show(successMessage, 'success')
       return true
     } catch (error) {
-      show(error instanceof ApiError ? error.message : 'Failed to export LMS roster.', 'error')
+      show(error instanceof ApiError ? error.message : failureMessage, 'error')
       return false
     }
   }, [accessToken, show])
 
+  const exportLmsRoster = useCallback((format: 'moodle' | 'canvas', sectionId?: string) => (
+    runCsvExport(
+      (client) => (format === 'moodle' ? client.exportMoodleRoster(sectionId) : client.exportCanvasRoster(sectionId)),
+      `${format}_roster_${sectionId || 'all'}.csv`,
+      `${format === 'moodle' ? 'Moodle' : 'Canvas SIS'} roster downloaded.`,
+      'Failed to export LMS roster.',
+    )
+  ), [runCsvExport])
+
+  const exportStudentsCsv = useCallback(() => (
+    runCsvExport(
+      (client) => client.exportStudentsCsv(),
+      'students-export.csv',
+      'Official student directory CSV downloaded.',
+      'Failed to export student directory CSV.',
+    )
+  ), [runCsvExport])
+
+  const exportAuditLogsCsv = useCallback(() => (
+    runCsvExport(
+      (client) => client.exportAuditLogsCsv(),
+      'audit-logs-export.csv',
+      'Audit logs CSV downloaded.',
+      'Failed to export audit logs CSV.',
+    )
+  ), [runCsvExport])
+
+  const getMfaStatus = useCallback(async () => {
+    if (!accessToken) return null
+    try {
+      return await createApiClient(() => accessToken).mfaStatus()
+    } catch {
+      return null
+    }
+  }, [accessToken])
+
+  const enrollMfa = useCallback(async () => {
+    if (!accessToken) return null
+    try {
+      return await createApiClient(() => accessToken).enrollMFA()
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not start MFA enrollment.', 'error')
+      return null
+    }
+  }, [accessToken, show])
+
+  const verifyMfa = useCallback(async (code: string) => {
+    if (!accessToken) return null
+    try {
+      const status = await createApiClient(() => accessToken).verifyMFA(code)
+      show('Multi-factor authentication enabled.', 'success')
+      return status
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Invalid authenticator code.', 'error')
+      return null
+    }
+  }, [accessToken, show])
+
+  const disableMfa = useCallback(async (currentPassword: string, code: string) => {
+    if (!accessToken) return null
+    try {
+      const status = await createApiClient(() => accessToken).disableMFA(currentPassword, code)
+      show('Multi-factor authentication disabled.', 'info')
+      return status
+    } catch (error) {
+      show(error instanceof ApiError ? error.message : 'Could not disable MFA.', 'error')
+      return null
+    }
+  }, [accessToken, show])
+
   useEffect(() => {
-    if (didInitLifecycleRef.current) return
-
-    const token = window.localStorage.getItem(legacyTokenStorageKey) ?? undefined
-    const hadSession = hasStoredActiveSession() || Boolean(token)
-    const lastActivity = readLastActivityTimestamp()
-    if (hadSession && isIdleExpired(lastActivity, Date.now(), IDLE_TIMEOUT_MS)) {
-      const timer = window.setTimeout(() => {
-        didInitLifecycleRef.current = true
-        endAuthenticatedSession('Session timed out due to inactivity. Sign in again.', true, true)
-      }, 0)
-      return () => window.clearTimeout(timer)
-    }
-
-    const timer = window.setTimeout(() => {
-      didInitLifecycleRef.current = true
-      void restoreSession(token)
-    }, 0)
-
-    return () => window.clearTimeout(timer)
-  }, [endAuthenticatedSession, restoreSession])
-
-  useEffect(() => {
-    if (!isSignedIn) return
-
-    let timer = 0
-    let slidingRefreshInFlight = false
-
-    const timeoutSession = () => {
-      endAuthenticatedSession('Session timed out due to inactivity. Sign in again.', true, true)
-    }
-
-    const scheduleIdleTimer = (nowMs: number) => {
-      const last = readLastActivityTimestamp() ?? nowMs
-      const remaining = Math.max(0, IDLE_TIMEOUT_MS - (nowMs - last))
-      window.clearTimeout(timer)
-      timer = window.setTimeout(timeoutSession, remaining)
-    }
-
-    const handleUserActivity = () => {
-      const nowMs = Date.now()
-      const storedLast = readLastActivityTimestamp()
-      if (isIdleExpired(storedLast, nowMs, IDLE_TIMEOUT_MS)) {
-        timeoutSession()
-        return
-      }
-      if (nowMs - lastActivityWriteRef.current >= 2000) {
-        lastActivityWriteRef.current = nowMs
-        markSessionActivity(nowMs)
-      }
-      scheduleIdleTimer(nowMs)
-
-      if (lastSlidingRefreshRef.current === 0) {
-        lastSlidingRefreshRef.current = nowMs
-      }
-      if (!slidingRefreshInFlight && shouldSlidingRefresh(lastSlidingRefreshRef.current, nowMs)) {
-        slidingRefreshInFlight = true
-        lastSlidingRefreshRef.current = nowMs
-        void createApiClient(() => null)
-          .refreshSession()
-          .then((session) => {
-            setAccessToken(session.accessToken)
-          })
-          .catch(() => {
-            timeoutSession()
-          })
-          .finally(() => {
-            slidingRefreshInFlight = false
-          })
-      }
-    }
-
-    const checkInactivity = () => {
-      const nowMs = Date.now()
-      if (!hasStoredActiveSession() || isIdleExpired(readLastActivityTimestamp(), nowMs, IDLE_TIMEOUT_MS)) {
-        timeoutSession()
-        return
-      }
-      scheduleIdleTimer(nowMs)
-    }
-
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        checkInactivity()
-      }
-    }
-
-    const handleStorageSync = (event: StorageEvent) => {
-      if (event.key === SESSION_ACTIVE_STORAGE_KEY && event.newValue !== '1') {
-        endAuthenticatedSession('Signed out in another tab.', true, false)
-      }
-    }
-
-    const events = ['click', 'keydown', 'mousemove', 'touchstart', 'scroll']
-    events.forEach((eventName) => window.addEventListener(eventName, handleUserActivity, { passive: true }))
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
-    window.addEventListener('focus', handleVisibilityOrFocus)
-    window.addEventListener('storage', handleStorageSync)
-
-    const heartbeat = window.setInterval(checkInactivity, ACTIVITY_HEARTBEAT_MS)
-    scheduleIdleTimer(Date.now())
-
-    return () => {
-      window.clearTimeout(timer)
-      window.clearInterval(heartbeat)
-      events.forEach((eventName) => window.removeEventListener(eventName, handleUserActivity))
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
-      window.removeEventListener('focus', handleVisibilityOrFocus)
-      window.removeEventListener('storage', handleStorageSync)
-    }
-  }, [endAuthenticatedSession, isSignedIn])
+    if (!isSignedIn || !accessToken) return
+    return subscribeNotificationStream({
+      token: accessToken,
+      onUnauthorized: refreshAccessToken,
+      onEvent: (event) => {
+        if (event.type === 'audit_log' && role === 'Admin' && event.data && typeof event.data === 'object') {
+          const entry = event.data as ApiAuditLog
+          if (entry.action) {
+            const nextRow = toAuditRow(entry)
+            setAuditLogsData((prev) => {
+              if (
+                prev.length > 0 &&
+                prev[0][0] === nextRow[0] &&
+                prev[0][1] === nextRow[1] &&
+                prev[0][2] === nextRow[2] &&
+                prev[0][3] === nextRow[3]
+              ) {
+                return prev
+              }
+              return [nextRow, ...prev].slice(0, 100)
+            })
+          }
+          return
+        }
+        if (event.type === 'security_event' && role === 'Admin' && event.data && typeof event.data === 'object') {
+          const nextSecurity = toSecurityEvent(event.data as SecurityEvent)
+          setSecurityEventsData((prev) => (
+            nextSecurity.id > 0 && prev.some((existing) => existing.id === nextSecurity.id)
+              ? prev
+              : [nextSecurity, ...prev].slice(0, 100)
+          ))
+          return
+        }
+        if (!event.title && !event.body) return
+        const nextItem: NotificationItem = {
+          id: event.id || `rt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: event.title || 'Portal update',
+          body: event.body || '',
+          readAt: '',
+          createdAt: event.timestamp || new Date().toISOString(),
+        }
+        setNotificationsData((prev) => (
+          prev.some((existing) => existing.id === nextItem.id)
+            ? prev
+            : [nextItem, ...prev]
+        ))
+        show(`${nextItem.title}: ${nextItem.body}`, 'info')
+      },
+    })
+  }, [accessToken, isSignedIn, refreshAccessToken, role, show])
 
   return (
     <PortalContext.Provider
       value={{
         role, setRole,
         currentUser,
-        isSignedIn, apiConnected, requiresPasswordChange, signIn, signOut,
+        isSignedIn, sessionRestoring, apiConnected, requiresPasswordChange, mfaChallengeRequired, clearMfaChallenge, signIn, registerPublicApplicant, signOut,
         notice, show,
         toasts, removeToast,
         capacityPublished, setCapacityPublished,
         applicationSubmitted, setApplicationSubmitted,
+        placementSubmitted, setPlacementSubmitted,
+        placementApplicationData,
         selectedDepartment, setSelectedDepartment,
         financeCleared, setFinanceCleared,
         transcriptApproved, setTranscriptApproved,
@@ -2153,8 +2400,6 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         registerAcademicUnit,
         registerDepartment,
         registerProgram,
-        updatePublicPortalContent,
-        uploadPublicPortalMedia,
         createAcademicYear,
         activateAcademicYear,
         sidebarOpen, setSidebarOpen,
@@ -2178,6 +2423,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         registrationsData,
         financeQueueData,
         clearanceRowsData,
+        officeClearancesData,
         auditLogsData,
         systemUsersData,
         adminUsersData,
@@ -2190,6 +2436,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         admissionSettingsData,
         academicHistoryData,
         refreshPortalData,
+        refreshAuditLogs,
         updateOwnProfile,
         changeOwnPassword,
         createUserAccount,
@@ -2209,6 +2456,8 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         submitPlacementApplication,
         publishPlacementResults,
         approveFinanceClearance,
+        approveOfficeClearance,
+        holdOfficeClearance,
         approveTranscriptRequest,
         issueTranscriptDocument,
         downloadIssuedDocument,
@@ -2230,6 +2479,7 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         approveAdmissionDocuments,
         enrollApplicant,
         updateAdmissionSettings,
+        updateAdminPublicSignupSettings,
         requestTranscript,
         loadAcademicHistory,
         selectAdmissionApplicant,
@@ -2249,7 +2499,21 @@ export function PortalProvider({ children }: { children: ReactNode }) {
         importSectionGrades,
         getTuitionStatement,
         recordTuitionPayment,
+        verifyPaymentTransaction,
+        updateFinanceSettings,
+        updateStudentBillingPlan,
+        sendFaydaOTP,
+        verifyFaydaOTP,
         exportLmsRoster,
+        exportStudentsCsv,
+        exportAuditLogsCsv,
+        getMfaStatus,
+        enrollMfa,
+        verifyMfa,
+        disableMfa,
+        securityEventsData,
+        financeSettingsData,
+        faydaStatusData,
       }}
     >
       {children}
@@ -2370,6 +2634,8 @@ function toAdmissionApplication(app: ApiAdmissionApplication): AdmissionApplicat
     preferredProgram: app.preferredProgram,
     admissionType: app.admissionType,
     status: app.status,
+    faydaVerified: app.faydaVerified ?? false,
+    faydaVerifiedAt: app.faydaVerifiedAt,
     documentsUploaded: app.documentsUploaded ?? {},
     documentsVerified: app.documentsVerified ?? {},
     submittedAt: app.submittedAt,
@@ -2381,7 +2647,14 @@ function toHistoryRows(history: { event: string; date: string; changedBy: string
 }
 
 function toAuditRow(log: ApiAuditLog): (string | number)[] {
-  return [log.time, log.actor, log.action, log.status]
+  return [formatAuditTimestamp(log.time), log.actor, log.action, log.status]
+}
+
+function toSecurityEvent(event: SecurityEvent): SecurityEvent {
+  return {
+    ...event,
+    createdAt: formatAuditTimestamp(event.createdAt),
+  }
 }
 
 function toAccountRequest(request: ApiAccountRequest) {

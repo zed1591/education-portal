@@ -80,6 +80,8 @@ type Store interface {
 	FinanceClearance() []domain.FinanceClearance
 	ApproveFinance(studentID string) (domain.FinanceClearance, error)
 	MarkFinancePending(studentID, balance string) (domain.FinanceClearance, error)
+	OfficeClearances(user domain.User) []domain.OfficeClearanceItem
+	SetOfficeClearance(actor domain.User, studentID, office string, approved bool, reason string) (domain.OfficeClearanceItem, error)
 	GraduationRecord(studentID string) (domain.GraduationRecord, bool)
 	ApproveGraduation(studentID string) (domain.GraduationRecord, error)
 	AuditLogs() []domain.AuditLog
@@ -88,6 +90,8 @@ type Store interface {
 	StudentTranscriptRequests(studentID string) []domain.TranscriptRequest
 	AdmissionSettings() domain.AdmissionSettings
 	UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error)
+	UpdatePublicSignupSettings(actor domain.User, settings domain.PublicSignupSettingsUpdate) (domain.AdmissionSettings, error)
+	RegisterPublicApplicant(request domain.PublicRegisterApplicantRequest) (domain.User, domain.AdmissionApplication, error)
 	StudentAdmissionApplication(userID string) (domain.AdmissionApplication, bool)
 	SaveAdmissionApplication(userID string, request domain.AdmissionApplicationRequest) (domain.AdmissionApplication, error)
 	SubmitAdmissionApplication(userID string) (domain.AdmissionApplication, error)
@@ -106,6 +110,7 @@ type Store interface {
 	ApproveAccountRequest(decidedBy domain.User, requestID string, approval domain.AccountRequestApproval) (domain.User, error)
 	RejectAccountRequest(decidedBy domain.User, requestID string, rejection domain.AccountRequestRejection) (domain.AccountRequest, error)
 	Notifications(userID string) []domain.Notification
+	CreateNotification(userID, title, body string) (domain.Notification, error)
 	MarkNotificationRead(userID, notificationID string) (domain.Notification, error)
 	MarkAllNotificationsRead(userID string) error
 	Translations(language string) map[string]string
@@ -115,9 +120,23 @@ type Store interface {
 	ImportSectionGrades(user domain.User, sectionID string, request domain.GradeBatchImportRequest) (domain.GradeBatchImportResult, error)
 	TuitionStatement(studentID string) (domain.TuitionStatement, error)
 	RecordPayment(actor domain.User, request domain.RecordPaymentRequest) (domain.PaymentTransaction, error)
+	VerifyPaymentTransaction(actor domain.User, paymentID string) (domain.PaymentTransaction, error)
 	PaymentTransactions() []domain.PaymentTransaction
+	FinanceSettings() domain.FinanceSettings
+	UpdateFinanceSettings(actor domain.User, settings domain.FinanceSettings) (domain.FinanceSettings, error)
+	UpdateStudentBillingPlan(actor domain.User, studentID string, plan domain.StudentBillingPlanRequest) (domain.TuitionStatement, error)
 	ExportMoodleRoster(user domain.User, sectionID string) (string, error)
 	ExportCanvasRoster(user domain.User, sectionID string) (string, error)
-	PublicContent() domain.PublicPortalContent
-	UpdatePublicContent(actor domain.User, content domain.PublicPortalContent) (domain.PublicPortalContent, error)
+	SendFaydaOTP(userID, nationalID, channel, destination string) (domain.FaydaSendOTPResponse, string, error)
+	VerifyFaydaOTP(userID, nationalID, otp string) (domain.FaydaOTPStatus, error)
+	FaydaStatus(userID string) (domain.FaydaOTPStatus, bool)
+	RecordSecurityEvent(event domain.SecurityEvent)
+	SecurityEvents() []domain.SecurityEvent
+	MFAStatus(userID string) (domain.MFAStatus, error)
+	BeginMFAEnrollment(userID, secret string, recoveryHashes []string) error
+	VerifyAndEnableMFA(userID, code string, now time.Time) (bool, error)
+	ValidateMFAChallenge(userID, totpCode, recoveryCode string, now time.Time) (bool, bool, error)
+	DisableMFA(userID string) error
+	Type() string
+	Pool() interface{}
 }

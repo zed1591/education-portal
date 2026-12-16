@@ -20,12 +20,41 @@ import (
 )
 
 type PostgresStore struct {
-	db                *pgxpool.Pool
-	mu                sync.RWMutex
-	paymentsByStudent map[string][]domain.PaymentTransaction
-	allPayments       []domain.PaymentTransaction
-	nextPaymentNumber int
-	sectionSchedules  map[string]domain.CourseSection
+	db               *pgxpool.Pool
+	mu               sync.RWMutex
+	mfaSecretKey     string
+	auditObserver    func(domain.AuditLog)
+	securityObserver func(domain.SecurityEvent)
+}
+
+func (s *PostgresStore) SetAuditObserver(fn func(domain.AuditLog)) {
+	s.mu.Lock()
+	s.auditObserver = fn
+	s.mu.Unlock()
+}
+
+func (s *PostgresStore) SetSecurityObserver(fn func(domain.SecurityEvent)) {
+	s.mu.Lock()
+	s.securityObserver = fn
+	s.mu.Unlock()
+}
+
+func (s *PostgresStore) notifyAuditObserver(entry domain.AuditLog) {
+	s.mu.RLock()
+	fn := s.auditObserver
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(entry)
+	}
+}
+
+func (s *PostgresStore) notifySecurityObserver(event domain.SecurityEvent) {
+	s.mu.RLock()
+	fn := s.securityObserver
+	s.mu.RUnlock()
+	if fn != nil {
+		fn(event)
+	}
 }
 
 const refreshRegistrationFromResultSQL = `
@@ -87,11 +116,7 @@ const refreshRegistrationFromResultSQL = `
 
 func NewPostgresStore(db *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{
-		db:                db,
-		paymentsByStudent: make(map[string][]domain.PaymentTransaction),
-		allPayments:       make([]domain.PaymentTransaction, 0),
-		nextPaymentNumber: 1001,
-		sectionSchedules:  make(map[string]domain.CourseSection),
+		db: db,
 	}
 }
 
@@ -1232,6 +1257,36 @@ func (s *PostgresStore) PlacementRankings() []domain.PlacementRanking {
 			rankings = append(rankings, ranking)
 		}
 	}
+	if len(rankings) > 0 {
+		return rankings
+	}
+
+	pendingRows, err := s.db.Query(ctx, `
+		SELECT
+			ROW_NUMBER() OVER (ORDER BY pa.placement_score DESC, COALESCE(pa.source_cgpa, 0) DESC, pa.created_at ASC, st.student_number ASC)::int,
+			st.student_number,
+			st.full_name,
+			pa.placement_score::float8,
+			COALESCE(pa.source_cgpa, 0)::float8,
+			COALESCE(pa.preferences->>0, 'Pending'),
+			'Pending Publication'
+		FROM placement_applications pa
+		JOIN students st ON st.id = pa.student_id
+		JOIN placement_rounds pr ON pr.id = pa.placement_round_id
+		WHERE pr.status IN ('active', 'published') AND pa.status = 'submitted'
+		ORDER BY pa.placement_score DESC, COALESCE(pa.source_cgpa, 0) DESC, pa.created_at ASC, st.student_number ASC
+	`)
+	if err != nil {
+		return []domain.PlacementRanking{}
+	}
+	defer pendingRows.Close()
+
+	for pendingRows.Next() {
+		var ranking domain.PlacementRanking
+		if err := pendingRows.Scan(&ranking.Rank, &ranking.StudentID, &ranking.Name, &ranking.Score, &ranking.CGPA, &ranking.FirstChoice, &ranking.Status); err == nil {
+			rankings = append(rankings, ranking)
+		}
+	}
 	return rankings
 }
 
@@ -1664,6 +1719,14 @@ func (s *PostgresStore) CourseResults(user domain.User) []domain.CourseResult {
 	return results
 }
 
+func decodeSectionDays(raw []byte) []string {
+	var days []string
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &days)
+	}
+	return days
+}
+
 func (s *PostgresStore) CourseSections(user domain.User) []domain.CourseSection {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1682,7 +1745,12 @@ func (s *PostgresStore) CourseSections(user domain.User) []domain.CourseSection 
 		       COUNT(se.id) FILTER (WHERE se.status = 'Enrolled')::int,
 		       COALESCE(u.id::text, ''),
 		       COALESCE(u.full_name, ''),
-		       cs.status
+		       cs.status,
+		       COALESCE(cs.days, '[]'::jsonb),
+		       COALESCE(cs.start_time, ''),
+		       COALESCE(cs.end_time, ''),
+		       COALESCE(cs.building, ''),
+		       COALESCE(cs.room, '')
 		FROM course_sections cs
 		JOIN courses c ON c.id = cs.course_id
 		JOIN programs p ON p.id = c.program_id
@@ -1705,11 +1773,14 @@ func (s *PostgresStore) CourseSections(user domain.User) []domain.CourseSection 
 	sections := []domain.CourseSection{}
 	for rows.Next() {
 		var section domain.CourseSection
+		var daysRaw []byte
 		if err := rows.Scan(
 			&section.ID, &section.SectionCode, &section.CourseCode, &section.Course, &section.Credit,
 			&section.Semester, &section.YearLevel, &section.Department, &section.Program, &section.Capacity,
 			&section.Enrolled, &section.InstructorUserID, &section.Instructor, &section.Status,
+			&daysRaw, &section.StartTime, &section.EndTime, &section.Building, &section.Room,
 		); err == nil {
+			section.Days = decodeSectionDays(daysRaw)
 			sections = append(sections, section)
 		}
 	}
@@ -1727,10 +1798,19 @@ func (s *PostgresStore) CreateCourseSection(user domain.User, request domain.Cou
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
+	days := request.Days
+	if days == nil {
+		days = []string{}
+	}
+	daysJSON, err := json.Marshal(days)
+	if err != nil {
+		daysJSON = []byte("[]")
+	}
+
 	var sectionID string
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO course_sections (course_id, section_code, capacity, status)
-		SELECT c.id, $3, $4, 'Open'
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO course_sections (course_id, section_code, capacity, status, days, start_time, end_time, building, room)
+		SELECT c.id, $3, $4, 'Open', $5::jsonb, $6, $7, $8, $9
 		FROM courses c
 		JOIN programs p ON p.id = c.program_id
 		JOIN departments d ON d.id = p.department_id
@@ -1738,25 +1818,21 @@ func (s *PostgresStore) CreateCourseSection(user domain.User, request domain.Cou
 		ON CONFLICT (course_id, section_code) DO UPDATE
 		SET capacity = EXCLUDED.capacity,
 		    status = 'Open',
+		    days = EXCLUDED.days,
+		    start_time = EXCLUDED.start_time,
+		    end_time = EXCLUDED.end_time,
+		    building = EXCLUDED.building,
+		    room = EXCLUDED.room,
 		    updated_at = now()
 		RETURNING id::text
-	`, request.CourseCode, request.Department, request.SectionCode, request.Capacity).Scan(&sectionID)
+	`, request.CourseCode, request.Department, request.SectionCode, request.Capacity,
+		daysJSON, strings.TrimSpace(request.StartTime), strings.TrimSpace(request.EndTime),
+		strings.TrimSpace(request.Building), strings.TrimSpace(request.Room),
+	).Scan(&sectionID)
 	if err != nil {
 		return domain.CourseSection{}, errors.New("course section could not be saved")
 	}
-	sec, secErr := s.courseSectionByID(ctx, sectionID)
-	if secErr == nil {
-		sec.Days = request.Days
-		sec.StartTime = request.StartTime
-		sec.EndTime = request.EndTime
-		sec.Building = request.Building
-		sec.Room = request.Room
-		s.mu.Lock()
-		s.sectionSchedules[sectionID] = sec
-		s.sectionSchedules[sec.ID] = sec
-		s.mu.Unlock()
-	}
-	return sec, secErr
+	return s.courseSectionByID(ctx, sectionID)
 }
 
 func (s *PostgresStore) AssignSectionInstructor(user domain.User, sectionID string, instructorUserID string) (domain.CourseSection, error) {
@@ -1825,8 +1901,15 @@ func (s *PostgresStore) EnrollStudentInSection(user domain.User, sectionID strin
 
 	var enrolled int
 	var capacity int
+	var currentSec domain.CourseSection
+	var currentDaysRaw []byte
 	err = tx.QueryRow(ctx, `
-		SELECT COUNT(se.id) FILTER (WHERE se.status = 'Enrolled')::int, cs.capacity
+		SELECT COUNT(se.id) FILTER (WHERE se.status = 'Enrolled')::int,
+		       cs.capacity,
+		       c.code,
+		       COALESCE(cs.days, '[]'::jsonb),
+		       COALESCE(cs.start_time, ''),
+		       COALESCE(cs.end_time, '')
 		FROM course_sections cs
 		LEFT JOIN section_enrollments se ON se.section_id = cs.id
 		JOIN courses c ON c.id = cs.course_id
@@ -1834,49 +1917,50 @@ func (s *PostgresStore) EnrollStudentInSection(user domain.User, sectionID strin
 		JOIN departments d ON d.id = p.department_id
 		WHERE cs.id::text = $1
 		  AND ($2 IN ('Registrar Manager', 'Registration Officer') OR ($2 = 'Department Head' AND d.name = $3) OR ($2 = 'Student' AND (d.name = $3 OR $3 = '' OR d.name = 'Software Engineering')))
-		GROUP BY cs.id
-	`, sectionID, string(user.Role), user.Department).Scan(&enrolled, &capacity)
+		GROUP BY cs.id, c.code
+	`, sectionID, string(user.Role), user.Department).Scan(
+		&enrolled, &capacity, &currentSec.CourseCode, &currentDaysRaw, &currentSec.StartTime, &currentSec.EndTime,
+	)
 	if err != nil {
 		return domain.CourseResult{}, errors.New("section not found or outside your department")
 	}
 	if enrolled >= capacity {
 		return domain.CourseResult{}, errors.New("section capacity is full")
 	}
+	currentSec.Days = decodeSectionDays(currentDaysRaw)
 
-	s.mu.RLock()
-	currentSec, hasSchedule := s.sectionSchedules[sectionID]
-	s.mu.RUnlock()
-
-	if hasSchedule && len(currentSec.Days) > 0 && currentSec.StartTime != "" && currentSec.EndTime != "" {
+	if len(currentSec.Days) > 0 && currentSec.StartTime != "" && currentSec.EndTime != "" {
 		rows, err := tx.Query(ctx, `
-			SELECT cs.id::text
+			SELECT c.code, COALESCE(cs.days, '[]'::jsonb), COALESCE(cs.start_time, ''), COALESCE(cs.end_time, '')
 			FROM section_enrollments se
 			JOIN course_sections cs ON cs.id = se.section_id
+			JOIN courses c ON c.id = cs.course_id
 			JOIN students st ON st.id = se.student_id
-			WHERE st.student_number = $1 AND se.status = 'Enrolled' AND cs.id::text <> $2
+			WHERE st.student_number = $1
+			  AND se.status = 'Enrolled'
+			  AND cs.id::text <> $2
+			  AND COALESCE(cs.start_time, '') <> ''
+			  AND COALESCE(cs.end_time, '') <> ''
 		`, studentID, sectionID)
 		if err == nil {
-			var otherSecIDs []string
+			var enrolledOthers []domain.CourseSection
 			for rows.Next() {
-				var oID string
-				if err := rows.Scan(&oID); err == nil {
-					otherSecIDs = append(otherSecIDs, oID)
+				var otherSec domain.CourseSection
+				var daysRaw []byte
+				if scanErr := rows.Scan(&otherSec.CourseCode, &daysRaw, &otherSec.StartTime, &otherSec.EndTime); scanErr == nil {
+					otherSec.Days = decodeSectionDays(daysRaw)
+					enrolledOthers = append(enrolledOthers, otherSec)
 				}
 			}
 			rows.Close()
 
-			s.mu.RLock()
-			for _, oID := range otherSecIDs {
-				if otherSec, ok := s.sectionSchedules[oID]; ok {
-					if hasScheduleConflict(currentSec, otherSec) {
-						s.mu.RUnlock()
-						return domain.CourseResult{}, fmt.Errorf("timetable conflict: %s (%s %s-%s) conflicts with enrolled section %s (%s %s-%s)",
-							currentSec.CourseCode, strings.Join(currentSec.Days, "/"), currentSec.StartTime, currentSec.EndTime,
-							otherSec.CourseCode, strings.Join(otherSec.Days, "/"), otherSec.StartTime, otherSec.EndTime)
-					}
+			for _, otherSec := range enrolledOthers {
+				if hasScheduleConflict(currentSec, otherSec) {
+					return domain.CourseResult{}, fmt.Errorf("timetable conflict: %s (%s %s-%s) conflicts with enrolled section %s (%s %s-%s)",
+						currentSec.CourseCode, strings.Join(currentSec.Days, "/"), currentSec.StartTime, currentSec.EndTime,
+						otherSec.CourseCode, strings.Join(otherSec.Days, "/"), otherSec.StartTime, otherSec.EndTime)
 				}
 			}
-			s.mu.RUnlock()
 		}
 	}
 
@@ -2366,6 +2450,7 @@ func (s *PostgresStore) courseResultByID(ctx context.Context, resultID string) (
 
 func (s *PostgresStore) courseSectionByID(ctx context.Context, sectionID string) (domain.CourseSection, error) {
 	var section domain.CourseSection
+	var daysRaw []byte
 	err := s.db.QueryRow(ctx, `
 		SELECT cs.id::text,
 		       cs.section_code,
@@ -2380,7 +2465,12 @@ func (s *PostgresStore) courseSectionByID(ctx context.Context, sectionID string)
 		       COUNT(se.id) FILTER (WHERE se.status = 'Enrolled')::int,
 		       COALESCE(u.id::text, ''),
 		       COALESCE(u.full_name, ''),
-		       cs.status
+		       cs.status,
+		       COALESCE(cs.days, '[]'::jsonb),
+		       COALESCE(cs.start_time, ''),
+		       COALESCE(cs.end_time, ''),
+		       COALESCE(cs.building, ''),
+		       COALESCE(cs.room, '')
 		FROM course_sections cs
 		JOIN courses c ON c.id = cs.course_id
 		JOIN programs p ON p.id = c.program_id
@@ -2393,10 +2483,12 @@ func (s *PostgresStore) courseSectionByID(ctx context.Context, sectionID string)
 		&section.ID, &section.SectionCode, &section.CourseCode, &section.Course, &section.Credit,
 		&section.Semester, &section.YearLevel, &section.Department, &section.Program, &section.Capacity,
 		&section.Enrolled, &section.InstructorUserID, &section.Instructor, &section.Status,
+		&daysRaw, &section.StartTime, &section.EndTime, &section.Building, &section.Room,
 	)
 	if err != nil {
 		return domain.CourseSection{}, errors.New("course section not found")
 	}
+	section.Days = decodeSectionDays(daysRaw)
 	return section, nil
 }
 
@@ -2439,30 +2531,23 @@ func (s *PostgresStore) ApproveFinance(studentID string) (domain.FinanceClearanc
 	}
 	defer tx.Rollback(ctx)
 
-	tag, err := tx.Exec(ctx, `
+	var studentUUID string
+	err = tx.QueryRow(ctx, `
 		UPDATE clearance_records cr
 		SET status = 'Cleared', balance_amount = 0, decided_at = now(), updated_at = now()
 		FROM students st
 		WHERE st.id = cr.student_id AND st.student_number = $1 AND cr.office = 'Finance'
-	`, studentID)
+		RETURNING st.id::text
+	`, studentID).Scan(&studentUUID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.FinanceClearance{}, errors.New("finance record not found")
+		}
 		return domain.FinanceClearance{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return domain.FinanceClearance{}, errors.New("finance record not found")
+	if err := syncPostgresGraduationFromOffices(ctx, tx, studentUUID); err != nil {
+		return domain.FinanceClearance{}, err
 	}
-	_, _ = tx.Exec(ctx, `
-		UPDATE clearance_records cr
-		SET status = 'Ready for final approval', updated_at = now()
-		FROM students st
-		WHERE st.id = cr.student_id AND st.student_number = $1 AND cr.office = 'Registrar'
-	`, studentID)
-	_, _ = tx.Exec(ctx, `
-		UPDATE graduation_records gr
-		SET status = 'Eligible', eligible = true, updated_at = now()
-		FROM students st
-		WHERE st.id = gr.student_id AND st.student_number = $1
-	`, studentID)
 
 	if err := tx.Commit(ctx); err != nil {
 		return domain.FinanceClearance{}, err
@@ -2478,25 +2563,21 @@ func (s *PostgresStore) MarkFinancePending(studentID, balance string) (domain.Fi
 	if err != nil {
 		return domain.FinanceClearance{}, err
 	}
-	tag, err := s.db.Exec(ctx, `
+	var studentUUID string
+	err = s.db.QueryRow(ctx, `
 		UPDATE clearance_records cr
 		SET status = 'Outstanding balance', balance_amount = $2, updated_at = now()
 		FROM students st
 		WHERE st.id = cr.student_id AND st.student_number = $1 AND cr.office = 'Finance'
-	`, studentID, amount)
+		RETURNING st.id::text
+	`, studentID, amount).Scan(&studentUUID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.FinanceClearance{}, errors.New("finance record not found")
+		}
 		return domain.FinanceClearance{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return domain.FinanceClearance{}, errors.New("finance record not found")
-	}
-
-	_, _ = s.db.Exec(ctx, `
-		UPDATE graduation_records gr
-		SET eligible = false, status = 'Pending clearance', registrar_approved_at = NULL, updated_at = now()
-		FROM students st
-		WHERE st.id = gr.student_id AND st.student_number = $1
-	`, studentID)
+	_ = syncPostgresGraduationFromOffices(ctx, s.db, studentUUID)
 
 	return s.financeRecord(studentID)
 }
@@ -2576,9 +2657,19 @@ func (s *PostgresStore) AuditLogs() []domain.AuditLog {
 	defer cancel()
 
 	rows, err := s.db.Query(ctx, `
-		SELECT to_char(created_at, 'YYYY-MM-DD HH24:MI'), actor_role, action, status
-		FROM audit_logs
-		ORDER BY created_at DESC
+		SELECT to_char(al.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+		       CASE
+		         WHEN COALESCE(u.username, '') <> '' AND COALESCE(al.actor_role, '') <> ''
+		           THEN u.username || ' (' || al.actor_role || ')'
+		         WHEN COALESCE(u.username, '') <> ''
+		           THEN u.username
+		         ELSE al.actor_role
+		       END,
+		       al.action,
+		       al.status
+		FROM audit_logs al
+		LEFT JOIN users u ON u.id = al.actor_user_id
+		ORDER BY al.created_at DESC
 		LIMIT 100
 	`)
 	if err != nil {
@@ -2594,6 +2685,14 @@ func (s *PostgresStore) AuditLogs() []domain.AuditLog {
 		}
 	}
 	return logs
+}
+
+func (s *PostgresStore) Type() string {
+	return "postgres"
+}
+
+func (s *PostgresStore) Pool() interface{} {
+	return s.db
 }
 
 var _ Store = (*PostgresStore)(nil)

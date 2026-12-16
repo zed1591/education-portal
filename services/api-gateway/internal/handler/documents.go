@@ -15,7 +15,7 @@ import (
 func (h *Handler) IssuedDocuments(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 	c.JSON(http.StatusOK, h.store.IssuedDocuments(user))
@@ -24,24 +24,25 @@ func (h *Handler) IssuedDocuments(c *gin.Context) {
 func (h *Handler) IssueTranscriptDocument(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	document, err := h.store.IssueTranscriptDocument(c.Param("requestId"), user)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		RespondConflict(c, err.Error())
 		return
 	}
 
 	h.audit(c, "Issued official transcript for "+document.StudentID, "issued_document", document.ID, "Issued")
+	h.notifyStudentUser(document.StudentID, "document_issued", "Official Document Issued", "Your official document ("+document.VerificationCode+") is ready for download.")
 	c.JSON(http.StatusCreated, document)
 }
 
 func (h *Handler) VerifyIssuedDocument(c *gin.Context) {
 	document, ok := h.store.VerifyIssuedDocument(c.Param("code"))
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "document verification code was not found"})
+		RespondNotFound(c, "document verification code was not found")
 		return
 	}
 	c.JSON(http.StatusOK, document)
@@ -50,13 +51,13 @@ func (h *Handler) VerifyIssuedDocument(c *gin.Context) {
 func (h *Handler) DownloadVerifiedDocumentPDF(c *gin.Context) {
 	document, ok := h.store.VerifyIssuedDocument(c.Param("code"))
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "document verification code was not found"})
+		RespondNotFound(c, "document verification code was not found")
 		return
 	}
 
 	transcript, exists := h.store.Transcript(document.StudentID)
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "transcript record not found"})
+		RespondNotFound(c, "transcript record not found")
 		return
 	}
 
@@ -70,23 +71,23 @@ func (h *Handler) DownloadVerifiedDocumentPDF(c *gin.Context) {
 func (h *Handler) DownloadIssuedDocument(c *gin.Context) {
 	user, ok := middleware.CurrentUser(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		RespondUnauthorized(c, "user not found")
 		return
 	}
 
 	document, ok := h.store.IssuedDocument(c.Param("documentId"))
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "issued document not found"})
+		RespondNotFound(c, "issued document not found")
 		return
 	}
 	if user.Role == domain.RoleStudent && document.StudentID != user.StudentID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "students can download only their own documents"})
+		RespondForbidden(c, "students can download only their own documents")
 		return
 	}
 
 	transcript, exists := h.store.Transcript(document.StudentID)
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "transcript record not found"})
+		RespondNotFound(c, "transcript record not found")
 		return
 	}
 

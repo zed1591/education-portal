@@ -102,12 +102,17 @@ export function Topbar() {
             <button
               className="notification-button"
               type="button"
-              aria-label={`${t('notifications.title', 'Notifications')}${unreadCount ? `, ${unreadCount} ${t('notifications.unread', 'unread')}` : ''}`}
+              aria-label={`${t('notifications.title', 'Notifications')}, ${unreadCount} ${t('notifications.unread', 'unread')}`}
               aria-expanded={notificationsOpen}
               onClick={() => setNotificationsOpen((open) => !open)}
             >
               <Bell size={18} />
-              {unreadCount > 0 && <span className="notification-badge-pulse">{unreadCount}</span>}
+              <span
+                className={`notification-badge-pulse${unreadCount === 0 ? ' is-clear' : ''}`}
+                aria-hidden="true"
+              >
+                {unreadCount}
+              </span>
             </button>
 
             {notificationsOpen && (

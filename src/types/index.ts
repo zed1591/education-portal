@@ -50,6 +50,8 @@ export interface AdmissionApplication {
   preferredProgram: string
   admissionType: string
   status: string
+  faydaVerified?: boolean
+  faydaVerifiedAt?: string
   documentsUploaded?: Record<string, boolean>
   documentsVerified?: Record<string, boolean>
   submittedAt?: string
@@ -60,6 +62,40 @@ export interface AdmissionSettings {
   deadlineDate: string
   maxApplicants: number
   lateFeeApplied: boolean
+  publicSignupEnabled?: boolean
+  publicSignupRequireFayda?: boolean
+  publicSignupAllowedTypes?: string
+}
+
+export interface PublicSignupSettingsUpdate {
+  publicSignupEnabled: boolean
+  publicSignupRequireFayda: boolean
+  publicSignupAllowedTypes: string
+}
+
+export interface PublicAdmissionConfig {
+  publicSignupEnabled: boolean
+  registrationOpen: boolean
+  registrationStatus: string
+  deadlineDate: string
+  maxApplicants: number
+  publicSignupRequireFayda: boolean
+  allowedAdmissionTypes: string[]
+  programs: string[]
+  requiredDocuments: string[]
+  closedReason?: string
+}
+
+export interface PublicRegisterApplicantRequest {
+  username: string
+  password: string
+  fullName: string
+  email: string
+  phone: string
+  nationalId: string
+  grade12Result: string
+  preferredProgram: string
+  admissionType: string
 }
 
 export interface AdmissionDocumentRecord {
@@ -259,16 +295,67 @@ export interface TuitionStatement {
   studentId: string
   studentName: string
   department: string
+  fundingType?: string
+  costSharingPct?: number
+  scholarshipPct?: number
+  paymentsEnabled?: boolean
   totalCredits: number
   ratePerCredit: number
   tuitionFee: number
   registrationFee: number
   techFee: number
   totalBilled: number
+  costSharingCovered?: number
+  scholarshipDiscount?: number
+  netPayable?: number
   totalPaid: number
   currentBalance: number
   status: string
   transactions: PaymentTransaction[]
+}
+
+export interface FinanceSettings {
+  paymentsEnabled: boolean
+  ratePerCredit: number
+  registrationFee: number
+  techFee: number
+  defaultCostSharingPct: number
+  updatedBy?: string
+  updatedAt?: string
+}
+
+export interface FaydaOTPStatus {
+  nationalId: string
+  verified: boolean
+  verifiedAt?: string
+  deliveryChannel?: string
+  destinationHint?: string
+  challengePending?: boolean
+  expiresAt?: string
+  deliveryMode?: string
+}
+
+export interface FaydaSendOTPResponse {
+  challengeId: string
+  nationalId: string
+  deliveryChannel: string
+  destinationHint: string
+  expiresInSeconds: number
+  deliveryMode: string
+  demoOtp?: string
+}
+
+export interface SecurityEvent {
+  id: number
+  severity: string
+  category: string
+  sourceIp: string
+  actor: string
+  method: string
+  path: string
+  statusCode: number
+  details: string
+  createdAt: string
 }
 
 export interface AdmissionBatchImportRequest {
@@ -300,6 +387,16 @@ export interface CourseCatalogItem {
   yearLevel: string
   program: string
   department: string
+}
+
+export interface OfficeClearanceItem {
+  studentId: string
+  student: string
+  department: string
+  office: string
+  status: string
+  officer: string
+  lastUpdate: string
 }
 
 export type FormErrors = Record<string, string>

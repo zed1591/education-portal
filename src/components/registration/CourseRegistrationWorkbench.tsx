@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import JsBarcode from 'jsbarcode'
-import type { CourseCatalogItem, CourseResult, CourseSection, StudentProfile } from '../../types'
+import type { CourseCatalogItem, CourseResult, CourseSection, SemesterRegistration, StudentProfile } from '../../types'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
@@ -25,6 +25,7 @@ interface CourseRegistrationWorkbenchProps {
   studentProfile: StudentProfile
   courseSections: CourseSection[]
   courseResults: CourseResult[]
+  registrations?: SemesterRegistration[]
   courseCatalog: CourseCatalogItem[]
   academicYear?: string
   onEnrollSection: (sectionId: string) => Promise<boolean>
@@ -56,6 +57,7 @@ export function CourseRegistrationWorkbench({
   studentProfile,
   courseSections,
   courseResults,
+  registrations = [],
   academicYear,
   onEnrollSection,
   onDropSection,
@@ -68,35 +70,50 @@ export function CourseRegistrationWorkbench({
   const [dropReason, setDropReason] = useState('')
   const barcodeRef = useRef<SVGSVGElement | null>(null)
 
-  // Determine currently enrolled sections for this student
-  const activeStudentResults = useMemo(() => {
-    return courseResults.filter(
-      (r) => r.studentId === studentProfile.studentId && ['Draft', 'Submitted', 'Approved', 'Posted'].includes(r.status),
-    )
-  }, [courseResults, studentProfile.studentId])
+  // Combine active semester registrations with course results so freshly enrolled Draft courses appear on Postgres
+  const activeRegistrations = useMemo(() => {
+    const byCourseCode = new Map<string, { courseCode: string; sectionCode?: string; credit: number }>()
+    registrations
+      .filter((reg) => reg.studentId === studentProfile.studentId)
+      .forEach((reg) => {
+        reg.courses
+          .filter((course) => course.status === 'Registered')
+          .forEach((course) => {
+            byCourseCode.set(course.courseCode, {
+              courseCode: course.courseCode,
+              sectionCode: course.sectionCode,
+              credit: course.credit || 3,
+            })
+          })
+      })
+    courseResults
+      .filter((r) => r.studentId === studentProfile.studentId && ['Draft', 'Submitted', 'Approved', 'Posted'].includes(r.status))
+      .forEach((r) => {
+        if (!byCourseCode.has(r.courseCode)) {
+          byCourseCode.set(r.courseCode, {
+            courseCode: r.courseCode,
+            sectionCode: r.sectionCode,
+            credit: r.credit || 3,
+          })
+        }
+      })
+    return Array.from(byCourseCode.values())
+  }, [registrations, courseResults, studentProfile.studentId])
 
   const enrolledCourseCodes = useMemo(() => {
-    return new Set(activeStudentResults.map((r) => r.courseCode))
-  }, [activeStudentResults])
+    return new Set(activeRegistrations.map((r) => r.courseCode))
+  }, [activeRegistrations])
 
   const enrolledSections = useMemo(() => {
     return courseSections.filter((sec) => {
-      return activeStudentResults.some((r) => r.courseCode === sec.courseCode && (r.sectionCode === sec.sectionCode || !r.sectionCode))
+      return activeRegistrations.some((r) => r.courseCode === sec.courseCode && (r.sectionCode === sec.sectionCode || !r.sectionCode))
     })
-  }, [courseSections, activeStudentResults])
+  }, [courseSections, activeRegistrations])
 
   // Total credits calculation
   const totalRegisteredCredits = useMemo(() => {
-    let sum = 0
-    const counted = new Set<string>()
-    activeStudentResults.forEach((r) => {
-      if (!counted.has(r.courseCode)) {
-        counted.add(r.courseCode)
-        sum += r.credit || 3
-      }
-    })
-    return sum
-  }, [activeStudentResults])
+    return activeRegistrations.reduce((sum, item) => sum + (item.credit || 3), 0)
+  }, [activeRegistrations])
 
   // Generate barcode on slip modal open
   useEffect(() => {

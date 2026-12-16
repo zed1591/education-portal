@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/crypto/bcrypt"
 	"trustnil-portal/services/api-gateway/internal/domain"
 )
 
@@ -79,10 +81,20 @@ func (s *PostgresStore) CreateTranscriptRequest(studentID, requestType string) (
 	if err != nil {
 		return domain.TranscriptRequest{}, errors.New("student profile not found")
 	}
-	_, _ = s.db.Exec(ctx, `
+	var auditTime string
+	_ = s.db.QueryRow(ctx, `
 		INSERT INTO audit_logs (actor_role, action, entity_type, entity_id, status)
 		VALUES ('Student', $1, 'transcript_request', $2, 'Submitted')
-	`, fmt.Sprintf("Requested official transcript for %s", studentID), studentID)
+		RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`, fmt.Sprintf("Requested official transcript for %s", studentID), studentID).Scan(&auditTime)
+	if auditTime != "" {
+		s.notifyAuditObserver(domain.AuditLog{
+			Time:   auditTime,
+			Actor:  "Student",
+			Action: fmt.Sprintf("Requested official transcript for %s", studentID),
+			Status: "Submitted",
+		})
+	}
 	return request, nil
 }
 
@@ -112,25 +124,42 @@ func (s *PostgresStore) StudentTranscriptRequests(studentID string) []domain.Tra
 	return requests
 }
 
+const admissionSettingsSelectSQL = `
+	SELECT registration_status, deadline_date::text, max_applicants, late_fee_applied,
+	       public_signup_enabled, public_signup_require_fayda, public_signup_allowed_types
+	FROM admission_settings WHERE id = 1
+`
+
+func scanAdmissionSettingsRow(row interface{ Scan(...any) error }) (domain.AdmissionSettings, error) {
+	var settings domain.AdmissionSettings
+	err := row.Scan(
+		&settings.RegistrationStatus,
+		&settings.DeadlineDate,
+		&settings.MaxApplicants,
+		&settings.LateFeeApplied,
+		&settings.PublicSignupEnabled,
+		&settings.PublicSignupRequireFayda,
+		&settings.PublicSignupAllowedTypes,
+	)
+	if err == nil && strings.TrimSpace(settings.PublicSignupAllowedTypes) == "" {
+		settings.PublicSignupAllowedTypes = defaultAllowedAdmissionTypesCSV
+	}
+	return settings, err
+}
+
 func (s *PostgresStore) AdmissionSettings() domain.AdmissionSettings {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	var settings domain.AdmissionSettings
-	var lateFee bool
-	err := s.db.QueryRow(ctx, `
-		SELECT registration_status, deadline_date::text, max_applicants, late_fee_applied
-		FROM admission_settings WHERE id = 1
-	`).Scan(&settings.RegistrationStatus, &settings.DeadlineDate, &settings.MaxApplicants, &lateFee)
+	settings, err := scanAdmissionSettingsRow(s.db.QueryRow(ctx, admissionSettingsSelectSQL))
 	if err != nil {
 		return defaultAdmissionSettings()
 	}
-	settings.LateFeeApplied = lateFee
 	return settings
 }
 
 func (s *PostgresStore) UpdateAdmissionSettings(settings domain.AdmissionSettings) (domain.AdmissionSettings, error) {
-	if err := validateAdmissionSettings(settings); err != nil {
+	if err := validateAdmissionSettings(&settings); err != nil {
 		return domain.AdmissionSettings{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -138,9 +167,12 @@ func (s *PostgresStore) UpdateAdmissionSettings(settings domain.AdmissionSetting
 
 	tag, err := s.db.Exec(ctx, `
 		UPDATE admission_settings
-		SET registration_status = $1, deadline_date = $2::date, max_applicants = $3, late_fee_applied = $4, updated_at = now()
+		SET registration_status = $1, deadline_date = $2::date, max_applicants = $3, late_fee_applied = $4,
+		    public_signup_enabled = $5, public_signup_require_fayda = $6, public_signup_allowed_types = $7,
+		    updated_at = now()
 		WHERE id = 1
-	`, settings.RegistrationStatus, settings.DeadlineDate, settings.MaxApplicants, settings.LateFeeApplied)
+	`, settings.RegistrationStatus, settings.DeadlineDate, settings.MaxApplicants, settings.LateFeeApplied,
+		settings.PublicSignupEnabled, settings.PublicSignupRequireFayda, settings.PublicSignupAllowedTypes)
 	if err != nil {
 		return domain.AdmissionSettings{}, err
 	}
@@ -150,13 +182,181 @@ func (s *PostgresStore) UpdateAdmissionSettings(settings domain.AdmissionSetting
 	return s.AdmissionSettings(), nil
 }
 
+func (s *PostgresStore) UpdatePublicSignupSettings(actor domain.User, update domain.PublicSignupSettingsUpdate) (domain.AdmissionSettings, error) {
+	allowedCSV, _, err := normalizeAllowedAdmissionTypes(update.PublicSignupAllowedTypes)
+	if err != nil {
+		return domain.AdmissionSettings{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	tag, err := s.db.Exec(ctx, `
+		UPDATE admission_settings
+		SET public_signup_enabled = $1,
+		    public_signup_require_fayda = $2,
+		    public_signup_allowed_types = $3,
+		    updated_at = now()
+		WHERE id = 1
+	`, update.PublicSignupEnabled, update.PublicSignupRequireFayda, allowedCSV)
+	if err != nil {
+		return domain.AdmissionSettings{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.AdmissionSettings{}, errors.New("admission settings record is missing")
+	}
+	return s.AdmissionSettings(), nil
+}
+
+func (s *PostgresStore) RegisterPublicApplicant(req domain.PublicRegisterApplicantRequest) (domain.User, domain.AdmissionApplication, error) {
+	username := strings.ToLower(strings.TrimSpace(req.Username))
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	fullName := strings.TrimSpace(req.FullName)
+	phone := strings.TrimSpace(req.Phone)
+	nationalID := strings.ToUpper(strings.TrimSpace(req.NationalID))
+	grade12 := strings.TrimSpace(req.Grade12Result)
+	preferredProgram := strings.TrimSpace(req.PreferredProgram)
+	admissionType := strings.TrimSpace(req.AdmissionType)
+	if admissionType == "" {
+		admissionType = "Regular undergraduate"
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	settings, err := scanAdmissionSettingsRow(tx.QueryRow(ctx, admissionSettingsSelectSQL+` FOR UPDATE`))
+	if err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+	if !settings.PublicSignupEnabled {
+		return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDisabled
+	}
+
+	var activeApplicants int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM admission_applications WHERE status <> 'Draft'`).Scan(&activeApplicants); err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+	if err = AdmissionClosedReason(settings, activeApplicants); err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	allowedTypes := SplitAllowedAdmissionTypes(settings.PublicSignupAllowedTypes)
+	if !isAdmissionTypeAllowed(admissionType, allowedTypes) {
+		return domain.User{}, domain.AdmissionApplication{}, errors.New("selected admission type is not open for public online signup")
+	}
+
+	var matchedProgram string
+	_ = tx.QueryRow(ctx, `
+		SELECT name FROM programs WHERE LOWER(name) = LOWER($1) AND status = 'active' LIMIT 1
+	`, preferredProgram).Scan(&matchedProgram)
+	if matchedProgram == "" {
+		var programCount int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM programs WHERE status = 'active'`).Scan(&programCount)
+		if programCount > 0 {
+			return domain.User{}, domain.AdmissionApplication{}, errors.New("selected program is not available for admission")
+		}
+	} else {
+		preferredProgram = matchedProgram
+	}
+
+	var duplicateCount int
+	if err = tx.QueryRow(ctx, `
+		SELECT (
+			(SELECT COUNT(*) FROM users WHERE LOWER(username) = $1 OR LOWER(email) = $2) +
+			(SELECT COUNT(*) FROM admission_applications WHERE LOWER(email) = $2)
+		)
+	`, username, email).Scan(&duplicateCount); err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+	if duplicateCount > 0 {
+		return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+	}
+
+	var userID string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, password_hash, full_name, email, role_id, status, must_change_password)
+		SELECT $1, $2, $3, $4, r.id, 'active', false
+		FROM roles r
+		WHERE r.name = 'Student'
+		RETURNING id::text
+	`, username, string(hash), fullName, email).Scan(&userID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+		}
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	applicantID := generateApplicantID()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO admission_applications (
+			applicant_id, user_id, full_name, phone, email, national_id, grade12_result,
+			preferred_program, admission_type, status, documents, verified_documents
+		) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, 'Draft', '{}'::jsonb, '{}'::jsonb)
+	`, applicantID, userID, fullName, phone, email, nationalID, grade12, preferredProgram, admissionType)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.User{}, domain.AdmissionApplication{}, ErrPublicSignupDuplicate
+		}
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	_, _ = tx.Exec(ctx, `
+		INSERT INTO notifications (user_id, title, body)
+		SELECT u.id, 'New Online Applicant', $1
+		FROM users u
+		JOIN roles r ON r.id = u.role_id
+		WHERE r.name IN ('Admission Officer', 'Registrar Manager')
+		  AND u.status IN ('active', 'temporary')
+	`, fmt.Sprintf("%s (%s) created an online admission application.", fullName, applicantID))
+
+	var auditTime string
+	_ = tx.QueryRow(ctx, `
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, status)
+		VALUES ($1::uuid, 'Student', $2, 'admission_application', $3, 'Draft')
+		RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`, userID, "Self-registered online admission applicant "+username, applicantID).Scan(&auditTime)
+
+	if err = tx.Commit(ctx); err != nil {
+		return domain.User{}, domain.AdmissionApplication{}, err
+	}
+
+	user, ok := s.UserByID(userID)
+	if !ok {
+		return domain.User{}, domain.AdmissionApplication{}, errors.New("created applicant user could not be loaded")
+	}
+	if auditTime != "" {
+		s.notifyAuditObserver(domain.AuditLog{
+			Time:   auditTime,
+			Actor:  formatAuditActor(user),
+			Action: "Self-registered online admission applicant " + username,
+			Status: "Draft",
+		})
+	}
+	app, _ := s.StudentAdmissionApplication(userID)
+	return user, app, nil
+}
+
 func (s *PostgresStore) scanAdmission(row interface{ Scan(...any) error }) (domain.AdmissionApplication, error) {
 	var app domain.AdmissionApplication
 	var documentsJSON []byte
 	var verifiedDocumentsJSON []byte
 	err := row.Scan(
 		&app.ApplicantID, &app.UserID, &app.StudentID, &app.FullName, &app.Phone, &app.Email, &app.NationalID,
-		&app.Grade12Result, &app.PreferredProgram, &app.AdmissionType, &app.Status, &documentsJSON, &verifiedDocumentsJSON, &app.SubmittedAt,
+		&app.Grade12Result, &app.PreferredProgram, &app.AdmissionType, &app.Status, &app.FaydaVerified, &app.FaydaVerifiedAt,
+		&documentsJSON, &verifiedDocumentsJSON, &app.SubmittedAt,
 	)
 	if err != nil {
 		return domain.AdmissionApplication{}, err
@@ -178,7 +378,9 @@ func (s *PostgresStore) StudentAdmissionApplication(userID string) (domain.Admis
 
 	row := s.db.QueryRow(ctx, `
 		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
+		       grade12_result, preferred_program, admission_type, status,
+		       COALESCE(fayda_verified, false), COALESCE(to_char(fayda_verified_at, 'YYYY-MM-DD HH24:MI'), ''),
+		       documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications
 		WHERE user_id = $1
@@ -198,7 +400,10 @@ func (s *PostgresStore) SaveAdmissionApplication(userID string, request domain.A
 		_, err := s.db.Exec(ctx, `
 			UPDATE admission_applications
 			SET full_name = $2, phone = $3, email = $4, national_id = $5, grade12_result = $6,
-			    preferred_program = $7, admission_type = $8, updated_at = now()
+			    preferred_program = $7, admission_type = $8,
+			    fayda_verified = CASE WHEN national_id = $5 THEN fayda_verified ELSE false END,
+			    fayda_verified_at = CASE WHEN national_id = $5 THEN fayda_verified_at ELSE NULL END,
+			    updated_at = now()
 			WHERE user_id = $1
 		`, userID, strings.TrimSpace(request.FullName), strings.TrimSpace(request.Phone), strings.TrimSpace(request.Email),
 			strings.TrimSpace(request.NationalID), strings.TrimSpace(request.Grade12Result), strings.TrimSpace(request.PreferredProgram),
@@ -210,7 +415,7 @@ func (s *PostgresStore) SaveAdmissionApplication(userID string, request domain.A
 		return app, nil
 	}
 
-	applicantID := fmt.Sprintf("APP-2026-%04d", time.Now().Unix()%10000)
+	applicantID := generateApplicantID()
 	documentsJSON, _ := json.Marshal(map[string]bool{})
 	admissionType := request.AdmissionType
 	if admissionType == "" {
@@ -249,9 +454,7 @@ func (s *PostgresStore) SubmitAdmissionApplication(userID string) (domain.Admiss
 		return domain.AdmissionApplication{}, err
 	}
 	defer tx.Rollback(ctx)
-	var settings domain.AdmissionSettings
-	var lateFee bool
-	err = tx.QueryRow(ctx, `SELECT registration_status, deadline_date::text, max_applicants, late_fee_applied FROM admission_settings WHERE id = 1 FOR UPDATE`).Scan(&settings.RegistrationStatus, &settings.DeadlineDate, &settings.MaxApplicants, &lateFee)
+	settings, err := scanAdmissionSettingsRow(tx.QueryRow(ctx, admissionSettingsSelectSQL+` FOR UPDATE`))
 	if err != nil {
 		return domain.AdmissionApplication{}, err
 	}
@@ -259,7 +462,7 @@ func (s *PostgresStore) SubmitAdmissionApplication(userID string) (domain.Admiss
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM admission_applications WHERE status <> 'Draft'`).Scan(&activeApplicants); err != nil {
 		return domain.AdmissionApplication{}, err
 	}
-	if err = admissionClosedReason(settings, activeApplicants); err != nil {
+	if err = AdmissionClosedReason(settings, activeApplicants); err != nil {
 		return domain.AdmissionApplication{}, err
 	}
 	var missing int
@@ -380,7 +583,9 @@ func (s *PostgresStore) AdmissionApplications() []domain.AdmissionApplication {
 
 	rows, err := s.db.Query(ctx, `
 		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
+		       grade12_result, preferred_program, admission_type, status,
+		       COALESCE(fayda_verified, false), COALESCE(to_char(fayda_verified_at, 'YYYY-MM-DD HH24:MI'), ''),
+		       documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications
 		ORDER BY applicant_id
@@ -507,13 +712,23 @@ func (s *PostgresStore) ApproveAdmissionDocuments(applicantID string) (domain.Ad
 		return domain.AdmissionApplication{}, errors.New("application not found")
 	}
 
-	_, _ = tx.Exec(ctx, `
+	var auditTime string
+	_ = tx.QueryRow(ctx, `
 		INSERT INTO audit_logs (actor_role, action, entity_type, entity_id, status)
 		VALUES ('Registrar', $1, 'admission', $2, 'Approved')
-	`, "Approved admission documents", applicantID)
+		RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`, "Approved admission documents", applicantID).Scan(&auditTime)
 
 	if err := tx.Commit(ctx); err != nil {
 		return domain.AdmissionApplication{}, err
+	}
+	if auditTime != "" {
+		s.notifyAuditObserver(domain.AuditLog{
+			Time:   auditTime,
+			Actor:  "Registrar",
+			Action: "Approved admission documents",
+			Status: "Approved",
+		})
 	}
 
 	return s.admissionByApplicantID(applicantID)
@@ -600,7 +815,9 @@ func (s *PostgresStore) admissionByApplicantID(applicantID string) (domain.Admis
 
 	row := s.db.QueryRow(ctx, `
 		SELECT applicant_id, COALESCE(user_id::text, ''), COALESCE(student_number, ''), full_name, phone, email, national_id,
-		       grade12_result, preferred_program, admission_type, status, documents, verified_documents,
+		       grade12_result, preferred_program, admission_type, status,
+		       COALESCE(fayda_verified, false), COALESCE(to_char(fayda_verified_at, 'YYYY-MM-DD HH24:MI'), ''),
+		       documents, verified_documents,
 		       COALESCE(to_char(submitted_at, 'YYYY-MM-DD'), '')
 		FROM admission_applications WHERE applicant_id = $1
 	`, applicantID)

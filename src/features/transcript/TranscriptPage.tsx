@@ -4,11 +4,13 @@ import { usePortal } from '../../context/usePortal'
 import { DataTable } from '../../components/ui/DataTable'
 import { Button } from '../../components/ui/Button'
 import { QRCodeDisplay } from '../../components/ui/QRCodeDisplay'
+import { SearchableRecordPicker } from '../../components/ui/SearchableRecordPicker'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
+import { PendingMatriculationGate } from '../../components/ui/PendingMatriculationGate'
 
 export function TranscriptPage() {
   const {
@@ -193,16 +195,20 @@ export function TranscriptPage() {
 
   const transcriptKpiMetrics: KpiMetric[] = useMemo(() => {
     const queueCount = role === 'Student' ? studentRequests.length : transcriptRequestsData.length
+    const processedCount = Math.max(0, queueCount - pendingRequests.length)
     return [
       {
         id: 'transcript-queue',
         label: role === 'Student' ? 'My Requests' : 'Request Queue',
         value: String(queueCount),
         delta: role === 'Student' ? (hasPendingStudentRequest ? 'Pending review' : 'Up to date') : `${pendingRequests.length} pending`,
-        trend: pendingRequests.length > 0 ? 'up' : 'flat',
+        trend: pendingRequests.length > 0 ? 'attention' : 'flat',
         tone: 'primary',
         helper: 'Official transcript & credential queue',
-        sparkline: [1, 2, Math.max(2, queueCount), Math.max(2, queueCount + 1)],
+        progress: queueCount > 0
+          ? { current: processedCount, max: queueCount, label: `${processedCount}/${queueCount} processed` }
+          : undefined,
+        targetTab: 'request',
       },
       {
         id: 'transcript-issued',
@@ -212,7 +218,7 @@ export function TranscriptPage() {
         trend: issuedDocumentsData.length > 0 ? 'up' : 'flat',
         tone: 'success',
         helper: 'Signed & QR-verifiable documents',
-        sparkline: [1, 2, Math.max(2, issuedDocumentsData.length), Math.max(3, issuedDocumentsData.length)],
+        targetTab: 'request',
       },
       {
         id: 'transcript-cgpa',
@@ -222,7 +228,7 @@ export function TranscriptPage() {
         trend: previewRecord.approved ? 'up' : 'flat',
         tone: 'purple',
         helper: previewRecord.summary.student,
-        sparkline: [2, 3, 4, previewRecord.approved ? 5 : 4],
+        targetTab: 'preview',
       },
     ]
   }, [
@@ -238,9 +244,24 @@ export function TranscriptPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
+      {role === 'Student' && !studentProfile.studentId ? (
+        <PendingMatriculationGate
+          moduleName="Official Transcripts"
+          applicationStatus={studentProfile.academicStatus}
+        />
+      ) : (
+        <>
       <section className="telemetry-kpi-grid" aria-label="Transcripts telemetry metrics">
         {transcriptKpiMetrics.map((metric) => (
-          <SparklineKpiCard key={metric.id} metric={metric} />
+          <SparklineKpiCard
+            key={metric.id}
+            metric={metric}
+            onDrillDown={
+              metric.targetTab && metric.targetTab !== activeSubView
+                ? () => setSearchParams({ tab: metric.targetTab! })
+                : undefined
+            }
+          />
         ))}
       </section>
       {activeSubView === 'request' && (
@@ -264,32 +285,19 @@ export function TranscriptPage() {
               Official transcripts require registrar approval before printing. Your current request status is shown below.
             </p>
           )}
-          <DataTable
-            headers={['Request ID', 'Student ID', 'Student', 'Type', 'Status']}
-            rows={role === 'Student'
-              ? studentRequests.map((request) => [request.id, request.studentId, request.student, request.type, request.status])
-              : transcriptRequestsData.length > 0
-                ? transcriptRequestsData.map((request) => [request.id, request.studentId, request.student, request.type, request.status])
-                : [['—', '—', 'No pending requests', '—', '—']]}
-            emptyMessage="No transcript requests in the queue."
-          />
           {['Registrar Manager', 'Records Officer'].includes(role) && transcriptRequestsData.length > 0 && (
             <div className="panel my-4 border p-4 bg-muted/10 rounded-lg">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="font-semibold text-sm">Process Request:</span>
-                  <select
-                    className="px-2 py-1 text-sm border rounded bg-surface"
-                    value={activeProcessRequestId}
-                    onChange={(e) => setTargetProcessRequestId(e.target.value)}
-                  >
-                    {transcriptRequestsData.map((req) => (
-                      <option key={req.id} value={req.id}>
-                        {req.studentId} — {req.student} ({req.status})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <SearchableRecordPicker
+                  label="Process Request"
+                  value={activeProcessRequestId}
+                  onChange={(val) => setTargetProcessRequestId(val)}
+                  searchPlaceholder="Search student ID or name..."
+                  options={transcriptRequestsData.map((req) => ({
+                    value: req.id,
+                    label: `${req.studentId} — ${req.student} (${req.status})`,
+                  }))}
+                />
                 <div className="button-row flex-wrap">
                   {activeProcessRequest && String(activeProcessRequest.status).toLowerCase().includes('pending') && (
                     <Button
@@ -332,6 +340,21 @@ export function TranscriptPage() {
               </div>
             </div>
           )}
+
+          <DataTable
+            headers={['Request ID', 'Student ID', 'Student', 'Type', 'Status']}
+            rows={role === 'Student'
+              ? studentRequests.map((request) => [request.id, request.studentId, request.student, request.type, request.status])
+              : transcriptRequestsData.length > 0
+                ? transcriptRequestsData.map((request) => [request.id, request.studentId, request.student, request.type, request.status])
+                : [['—', '—', 'No pending requests', '—', '—']]}
+            onRowClick={(row) => {
+              const id = String(row[0])
+              if (id !== '—') setTargetProcessRequestId(id)
+            }}
+            activeRowId={activeProcessRequestId}
+            emptyMessage="No transcript requests in the queue."
+          />
 
           {['Registrar Manager', 'Records Officer'].includes(role) && (
             <div className="button-row mt-6">
@@ -554,6 +577,8 @@ export function TranscriptPage() {
           )}
         </div>
         </section>
+      )}
+        </>
       )}
     </div>
   )

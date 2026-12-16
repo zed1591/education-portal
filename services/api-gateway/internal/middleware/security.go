@@ -3,6 +3,7 @@ package middleware
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"net"
 	"net/http"
@@ -16,11 +17,50 @@ import (
 
 func SecurityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		isDocumentPreview := strings.Contains(path, "/documents/") &&
+			(strings.HasSuffix(path, "/pdf") || strings.HasSuffix(path, "/download"))
+
 		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
-		c.Header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		c.Header("X-Permitted-Cross-Domain-Policies", "none")
+		c.Header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		c.Header("Cross-Origin-Opener-Policy", "same-origin")
+
+		if isDocumentPreview {
+			c.Header("X-Frame-Options", "SAMEORIGIN")
+			c.Header("Cross-Origin-Resource-Policy", "cross-origin")
+			c.Header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+		} else {
+			c.Header("X-Frame-Options", "DENY")
+			c.Header("Cross-Origin-Resource-Policy", "same-origin")
+			c.Header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		}
+
+		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
+		c.Next()
+	}
+}
+
+// BodySizeLimit guards against oversized request payload attacks (DoS / Burp fuzzing).
+func BodySizeLimit(maxBytes int64, exemptSuffixes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Body == nil || maxBytes <= 0 {
+			c.Next()
+			return
+		}
+		reqPath := c.Request.URL.Path
+		for _, suffix := range exemptSuffixes {
+			if strings.HasSuffix(reqPath, suffix) {
+				c.Next()
+				return
+			}
+		}
+		if c.Request.ContentLength > maxBytes {
+			abortWithError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "request body exceeds maximum allowed size")
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
 		c.Next()
 	}
 }
@@ -35,7 +75,7 @@ func CSRFProtection() gin.HandlerFunc {
 		}
 
 		// Skip CSRF for login endpoint
-		if c.Request.URL.Path == "/api/auth/login" {
+		if c.Request.URL.Path == "/api/auth/login" || c.Request.URL.Path == "/api/v1/auth/login" {
 			c.Next()
 			return
 		}
@@ -49,13 +89,13 @@ func CSRFProtection() gin.HandlerFunc {
 		// Get session token from cookie
 		sessionToken, err := c.Cookie("csrf-token")
 		if err != nil || sessionToken == "" {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "CSRF validation failed: missing session token"})
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "CSRF validation failed: missing session token")
 			return
 		}
 
-		// Verify token matches
-		if token != sessionToken {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "CSRF validation failed: invalid token"})
+		// Constant-time CSRF verification
+		if len(token) != len(sessionToken) || subtle.ConstantTimeCompare([]byte(token), []byte(sessionToken)) != 1 {
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "CSRF validation failed: invalid token")
 			return
 		}
 
@@ -71,14 +111,10 @@ func CSRFTokenGenerator(secure bool) gin.HandlerFunc {
 		if err != nil || sessionToken == "" {
 			sessionToken, err = generateCSRFToken()
 			if err != nil {
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "could not initialize request security token"})
+				abortWithError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "could not initialize request security token")
 				return
 			}
-			if secure {
-				c.SetSameSite(http.SameSiteNoneMode)
-			} else {
-				c.SetSameSite(http.SameSiteLaxMode)
-			}
+			c.SetSameSite(http.SameSiteLaxMode)
 			c.SetCookie("csrf-token", sessionToken, 3600*24, "/", "", secure, true)
 		}
 
@@ -134,7 +170,7 @@ func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 				retryAfter = 1
 			}
 			c.Header("Retry-After", strconv.Itoa(int(retryAfter)))
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many requests; try again shortly"})
+			abortWithError(c, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "too many requests; try again shortly")
 			return
 		}
 
@@ -158,7 +194,7 @@ func SharedRateLimit(rateStore interface {
 		hash := sha256.Sum256([]byte(key))
 		allowed, retryAfter, err := rateStore.TakeRateLimit(hex.EncodeToString(hash[:]), maxRequests, window)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication protection is temporarily unavailable"})
+			abortWithError(c, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "authentication protection is temporarily unavailable")
 			return
 		}
 		if !allowed {
@@ -167,7 +203,7 @@ func SharedRateLimit(rateStore interface {
 				seconds = 1
 			}
 			c.Header("Retry-After", strconv.Itoa(seconds))
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many requests; try again shortly"})
+			abortWithError(c, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "too many requests; try again shortly")
 			return
 		}
 		c.Next()
@@ -207,7 +243,7 @@ func EnforceHTTPS(enforced bool, trustedProxies []string) gin.HandlerFunc {
 		return false
 	}
 	return func(c *gin.Context) {
-		if !enforced {
+		if !enforced || c.Request.URL.Path == "/health" || c.Request.URL.Path == "/metrics" {
 			c.Next()
 			return
 		}
@@ -223,6 +259,36 @@ func EnforceHTTPS(enforced bool, trustedProxies []string) gin.HandlerFunc {
 			return
 		}
 
-		c.AbortWithStatusJSON(http.StatusUpgradeRequired, gin.H{"error": "HTTPS is required"})
+		abortWithError(c, http.StatusUpgradeRequired, "UPGRADE_REQUIRED", "HTTPS is required")
+	}
+}
+
+// MetricsAccess restricts /metrics scraping in production to private/loopback network callers
+// or requests presenting the configured METRICS_AUTH_TOKEN bearer credential.
+func MetricsAccess(environment, authToken string, public bool) gin.HandlerFunc {
+	token := strings.TrimSpace(authToken)
+	isProd := strings.EqualFold(strings.TrimSpace(environment), "production")
+	return func(c *gin.Context) {
+		if !isProd || public {
+			c.Next()
+			return
+		}
+		if token != "" {
+			header := strings.TrimSpace(c.GetHeader("Authorization"))
+			if raw, ok := strings.CutPrefix(header, "Bearer "); ok &&
+				len(raw) == len(token) &&
+				subtle.ConstantTimeCompare([]byte(raw), []byte(token)) == 1 {
+				c.Next()
+				return
+			}
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "metrics access is restricted")
+			return
+		}
+		ip := net.ParseIP(strings.TrimSpace(c.ClientIP()))
+		if ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
+			c.Next()
+			return
+		}
+		abortWithError(c, http.StatusForbidden, "FORBIDDEN", "metrics access is restricted")
 	}
 }

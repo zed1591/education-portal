@@ -2,10 +2,23 @@ import type {
   PaymentTransaction,
   TuitionStatement,
   AdmissionBatchImportResult,
+  FaydaOTPStatus,
+  FaydaSendOTPResponse,
+  FinanceSettings,
   GradeBatchImportResult,
+  OfficeClearanceItem,
+  PublicAdmissionConfig,
+  PublicRegisterApplicantRequest,
+  PublicSignupSettingsUpdate,
+  SecurityEvent,
 } from '../../types'
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api'
+const defaultApiBaseUrl =
+  typeof window !== 'undefined' && window.location?.hostname
+    ? `${window.location.protocol}//${window.location.hostname}:8080/api`
+    : 'http://localhost:8080/api'
+
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || defaultApiBaseUrl
 
 export function resolveApiAssetUrl(pathOrUrl: string): string {
   const value = pathOrUrl.trim()
@@ -18,13 +31,25 @@ export function resolveApiAssetUrl(pathOrUrl: string): string {
 }
 let csrfToken: string | null = null
 
+export type ApiErrorMetadata = {
+  code?: string
+  requestId?: string
+  details?: Record<string, string>
+}
+
 export class ApiError extends Error {
   status: number
+  code?: string
+  requestId?: string
+  details?: Record<string, string>
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, metadata?: ApiErrorMetadata) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = metadata?.code
+    this.requestId = metadata?.requestId
+    this.details = metadata?.details
   }
 }
 
@@ -310,6 +335,8 @@ export type ApiAdmissionApplication = {
   preferredProgram: string
   admissionType: string
   status: string
+  faydaVerified?: boolean
+  faydaVerifiedAt?: string
   documentsUploaded?: Record<string, boolean>
   documentsVerified?: Record<string, boolean>
   submittedAt?: string
@@ -330,6 +357,9 @@ export type ApiAdmissionSettings = {
   deadlineDate: string
   maxApplicants: number
   lateFeeApplied: boolean
+  publicSignupEnabled?: boolean
+  publicSignupRequireFayda?: boolean
+  publicSignupAllowedTypes?: string
 }
 
 export type ApiAdmissionDocumentRecord = {
@@ -449,100 +479,61 @@ export type ApiGraduationRecord = {
   registrarApproved: boolean
 }
 
-export type ApiPublicAnnouncement = {
-  id: string
-  category: string
-  date: string
-  title: string
-  summary: string
+export type ApiMFAStatus = {
+  enabled: boolean
+  pendingEnrollment: boolean
+  recoveryCodesRemaining: number
+  enabledAt?: string
 }
 
-export type ApiPublicSlide = {
-  id: string
-  eyebrow: string
-  title: string
-  description: string
-  image: string
-  alt: string
+export type ApiMFAEnrollResponse = {
+  secret: string
+  otpauthUri: string
+  recoveryCodes: string[]
 }
 
-export type ApiPublicVideoChapter = {
-  id: string
-  title: string
-  duration: string
-  seekSec: number
-  summary: string
+export type ApiClientOptions = {
+  onUnauthorized?: () => Promise<string | null>
 }
 
-export type ApiPublicTuitionSchedule = {
-  ratePerCredit: number
-  registrationFee: number
-  techFee: number
-  currency: string
-}
+let defaultUnauthorizedHandler: (() => Promise<string | null>) | undefined
 
-export type ApiPublicPortalContent = {
-  foundedYear: number
-  foundedEthiopianYear: string
-  graduatedStudents: number
-  campusLocation: string
-  historyDocumentUrl: string
-  videoUrl: string
-  tuitionSchedule: ApiPublicTuitionSchedule
-  slides: ApiPublicSlide[]
-  videoChapters: ApiPublicVideoChapter[]
-  announcements: ApiPublicAnnouncement[]
-}
-
-export type ApiPublicInquiryRequest = {
-  fullName: string
-  email: string
-  phone: string
-  preferredProgram: string
-  admissionType: string
-  notes?: string
-}
-
-export type ApiPublicInquiryResponse = {
-  inquiryId: string
-  status: string
-  submittedAt: string
-  message: string
-}
-
-export type ApiPublicOverview = {
-  academicUnits: ApiAcademicUnit[]
-  placementOptions: ApiPlacementOption[]
-  courseCatalog: ApiCourseCatalogItem[]
-  academicYears: ApiAcademicYear[]
-  admissionSettings: ApiAdmissionSettings
-  requiredDocuments: string[]
-  foundedYear?: number
-  foundedEthiopianYear?: string
-  graduatedStudents?: number
-  campusLocation?: string
-  historyDocumentUrl?: string
-  videoUrl?: string
-  tuitionSchedule?: ApiPublicTuitionSchedule
-  slides?: ApiPublicSlide[]
-  videoChapters?: ApiPublicVideoChapter[]
-  announcements?: ApiPublicAnnouncement[]
+export function setDefaultUnauthorizedHandler(handler?: () => Promise<string | null>) {
+  defaultUnauthorizedHandler = handler
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>
 
-export function createApiClient(getToken: () => string | null = () => null) {
+export function createApiClient(getToken: () => string | null = () => null, clientOptions?: ApiClientOptions) {
+  const onUnauthorized = clientOptions?.onUnauthorized ?? defaultUnauthorizedHandler
+  const request = <T>(path: string, options: RequestInit & { token?: string | null } = {}) =>
+    _request<T>(path, { ...options, onUnauthorized })
+  const requestText = (path: string, options: RequestInit & { token?: string | null } = {}) =>
+    _requestText(path, { ...options, onUnauthorized })
+  const requestBlob = (path: string, options: RequestInit & { token?: string | null } = {}) =>
+    _requestBlob(path, { ...options, onUnauthorized })
+  const requestMultipart = <T>(path: string, body: FormData, token?: string | null) =>
+    _requestMultipart<T>(path, body, token, onUnauthorized)
+
   return {
-    publicOverview: () => request<ApiPublicOverview>('/public/overview'),
-    submitPublicInquiry: (payload: ApiPublicInquiryRequest) =>
-      request<ApiPublicInquiryResponse>('/public/inquiries', {
+    publicAdmissionConfig: () =>
+      request<PublicAdmissionConfig>('/public/admission/config'),
+    publicRegisterApplicant: async (payload: PublicRegisterApplicantRequest) => {
+      if (!csrfToken) await request<{ ready: boolean }>('/auth/csrf')
+      return request<LoginResponse>('/public/admission/register', {
         method: 'POST',
         body: JSON.stringify(payload),
-      }),
-    login: (username: string, password: string) =>
+      })
+    },
+    login: (username: string, password: string, mfa?: { totpCode?: string; recoveryCode?: string }) =>
       request<LoginResponse>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({
+          username,
+          password,
+          ...(mfa?.totpCode ? { totpCode: mfa.totpCode } : {}),
+          ...(mfa?.recoveryCode ? { recoveryCode: mfa.recoveryCode } : {}),
+        }),
       }),
     refreshSession: async () => {
       if (!csrfToken) await request<{ ready: boolean }>('/auth/csrf')
@@ -565,6 +556,26 @@ export function createApiClient(getToken: () => string | null = () => null) {
         token: getToken(),
         body: JSON.stringify({ currentPassword, newPassword }),
       }),
+    mfaStatus: () => request<ApiMFAStatus>('/users/me/mfa', { token: getToken() }),
+    enrollMFA: () =>
+      request<ApiMFAEnrollResponse>('/users/me/mfa/enroll', {
+        method: 'POST',
+        token: getToken(),
+      }),
+    verifyMFA: (code: string) =>
+      request<ApiMFAStatus>('/users/me/mfa/verify', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify({ code }),
+      }),
+    disableMFA: (currentPassword: string, code: string) =>
+      request<ApiMFAStatus>('/users/me/mfa/disable', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify({ currentPassword, code }),
+      }),
+    exportStudentsCsv: () => requestText('/registrar/students/export', { token: getToken() }),
+    exportAuditLogsCsv: () => requestText('/admin/audit-logs/export', { token: getToken() }),
     notifications: () => request<ApiNotification[]>('/notifications', { token: getToken() }),
     markNotificationRead: (notificationId: string) =>
       request<ApiNotification>(`/notifications/${notificationId}/read`, {
@@ -628,17 +639,6 @@ export function createApiClient(getToken: () => string | null = () => null) {
         token: getToken(),
         body: JSON.stringify(payload),
       }),
-    updatePublicContent: (payload: ApiPublicPortalContent) =>
-      request<ApiPublicPortalContent>('/registrar/public-content', {
-        method: 'PUT',
-        token: getToken(),
-        body: JSON.stringify(payload),
-      }),
-    uploadPublicMedia: (file: File) => {
-      const form = new FormData()
-      form.append('file', file, file.name)
-      return requestMultipart<{ url: string; fileName: string }>('/registrar/public-content/media', form, getToken())
-    },
     studentTranscript: () => request<ApiTranscript>('/student/transcript', { token: getToken() }),
     studentTranscriptRequests: () => request<ApiTranscriptRequest[]>('/student/transcript/requests', { token: getToken() }),
     createTranscriptRequest: (type = 'Official') =>
@@ -906,13 +906,25 @@ export function createApiClient(getToken: () => string | null = () => null) {
         body: JSON.stringify({ role, code }),
       }),
     auditLogs: () => request<ApiAuditLog[]>('/admin/audit-logs', { token: getToken() }),
+    securityEvents: () => request<SecurityEvent[]>('/admin/security-events', { token: getToken() }),
     adminSettings: () =>
       request<{
         academicYear: string
         placementRound: string
         transcriptMode: string
         auditLogging: string
+        publicSignupEnabled?: boolean
+        publicSignupRequireFayda?: boolean
+        publicSignupAllowedTypes?: string
+        registrationStatus?: string
+        deadlineDate?: string
       }>('/admin/settings', { token: getToken() }),
+    updateAdminPublicSignupSettings: (payload: PublicSignupSettingsUpdate) =>
+      request<ApiAdmissionSettings>('/admin/settings/public-signup', {
+        method: 'PUT',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
     academicYears: () => request<ApiAcademicYear[]>('/admin/academic-years', { token: getToken() }),
     createAcademicYear: (payload: ApiCreateAcademicYearRequest) =>
       request<ApiAcademicYear>('/admin/academic-years', {
@@ -939,6 +951,19 @@ export function createApiClient(getToken: () => string | null = () => null) {
         token: getToken(),
         body: JSON.stringify(payload),
       }),
+    faydaStatus: () => request<FaydaOTPStatus>('/student/fayda/status', { token: getToken() }),
+    sendFaydaOTP: (payload: { nationalId: string; channel?: 'sms' | 'email'; destination?: string }) =>
+      request<FaydaSendOTPResponse>('/student/fayda/otp/send', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
+    verifyFaydaOTP: (payload: { nationalId: string; otp: string }) =>
+      request<FaydaOTPStatus>('/student/fayda/otp/verify', {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
     studentFinanceStatement: () =>
       request<TuitionStatement>('/student/finance/statement', { token: getToken() }),
     studentPayTuition: (payload: { amount: number; method: string; referenceCode?: string; description?: string }) =>
@@ -947,13 +972,32 @@ export function createApiClient(getToken: () => string | null = () => null) {
         token: getToken(),
         body: JSON.stringify(payload),
       }),
+    financeSettings: () =>
+      request<FinanceSettings>('/finance/settings', { token: getToken() }),
+    updateFinanceSettings: (payload: FinanceSettings) =>
+      request<FinanceSettings>('/finance/settings', {
+        method: 'PUT',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
     financeTuitionStatement: (studentId: string) =>
       request<TuitionStatement>(`/finance/tuition/${studentId}`, { token: getToken() }),
+    updateStudentBillingPlan: (studentId: string, payload: { fundingType: string; costSharingPct: number; scholarshipPct: number; notes?: string }) =>
+      request<TuitionStatement>(`/finance/tuition/${encodeURIComponent(studentId)}/plan`, {
+        method: 'PUT',
+        token: getToken(),
+        body: JSON.stringify(payload),
+      }),
     recordFinancePayment: (payload: { studentId: string; amount: number; method: string; referenceCode?: string; description?: string }) =>
       request<PaymentTransaction>('/finance/pay', {
         method: 'POST',
         token: getToken(),
         body: JSON.stringify(payload),
+      }),
+    verifyPaymentTransaction: (paymentId: string) =>
+      request<PaymentTransaction>(`/finance/payments/${encodeURIComponent(paymentId)}/verify`, {
+        method: 'POST',
+        token: getToken(),
       }),
     paymentTransactions: () =>
       request<PaymentTransaction[]>('/finance/payments', { token: getToken() }),
@@ -961,27 +1005,126 @@ export function createApiClient(getToken: () => string | null = () => null) {
       requestText(`/academic/lms/moodle-export${sectionId ? `?sectionId=${encodeURIComponent(sectionId)}` : ''}`, { token: getToken() }),
     exportCanvasRoster: (sectionId?: string) =>
       requestText(`/academic/lms/canvas-export${sectionId ? `?sectionId=${encodeURIComponent(sectionId)}` : ''}`, { token: getToken() }),
+    officeClearances: () =>
+      request<OfficeClearanceItem[]>('/clearance/offices', { token: getToken() }),
+    approveOfficeClearance: (studentId: string, office: string) =>
+      request<OfficeClearanceItem>(`/department/clearance/${encodeURIComponent(studentId)}/approve`, {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify({ office }),
+      }),
+    holdOfficeClearance: (studentId: string, office: string, reason: string) =>
+      request<OfficeClearanceItem>(`/department/clearance/${encodeURIComponent(studentId)}/hold`, {
+        method: 'POST',
+        token: getToken(),
+        body: JSON.stringify({ office, reason }),
+      }),
   }
 }
 
-async function requestText(path: string, options: RequestInit & { token?: string | null } = {}): Promise<string> {
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504])
+const RETRY_DELAYS_MS = [150, 450]
+
+async function performFetch(
+  path: string,
+  options: RequestInit & { timeoutMs?: number; retry?: boolean; onUnauthorized?: () => Promise<string | null> } = {},
+): Promise<Response> {
+  const method = (options.method ?? 'GET').toUpperCase()
+  const allowRetry = options.retry ?? (method === 'GET' || method === 'HEAD')
+  const maxAttempts = allowRetry ? RETRY_DELAYS_MS.length + 1 : 1
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const headers = new Headers(options.headers)
+  let refreshedOn401 = false
+  let refreshedCsrf = false
+
+  let lastError: unknown
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const controller = options.signal ? null : new AbortController()
+    const timer = controller ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : undefined
+    try {
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers,
+        signal: options.signal ?? controller?.signal,
+        credentials: options.credentials ?? 'include',
+      })
+      updateCsrfToken(response)
+      if (response.status === 401 && !refreshedOn401 && options.onUnauthorized && headers.has('Authorization')) {
+        refreshedOn401 = true
+        const nextToken = await options.onUnauthorized()
+        if (nextToken) {
+          headers.set('Authorization', `Bearer ${nextToken}`)
+          if (requiresCsrf(method) && csrfToken) {
+            headers.set('X-CSRF-Token', csrfToken)
+          }
+          attempt -= 1
+          continue
+        }
+      }
+      if (!response.ok && allowRetry && RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxAttempts - 1) {
+        await delay(RETRY_DELAYS_MS[attempt])
+        continue
+      }
+      if (!response.ok) {
+        const apiError = await readApiError(response)
+        if (
+          apiError.status === 403 &&
+          !refreshedCsrf &&
+          requiresCsrf(method) &&
+          path !== '/auth/login' &&
+          /csrf/i.test(apiError.message)
+        ) {
+          refreshedCsrf = true
+          const freshCsrf = await refreshCsrfToken()
+          if (freshCsrf) {
+            headers.set('X-CSRF-Token', freshCsrf)
+            attempt -= 1
+            continue
+          }
+        }
+        throw apiError
+      }
+      return response
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error
+      }
+      lastError = error
+      const aborted = error instanceof DOMException && error.name === 'AbortError'
+      if (!allowRetry || aborted || attempt >= maxAttempts - 1) {
+        throw error
+      }
+      await delay(RETRY_DELAYS_MS[attempt])
+    } finally {
+      if (timer !== undefined) {
+        globalThis.clearTimeout(timer)
+      }
+    }
+  }
+  throw lastError
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms))
+}
+
+async function _requestText(
+  path: string,
+  options: RequestInit & { token?: string | null; onUnauthorized?: () => Promise<string | null> } = {},
+): Promise<string> {
   const headers = new Headers(options.headers)
   if (options.token) {
     headers.set('Authorization', `Bearer ${options.token}`)
   }
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: options.credentials ?? 'include',
-  })
-  updateCsrfToken(response)
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response))
-  }
+  const response = await performFetch(path, { ...options, headers })
   return response.text()
 }
 
-async function request<T>(path: string, options: RequestInit & { token?: string | null } = {}): Promise<T> {
+async function _request<T>(
+  path: string,
+  options: RequestInit & { token?: string | null; onUnauthorized?: () => Promise<string | null> } = {},
+): Promise<T> {
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/json')
 
@@ -994,36 +1137,33 @@ async function request<T>(path: string, options: RequestInit & { token?: string 
   }
   if (requiresCsrf(options.method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: options.credentials ?? 'include',
-  })
-  updateCsrfToken(response)
-
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response))
-  }
-
+  const response = await performFetch(path, { ...options, headers })
   return response.json() as Promise<T>
 }
 
-async function requestMultipart<T>(path: string, body: FormData, token?: string | null): Promise<T> {
+async function _requestMultipart<T>(
+  path: string,
+  body: FormData,
+  token?: string | null,
+  onUnauthorized?: () => Promise<string | null>,
+): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await performFetch(path, {
     method: 'POST',
     headers,
     body,
-    credentials: 'include',
+    retry: false,
+    onUnauthorized,
   })
-  updateCsrfToken(response)
-  if (!response.ok) throw new ApiError(response.status, await readErrorMessage(response))
   return response.json() as Promise<T>
 }
 
-async function requestBlob(path: string, options: RequestInit & { token?: string | null } = {}): Promise<Blob> {
+async function _requestBlob(
+  path: string,
+  options: RequestInit & { token?: string | null; onUnauthorized?: () => Promise<string | null> } = {},
+): Promise<Blob> {
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/pdf')
 
@@ -1031,17 +1171,7 @@ async function requestBlob(path: string, options: RequestInit & { token?: string
     headers.set('Authorization', `Bearer ${options.token}`)
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: options.credentials ?? 'include',
-  })
-  updateCsrfToken(response)
-
-  if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response))
-  }
-
+  const response = await performFetch(path, { ...options, headers })
   return response.blob()
 }
 
@@ -1055,11 +1185,34 @@ function updateCsrfToken(response: Response) {
   if (token) csrfToken = token
 }
 
-async function readErrorMessage(response: Response) {
+async function refreshCsrfToken(): Promise<string | null> {
   try {
-    const payload = (await response.json()) as { error?: string }
-    return payload.error ?? response.statusText
+    const response = await fetch(`${API_BASE_URL}/auth/csrf`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+    updateCsrfToken(response)
+    return response.headers.get('X-CSRF-Token') ?? csrfToken
   } catch {
-    return response.statusText
+    return null
+  }
+}
+
+export async function readApiError(response: Response): Promise<ApiError> {
+  try {
+    const payload = (await response.json()) as {
+      error?: string
+      code?: string
+      requestId?: string
+      details?: Record<string, string>
+    }
+    return new ApiError(response.status, payload.error ?? response.statusText, {
+      code: payload.code,
+      requestId: payload.requestId,
+      details: payload.details,
+    })
+  } catch {
+    return new ApiError(response.status, response.statusText)
   }
 }

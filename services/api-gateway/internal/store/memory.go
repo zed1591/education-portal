@@ -31,6 +31,11 @@ type memoryRateLimit struct {
 	ResetAt time.Time
 }
 
+type memoryLoginAttempt struct {
+	Failures    int
+	LockedUntil time.Time
+}
+
 type MemoryStore struct {
 	mu                    sync.RWMutex
 	usersByID             map[string]domain.User
@@ -73,7 +78,28 @@ type MemoryStore struct {
 	paymentsByStudent     map[string][]domain.PaymentTransaction
 	allPayments           []domain.PaymentTransaction
 	nextPaymentNumber     int
-	publicContent         domain.PublicPortalContent
+	faydaVerifications    map[string]memoryFaydaVerification
+	securityEvents        []domain.SecurityEvent
+	nextSecurityEventID   int64
+	failedLogins          map[string]memoryLoginAttempt
+	financeSettings       domain.FinanceSettings
+	studentBillingPlans   map[string]domain.StudentBillingPlanRequest
+	mfaConfigs            map[string]memoryMFAConfig
+	mfaSecretKey          string
+	auditObserver         func(domain.AuditLog)
+	securityObserver      func(domain.SecurityEvent)
+}
+
+func (s *MemoryStore) SetAuditObserver(fn func(domain.AuditLog)) {
+	s.mu.Lock()
+	s.auditObserver = fn
+	s.mu.Unlock()
+}
+
+func (s *MemoryStore) SetSecurityObserver(fn func(domain.SecurityEvent)) {
+	s.mu.Lock()
+	s.securityObserver = fn
+	s.mu.Unlock()
 }
 
 func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword string) (*MemoryStore, error) {
@@ -110,11 +136,23 @@ func NewMemoryStore(adminUsername, adminEmail, adminFullName, adminPassword stri
 		nextTranscriptNumber:  1001,
 		nextIssuedDocument:    1001,
 		nextAccountRequest:    1,
-		nextNotification:      1,
+		nextNotification:      1006,
 		paymentsByStudent:     map[string][]domain.PaymentTransaction{},
 		allPayments:           []domain.PaymentTransaction{},
 		nextPaymentNumber:     1001,
-		publicContent:         DefaultPublicPortalContent(),
+		faydaVerifications:    map[string]memoryFaydaVerification{},
+		securityEvents:        []domain.SecurityEvent{},
+		failedLogins:          map[string]memoryLoginAttempt{},
+		financeSettings: domain.FinanceSettings{
+			PaymentsEnabled:       true,
+			RatePerCredit:         350,
+			RegistrationFee:       500,
+			TechFee:               250,
+			DefaultCostSharingPct: 0,
+			UpdatedBy:             "System",
+		},
+		studentBillingPlans: map[string]domain.StudentBillingPlanRequest{},
+		mfaConfigs:          map[string]memoryMFAConfig{},
 	}
 
 	var idBytes [16]byte
@@ -485,13 +523,25 @@ func (s *MemoryStore) seed() {
 }
 
 func (s *MemoryStore) Authenticate(username, password string) (domain.User, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	if state, ok := s.failedLogins[username]; ok && !state.LockedUntil.IsZero() && now.Before(state.LockedUntil) {
+		return domain.User{}, false
+	}
 
 	account, ok := s.accountsByUsername[username]
 	if !ok || account.Password != password || (account.User.Status != "Active" && account.User.Status != "active" && account.User.Status != "temporary") {
+		state := s.failedLogins[username]
+		state.Failures++
+		if state.Failures >= 5 {
+			state.LockedUntil = now.Add(15 * time.Minute)
+		}
+		s.failedLogins[username] = state
 		return domain.User{}, false
 	}
+	delete(s.failedLogins, username)
 	return account.User, true
 }
 
@@ -1115,10 +1165,51 @@ func (s *MemoryStore) PlacementApplication(studentID string) (domain.PlacementAp
 func (s *MemoryStore) PlacementRankings() []domain.PlacementRanking {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if len(s.placementRankings) == 0 {
+	if len(s.placementRankings) > 0 {
+		return append([]domain.PlacementRanking{}, s.placementRankings...)
+	}
+	if len(s.placementApplications) == 0 {
 		return []domain.PlacementRanking{}
 	}
-	return append([]domain.PlacementRanking{}, s.placementRankings...)
+
+	type pendingEntry struct {
+		studentID string
+		name      string
+		app       domain.PlacementApplication
+	}
+	entries := make([]pendingEntry, 0, len(s.placementApplications))
+	for studentID, app := range s.placementApplications {
+		profile := s.students[studentID]
+		entries = append(entries, pendingEntry{
+			studentID: studentID,
+			name:      profile.FullName,
+			app:       app,
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].app.PlacementScore == entries[j].app.PlacementScore {
+			return entries[i].studentID < entries[j].studentID
+		}
+		return entries[i].app.PlacementScore > entries[j].app.PlacementScore
+	})
+
+	rankings := make([]domain.PlacementRanking, 0, len(entries))
+	for i, entry := range entries {
+		firstChoice := "Pending"
+		if len(entry.app.Preferences) > 0 && entry.app.Preferences[0] != "" {
+			firstChoice = entry.app.Preferences[0]
+		}
+		rankings = append(rankings, domain.PlacementRanking{
+			Rank:        i + 1,
+			StudentID:   entry.studentID,
+			Name:        entry.name,
+			Score:       entry.app.PlacementScore,
+			CGPA:        entry.app.CGPA,
+			FirstChoice: firstChoice,
+			Status:      "Pending Publication",
+		})
+	}
+	return rankings
 }
 
 func (s *MemoryStore) PublishPlacementResults() ([]domain.PlacementRanking, error) {
@@ -1848,7 +1939,7 @@ func courseResultVisibleTo(user domain.User, result domain.CourseResult) bool {
 	case domain.RoleDepartmentHead:
 		return result.Department == user.Department
 	case domain.RoleStudent:
-		return result.StudentID == user.StudentID && result.Status == "Posted"
+		return user.StudentID != "" && result.StudentID == user.StudentID && result.Status == "Posted"
 	default:
 		return false
 	}
@@ -1862,7 +1953,7 @@ func registrationVisibleTo(user domain.User, registration domain.SemesterRegistr
 		student, ok := students[registration.StudentID]
 		return ok && student.Department == user.Department
 	case domain.RoleStudent:
-		return registration.StudentID == user.StudentID
+		return user.StudentID != "" && registration.StudentID == user.StudentID
 	default:
 		return false
 	}
@@ -1937,15 +2028,10 @@ func (s *MemoryStore) ApproveFinance(studentID string) (domain.FinanceClearance,
 		for index := range graduation.Clearance {
 			if graduation.Clearance[index].Office == "Finance" {
 				graduation.Clearance[index].Status = "Cleared"
-				graduation.Clearance[index].LastUpdate = "May 31, 2026"
-			}
-			if graduation.Clearance[index].Office == "Registrar" {
-				graduation.Clearance[index].Status = "Ready for final approval"
-				graduation.Clearance[index].LastUpdate = "May 31, 2026"
+				graduation.Clearance[index].LastUpdate = time.Now().UTC().Format("Jan 02, 2006")
 			}
 		}
-		graduation.Eligible = true
-		graduation.Status = "Eligible"
+		syncMemoryGraduationClearance(&graduation)
 		s.graduationRecords[studentID] = graduation
 	}
 
@@ -1967,14 +2053,12 @@ func (s *MemoryStore) MarkFinancePending(studentID, balance string) (domain.Fina
 	record.Status = "Outstanding balance"
 	s.financeClearance[studentID] = record
 	if grad, ok := s.graduationRecords[studentID]; ok {
-		grad.Eligible = false
-		grad.Status = "Pending clearance"
-		grad.RegistrarOK = false
 		for i := range grad.Clearance {
 			if grad.Clearance[i].Office == "Finance" {
 				grad.Clearance[i].Status = "Outstanding balance"
 			}
 		}
+		syncMemoryGraduationClearance(&grad)
 		s.graduationRecords[studentID] = grad
 	}
 	return record, nil
@@ -2011,45 +2095,74 @@ func (s *MemoryStore) AuditLogs() []domain.AuditLog {
 }
 
 func defaultPermissionsByRole() map[domain.Role][]domain.Permission {
+	// Student permissions
 	studentRead := domain.Permission{Code: "student:read_own", Description: "Read own student profile and records"}
 	studentPlacement := domain.Permission{Code: "student:apply_placement", Description: "Submit placement preferences"}
+	
+	// Instructor permissions
 	instructorGrades := domain.Permission{Code: "instructor:enter_grades", Description: "Enter and submit assigned course results"}
+	
+	// Registrar permissions - operational workflows
 	registrarRecords := domain.Permission{Code: "registrar:manage_records", Description: "Manage student academic records"}
 	registrarGrades := domain.Permission{Code: "registrar:post_grades", Description: "Post approved grades to official records"}
 	registrarTranscript := domain.Permission{Code: "registrar:approve_transcript", Description: "Approve official transcript requests"}
 	registrarGraduation := domain.Permission{Code: "registrar:approve_graduation", Description: "Approve final graduation status"}
 	registrarStaff := domain.Permission{Code: "registrar:manage_staff", Description: "Create and supervise registrar office staff accounts"}
-	structureUnits := domain.Permission{Code: "structure:manage_academic_units", Description: "Register colleges, schools, faculties, institutes, and departments"}
+	registrarStructure := domain.Permission{Code: "registrar:manage_structure", Description: "Register colleges, schools, faculties, institutes, and departments"}
+	registrarPlacement := domain.Permission{Code: "registrar:publish_placement", Description: "Publish final placement results"}
+	
+	// Admission permissions
 	admissionView := domain.Permission{Code: "admission:view_applications", Description: "View admission applications"}
 	admissionDecide := domain.Permission{Code: "admission:decide_applications", Description: "Approve or reject admission applications"}
 	admissionProfiles := domain.Permission{Code: "admission:create_student_profiles", Description: "Create student profiles for admitted applicants"}
+	
+	// Registration permissions
 	registrationEnrollment := domain.Permission{Code: "registration:manage_enrollment", Description: "Register students and manage add/drop requests"}
 	registrationSections := domain.Permission{Code: "registration:assign_sections", Description: "Create course sections and assign instructors"}
 	registrationView := domain.Permission{Code: "registration:view_registrations", Description: "View official semester registration records"}
 	registrationDrop := domain.Permission{Code: "registration:drop_courses", Description: "Process student course drops during registration"}
+	
+	// Records permissions
 	recordsUpdate := domain.Permission{Code: "records:update_records", Description: "Update academic and personal student records"}
 	recordsVerify := domain.Permission{Code: "records:verify_grades", Description: "Verify grades received from instructors"}
 	recordsDocuments := domain.Permission{Code: "records:issue_documents", Description: "Issue transcripts and academic documents"}
+	
+	// Department permissions
 	departmentPlacement := domain.Permission{Code: "department:review_placement", Description: "Review department placement applicants"}
-	placementPublish := domain.Permission{Code: "placement:publish_results", Description: "Publish final placement results"}
 	departmentGrades := domain.Permission{Code: "department:approve_grades", Description: "Approve submitted department course results"}
+	
+	// Finance permissions
 	financeClearance := domain.Permission{Code: "finance:manage_clearance", Description: "Manage finance clearance"}
-	adminUsers := domain.Permission{Code: "admin:manage_users", Description: "Manage users and roles"}
+	
+	// Admin permissions - system administration only
+	adminUsers := domain.Permission{Code: "admin:manage_users", Description: "Manage system users and assign roles"}
 	adminCalendar := domain.Permission{Code: "admin:manage_academic_calendar", Description: "Create and activate institutional academic years"}
-	adminAudit := domain.Permission{Code: "admin:view_audit_logs", Description: "View audit logs"}
+	adminAudit := domain.Permission{Code: "admin:view_audit_logs", Description: "View system audit logs"}
 	adminAccountRequests := domain.Permission{Code: "admin:approve_account_requests", Description: "Approve or reject account provisioning requests"}
+	
+	// Shared permissions
 	notifications := domain.Permission{Code: "notifications:view", Description: "View personal portal notifications"}
 
 	return map[domain.Role][]domain.Permission{
-		domain.RoleStudent:    {studentRead, studentPlacement, registrationView, notifications},
-		domain.RoleInstructor: {instructorGrades, notifications},
+		domain.RoleStudent: {
+			studentRead,
+			studentPlacement,
+			registrationView,
+			notifications,
+		},
+		domain.RoleInstructor: {
+			instructorGrades,
+			notifications,
+		},
+		// Registrar Manager: Full registrar authority WITHOUT admin powers
 		domain.RoleRegistrarManager: {
 			registrarRecords,
 			registrarGrades,
 			registrarTranscript,
 			registrarGraduation,
 			registrarStaff,
-			structureUnits,
+			registrarStructure,
+			registrarPlacement,
 			admissionView,
 			admissionDecide,
 			admissionProfiles,
@@ -2057,18 +2170,48 @@ func defaultPermissionsByRole() map[domain.Role][]domain.Permission {
 			registrationSections,
 			registrationView,
 			registrationDrop,
-			placementPublish,
 			recordsUpdate,
 			recordsVerify,
 			recordsDocuments,
-			adminUsers,
 			notifications,
 		},
-		domain.RoleAdmissionOfficer:    {admissionView, admissionDecide, admissionProfiles, notifications},
-		domain.RoleRegistrationOfficer: {registrationEnrollment, registrationSections, registrationView, registrationDrop, registrarRecords, notifications},
-		domain.RoleRecordsOfficer:      {recordsUpdate, recordsVerify, recordsDocuments, registrarTranscript, registrarGraduation, registrarGrades, registrationView, notifications},
-		domain.RoleDepartmentHead:      {departmentPlacement, departmentGrades, registrationSections, registrationView, registrationDrop, notifications},
-		domain.RoleFinanceOfficer:      {financeClearance, notifications},
+		domain.RoleAdmissionOfficer: {
+			admissionView,
+			admissionDecide,
+			admissionProfiles,
+			notifications,
+		},
+		domain.RoleRegistrationOfficer: {
+			registrationEnrollment,
+			registrationSections,
+			registrationView,
+			registrationDrop,
+			registrarRecords,
+			notifications,
+		},
+		domain.RoleRecordsOfficer: {
+			recordsUpdate,
+			recordsVerify,
+			recordsDocuments,
+			registrarTranscript,
+			registrarGraduation,
+			registrarGrades,
+			registrationView,
+			notifications,
+		},
+		domain.RoleDepartmentHead: {
+			departmentPlacement,
+			departmentGrades,
+			registrationSections,
+			registrationView,
+			registrationDrop,
+			notifications,
+		},
+		domain.RoleFinanceOfficer: {
+			financeClearance,
+			notifications,
+		},
+		// Admin: System administration only
 		domain.RoleAdmin: {
 			adminUsers,
 			adminCalendar,
@@ -2178,6 +2321,15 @@ func (s *MemoryStore) Notifications(userID string) []domain.Notification {
 	return append([]domain.Notification{}, items...)
 }
 
+func (s *MemoryStore) CreateNotification(userID, title, body string) (domain.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(userID) == "" {
+		return domain.Notification{}, errors.New("user id is required")
+	}
+	return s.notifyUserLocked(userID, title, body), nil
+}
+
 func (s *MemoryStore) MarkNotificationRead(userID, notificationID string) (domain.Notification, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2206,8 +2358,19 @@ func (s *MemoryStore) AppendAudit(actor domain.User, action, entityType, entityI
 	_ = entityType
 	_ = entityID
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.appendAuditLocked(actor.Role, action, status)
+	entry := domain.AuditLog{
+		Time:   time.Now().UTC().Format(time.RFC3339),
+		Actor:  formatAuditActor(actor),
+		Action: strings.TrimSpace(action),
+		Status: strings.TrimSpace(status),
+	}
+	s.auditLogs = append([]domain.AuditLog{entry}, s.auditLogs...)
+	observer := s.auditObserver
+	s.mu.Unlock()
+
+	if observer != nil {
+		observer(entry)
+	}
 }
 
 func (s *MemoryStore) notifyRoleLocked(role domain.Role, title, body string) {
@@ -2218,15 +2381,17 @@ func (s *MemoryStore) notifyRoleLocked(role domain.Role, title, body string) {
 	}
 }
 
-func (s *MemoryStore) notifyUserLocked(userID, title, body string) {
+func (s *MemoryStore) notifyUserLocked(userID, title, body string) domain.Notification {
 	id := fmt.Sprintf("NOT-%04d", s.nextNotification)
 	s.nextNotification++
-	s.notifications[userID] = append([]domain.Notification{{
+	created := domain.Notification{
 		ID:        id,
 		Title:     title,
 		Body:      body,
-		CreatedAt: "now",
-	}}, s.notifications[userID]...)
+		CreatedAt: time.Now().UTC().Format("2006-01-02 15:04"),
+	}
+	s.notifications[userID] = append([]domain.Notification{created}, s.notifications[userID]...)
+	return created
 }
 
 func gradePoint(grade string) float64 {
@@ -2251,3 +2416,12 @@ func gradePoint(grade string) float64 {
 		return 0
 	}
 }
+
+func (s *MemoryStore) Type() string {
+	return "memory"
+}
+
+func (s *MemoryStore) Pool() interface{} {
+	return nil
+}
+

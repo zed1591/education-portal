@@ -60,14 +60,21 @@ export interface DepartmentTelemetry {
   utilizationPct: number
 }
 
+export interface KpiProgress {
+  current: number
+  max: number
+  label?: string
+}
+
 export interface KpiMetric {
   id: string
   label: string
   value: string
   delta: string
-  trend: 'up' | 'down' | 'flat'
+  trend: 'up' | 'down' | 'flat' | 'attention'
   tone: 'primary' | 'success' | 'warning' | 'danger' | 'purple'
-  sparkline: number[]
+  sparkline?: number[]
+  progress?: KpiProgress
   helper: string
   targetView?: View
   targetTab?: string
@@ -155,14 +162,8 @@ export function classifySeverity(status: string, action = ''): TelemetrySeverity
   return 'info'
 }
 
-function deterministicSeries(seed: number, base: number, len = 8): number[] {
-  const safeBase = Math.max(base, 1)
-  const out: number[] = []
-  for (let i = 0; i < len; i += 1) {
-    const wave = Math.sin((i + 1) * 0.9 + seed * 0.7) * 0.22 + (i / len) * 0.25
-    out.push(Math.max(1, Math.round(safeBase * (0.7 + wave))))
-  }
-  return out
+function realSeries(values: number[]): number[] | undefined {
+  return values.length >= 2 ? values : undefined
 }
 
 export function buildDiscoverEvents(input: TelemetryInput): TelemetryEvent[] {
@@ -675,9 +676,8 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Session Status',
         value: 'Locked',
         delta: 'Auth Required',
-        trend: 'flat',
+        trend: 'attention',
         tone: 'warning',
-        sparkline: [2, 2, 2, 2, 2, 2],
         helper: 'Sign in to view portal activity',
       },
     ]
@@ -691,15 +691,19 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
     const pendingTranscripts = input.transcriptRequestsData.filter((t) => !String(t.status).toLowerCase().includes('approved')).length
     const enrolledApplicants = input.admissionApplicationsData.filter((a) => a.status === 'Enrolled as student').length
     const slaHealth = pendingTranscripts <= 5 ? 'On Schedule' : 'High Backlog'
+    const unitStudentCounts = realSeries(input.academicUnitsData.map((u) => u.students))
     return [
       {
         id: 'reg-enrollment',
         label: 'Total Student Registry',
         value: input.studentRowsData.length.toLocaleString(),
         delta: `${activeStudents} active`,
-        trend: 'up',
+        trend: activeStudents > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(1, input.studentRowsData.length || 10),
+        sparkline: unitStudentCounts,
+        progress: !unitStudentCounts && input.studentRowsData.length > 0
+          ? { current: activeStudents, max: input.studentRowsData.length, label: `${activeStudents}/${input.studentRowsData.length} active` }
+          : undefined,
         helper: `${input.registrationsCount} semester registrations`,
         targetView: 'records',
         targetTab: 'list',
@@ -711,7 +715,11 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: `${enrolledApplicants} enrolled`,
         trend: enrolledApplicants > 0 ? 'up' : 'flat',
         tone: 'purple',
-        sparkline: deterministicSeries(2, input.admissionApplicationsData.length || 8),
+        progress: {
+          current: enrolledApplicants,
+          max: Math.max(input.admissionApplicationsData.length, 1),
+          label: `${enrolledApplicants} enrolled`,
+        },
         helper: `${input.academicUnitsData.length} academic units active`,
         targetView: 'admission',
         targetTab: 'queue',
@@ -721,9 +729,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Transcript Queue',
         value: String(pendingTranscripts),
         delta: slaHealth,
-        trend: pendingTranscripts > 5 ? 'down' : 'up',
+        trend: pendingTranscripts > 5 ? 'attention' : 'up',
         tone: pendingTranscripts > 5 ? 'warning' : 'success',
-        sparkline: deterministicSeries(3, pendingTranscripts + 2),
+        progress: {
+          current: Math.max(0, input.transcriptRequestsData.length - pendingTranscripts),
+          max: Math.max(input.transcriptRequestsData.length, 1),
+          label: `${input.transcriptRequestsData.length - pendingTranscripts}/${input.transcriptRequestsData.length} processed`,
+        },
         helper: `${input.transcriptRequestsData.length} total requests`,
         targetView: 'transcript',
         targetTab: 'request',
@@ -735,7 +747,11 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: `${clearance.cleared}/${clearance.total} offices`,
         trend: clearance.percent >= 80 ? 'up' : 'flat',
         tone: clearance.percent >= 80 ? 'success' : 'warning',
-        sparkline: deterministicSeries(4, Math.max(clearance.percent, 12)),
+        progress: {
+          current: clearance.cleared,
+          max: Math.max(clearance.total, 1),
+          label: `${clearance.cleared}/${clearance.total}`,
+        },
         helper: `${input.courseSectionsData.length} course sections live`,
         targetView: 'graduation',
         targetTab: 'eligibility',
@@ -744,15 +760,20 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
   }
 
   if (input.role === 'Admin') {
+    const activeUsers = input.systemUsersData.filter((row) => String(row[3]).toLowerCase() === 'active').length
     return [
       {
         id: 'adm-users',
         label: 'Provisioned Identities',
         value: String(input.systemUsersData.length),
-        delta: 'Active Directory',
-        trend: 'up',
+        delta: `${activeUsers} active`,
+        trend: activeUsers > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(1, input.systemUsersData.length || 6),
+        progress: {
+          current: activeUsers,
+          max: Math.max(input.systemUsersData.length, 1),
+          label: `${activeUsers}/${input.systemUsersData.length} active`,
+        },
         helper: `${input.accountRequestsData.length} pending requests`,
         targetView: 'admin',
         targetTab: 'users',
@@ -764,7 +785,6 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: 'Enforced',
         trend: 'flat',
         tone: 'purple',
-        sparkline: deterministicSeries(2, input.permissionCount || 12),
         helper: 'Least-privilege role scope',
         targetView: 'admin',
         targetTab: 'roles',
@@ -774,30 +794,22 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'System Audit Log',
         value: String(input.auditLogsData.length),
         delta: 'Immutable Log',
-        trend: 'up',
+        trend: input.auditLogsData.length > 0 ? 'up' : 'flat',
         tone: 'success',
-        sparkline: deterministicSeries(3, input.auditLogsData.length || 10),
         helper: 'Recorded portal activity',
         targetView: 'admin',
         targetTab: 'logs',
-      },
-      {
-        id: 'adm-alerts',
-        label: 'Unread Notifications',
-        value: String(input.notificationsData.filter((n) => !n.readAt).length),
-        delta: 'Inbox',
-        trend: 'flat',
-        tone: input.notificationsData.some((n) => !n.readAt) ? 'warning' : 'success',
-        sparkline: deterministicSeries(4, Math.max(input.notificationsData.length, 3)),
-        helper: `${input.notificationsData.length} total notifications`,
-        targetView: 'admin',
-        targetTab: 'settings',
       },
     ]
   }
 
   if (input.role === 'Student') {
     const cgpaNum = parseFloat(input.transcriptSummary.cgpa || '0')
+    const termGpas = realSeries(
+      input.semestersData.map((s) => Math.max(0, Math.round(parseFloat(s.gpa || '0') * 25))),
+    )
+    const courseRecordCount = input.courseResultsData.length || input.semestersData.reduce((acc, s) => acc + s.courses.length, 0)
+    const termCourseCounts = realSeries(input.semestersData.map((s) => s.courses.length))
     return [
       {
         id: 'stu-cgpa',
@@ -806,9 +818,8 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: cgpaNum >= 3.0 ? 'Good Standing' : 'Active Track',
         trend: cgpaNum >= 3.0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: input.semestersData.length > 0
-          ? input.semestersData.map((s) => Math.max(1, Math.round(parseFloat(s.gpa || '3') * 25)))
-          : deterministicSeries(1, 75),
+        sparkline: termGpas,
+        progress: !termGpas ? { current: Math.round(cgpaNum * 25), max: 100, label: `${cgpaNum.toFixed(2)} / 4.00` } : undefined,
         helper: `${input.transcriptSummary.credits} credits completed`,
         targetView: 'transcript',
         targetTab: 'preview',
@@ -820,7 +831,6 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: input.studentProfile.department || 'Pending',
         trend: input.placementRank ? 'up' : 'flat',
         tone: 'purple',
-        sparkline: deterministicSeries(2, input.placementRank ? Math.max(10, 50 - input.placementRank) : 12),
         helper: input.studentProfile.program || 'Academic program',
         targetView: 'placement',
       },
@@ -829,9 +839,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Graduation Clearance',
         value: `${clearance.percent}%`,
         delta: `${clearance.cleared}/${clearance.total} cleared`,
-        trend: clearance.percent === 100 ? 'up' : 'flat',
+        trend: clearance.percent === 100 ? 'up' : 'attention',
         tone: clearance.percent === 100 ? 'success' : 'warning',
-        sparkline: deterministicSeries(3, Math.max(clearance.percent, 15)),
+        progress: {
+          current: clearance.cleared,
+          max: Math.max(clearance.total, 1),
+          label: `${clearance.cleared}/${clearance.total}`,
+        },
         helper: input.financeCleared ? 'Finance verified' : 'Finance review pending',
         targetView: 'graduation',
         targetTab: 'clearance',
@@ -839,11 +853,11 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
       {
         id: 'stu-results',
         label: 'Course Records',
-        value: String(input.courseResultsData.length || input.semestersData.reduce((acc, s) => acc + s.courses.length, 0)),
+        value: String(courseRecordCount),
         delta: input.transcriptApproved ? 'Transcript Ready' : input.transcriptSummary.status || 'Active',
-        trend: 'up',
+        trend: courseRecordCount > 0 ? 'up' : 'flat',
         tone: 'success',
-        sparkline: deterministicSeries(4, Math.max(input.courseResultsData.length, 6)),
+        sparkline: termCourseCounts,
         helper: `${input.semestersData.length} term(s) recorded`,
         targetView: 'results',
         targetTab: 'mine',
@@ -859,9 +873,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Pending Finance Holds',
         value: String(financeStats.pending),
         delta: financeStats.pending > 0 ? 'Needs Review' : 'Clear',
-        trend: financeStats.pending > 0 ? 'down' : 'up',
+        trend: financeStats.pending > 0 ? 'attention' : 'up',
         tone: financeStats.pending > 0 ? 'warning' : 'success',
-        sparkline: deterministicSeries(1, financeStats.pending + 2),
+        progress: {
+          current: financeStats.pending,
+          max: Math.max(financeStats.total, 1),
+          label: `${financeStats.pending}/${financeStats.total} pending`,
+        },
         helper: 'Awaiting finance decision',
         targetView: 'graduation',
         targetTab: 'clearance',
@@ -871,9 +889,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Cleared Accounts',
         value: String(financeStats.cleared),
         delta: `${rate}% throughput`,
-        trend: 'up',
+        trend: financeStats.cleared > 0 ? 'up' : 'flat',
         tone: 'success',
-        sparkline: deterministicSeries(2, financeStats.cleared + 3),
+        progress: {
+          current: financeStats.cleared,
+          max: Math.max(financeStats.total, 1),
+          label: `${rate}% cleared`,
+        },
         helper: 'Ready for registrar handoff',
         targetView: 'graduation',
         targetTab: 'clearance',
@@ -885,7 +907,6 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: 'Active Term',
         trend: 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(3, financeStats.total + 4),
         helper: 'Tracked graduation candidates',
         targetView: 'graduation',
         targetTab: 'clearance',
@@ -897,15 +918,16 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
     const drafts = input.courseResultsData.filter((r) => r.status === 'Draft' || r.status === 'Returned').length
     const submitted = input.courseResultsData.filter((r) => r.status === 'Submitted').length
     const posted = input.courseResultsData.filter((r) => r.status === 'Posted').length
+    const sectionLoads = realSeries(input.courseSectionsData.map((s) => s.enrolled))
     return [
       {
         id: 'inst-sheets',
         label: 'Assigned Grade Records',
         value: String(input.courseResultsData.length),
         delta: `${input.courseSectionsData.length} sections`,
-        trend: 'up',
+        trend: input.courseResultsData.length > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(1, input.courseResultsData.length || 5),
+        sparkline: sectionLoads,
         helper: 'Course assessment sheets',
         targetView: 'results',
         targetTab: 'entry',
@@ -915,9 +937,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Pending / Draft Entry',
         value: String(drafts),
         delta: drafts > 0 ? 'Action Required' : 'All Entered',
-        trend: drafts > 0 ? 'down' : 'up',
+        trend: drafts > 0 ? 'attention' : 'up',
         tone: drafts > 0 ? 'warning' : 'success',
-        sparkline: deterministicSeries(2, drafts + 2),
+        progress: {
+          current: drafts,
+          max: Math.max(input.courseResultsData.length, 1),
+          label: `${drafts} remaining`,
+        },
         helper: 'Draft or returned grades',
         targetView: 'results',
         targetTab: 'entry',
@@ -927,9 +953,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Submitted & Posted',
         value: String(submitted + posted),
         delta: `${posted} posted`,
-        trend: 'up',
+        trend: submitted + posted > 0 ? 'up' : 'flat',
         tone: 'success',
-        sparkline: deterministicSeries(3, submitted + posted + 2),
+        progress: {
+          current: submitted + posted,
+          max: Math.max(input.courseResultsData.length, 1),
+          label: `${submitted + posted}/${input.courseResultsData.length}`,
+        },
         helper: submitted > 0 ? `${submitted} awaiting department review` : 'Official registry synced',
         targetView: 'results',
         targetTab: 'timetable',
@@ -941,15 +971,20 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
     const drafts = input.admissionApplicationsData.filter((a) => a.status === 'Draft').length
     const approved = input.admissionApplicationsData.filter((a) => a.status === 'Documents approved').length
     const enrolled = input.admissionApplicationsData.filter((a) => a.status === 'Enrolled as student').length
+    const totalApps = input.admissionApplicationsData.length
     return [
       {
         id: 'admo-total',
         label: 'Total Applications',
-        value: String(input.admissionApplicationsData.length),
+        value: String(totalApps),
         delta: `${drafts} drafts`,
-        trend: 'up',
+        trend: totalApps > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(1, input.admissionApplicationsData.length || 6),
+        progress: {
+          current: totalApps - drafts,
+          max: Math.max(totalApps, 1),
+          label: `${totalApps - drafts} submitted`,
+        },
         helper: 'ESLCE & NGAT intake queue',
         targetView: 'admission',
         targetTab: 'queue',
@@ -958,10 +993,14 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         id: 'admo-approved',
         label: 'Verified & Approved',
         value: String(approved),
-        delta: 'Ready to Enroll',
-        trend: 'up',
+        delta: approved > 0 ? 'Ready to Enroll' : 'Up to Date',
+        trend: approved > 0 ? 'attention' : 'flat',
         tone: 'warning',
-        sparkline: deterministicSeries(2, approved + 3),
+        progress: {
+          current: approved,
+          max: Math.max(totalApps, 1),
+          label: `${approved}/${totalApps}`,
+        },
         helper: 'Document review completed',
         targetView: 'admission',
         targetTab: 'docs',
@@ -970,12 +1009,14 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         id: 'admo-enrolled',
         label: 'Matriculated Students',
         value: String(enrolled),
-        delta: input.admissionApplicationsData.length
-          ? `${Math.round((enrolled / input.admissionApplicationsData.length) * 100)}% conversion`
-          : '0% conversion',
-        trend: 'up',
+        delta: totalApps ? `${Math.round((enrolled / totalApps) * 100)}% conversion` : '0% conversion',
+        trend: enrolled > 0 ? 'up' : 'flat',
         tone: 'success',
-        sparkline: deterministicSeries(3, enrolled + 2),
+        progress: {
+          current: enrolled,
+          max: Math.max(totalApps, 1),
+          label: `${enrolled}/${totalApps}`,
+        },
         helper: 'Active student IDs generated',
         targetView: 'admission',
         targetTab: 'queue',
@@ -985,15 +1026,20 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
 
   if (input.role === 'Registration Officer') {
     const unassigned = input.courseSectionsData.filter((s) => !s.instructor || !s.instructor.trim()).length
+    const sectionLoads = realSeries(input.courseSectionsData.map((s) => s.enrolled))
     return [
       {
         id: 'rego-sections',
         label: 'Course Sections',
         value: String(input.courseSectionsData.length),
         delta: unassigned > 0 ? `${unassigned} unassigned` : 'Fully Staffed',
-        trend: unassigned > 0 ? 'down' : 'up',
+        trend: unassigned > 0 ? 'attention' : 'up',
         tone: unassigned > 0 ? 'warning' : 'success',
-        sparkline: deterministicSeries(1, input.courseSectionsData.length || 8),
+        progress: {
+          current: Math.max(0, input.courseSectionsData.length - unassigned),
+          max: Math.max(input.courseSectionsData.length, 1),
+          label: `${input.courseSectionsData.length - unassigned}/${input.courseSectionsData.length} staffed`,
+        },
         helper: `${input.academicUnitsData.length} academic units`,
         targetView: 'results',
         targetTab: 'assignments',
@@ -1003,9 +1049,9 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Semester Registrations',
         value: String(input.registrationsCount),
         delta: 'Add/Drop Open',
-        trend: 'up',
+        trend: input.registrationsCount > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(2, input.registrationsCount || 12),
+        sparkline: sectionLoads,
         helper: `${input.studentRowsData.length} active students`,
         targetView: 'results',
         targetTab: 'registration',
@@ -1017,7 +1063,7 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         delta: 'Active Term',
         trend: 'flat',
         tone: 'purple',
-        sparkline: deterministicSeries(3, input.academicUnitsData.length || 5),
+        sparkline: realSeries(input.academicUnitsData.map((u) => u.departments)),
         helper: 'Colleges, schools & departments',
         targetView: 'structure',
       },
@@ -1032,9 +1078,9 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Student Registry',
         value: String(input.studentRowsData.length),
         delta: 'Permanent Records',
-        trend: 'up',
+        trend: input.studentRowsData.length > 0 ? 'up' : 'flat',
         tone: 'primary',
-        sparkline: deterministicSeries(1, input.studentRowsData.length || 12),
+        sparkline: realSeries(input.academicUnitsData.map((u) => u.students)),
         helper: `${input.studentIDRequestsData.length} ID card requests`,
         targetView: 'records',
         targetTab: 'list',
@@ -1043,10 +1089,14 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         id: 'reco-transcripts',
         label: 'Transcript Queue',
         value: String(pendingTranscripts),
-        delta: pendingTranscripts > 0 ? 'Under 48 Hours' : 'All Issued',
-        trend: pendingTranscripts > 0 ? 'down' : 'up',
+        delta: pendingTranscripts > 0 ? 'Pending Review' : 'All Processed',
+        trend: pendingTranscripts > 0 ? 'attention' : 'up',
         tone: pendingTranscripts > 0 ? 'warning' : 'success',
-        sparkline: deterministicSeries(2, pendingTranscripts + 2),
+        progress: {
+          current: Math.max(0, input.transcriptRequestsData.length - pendingTranscripts),
+          max: Math.max(input.transcriptRequestsData.length, 1),
+          label: `${input.transcriptRequestsData.length - pendingTranscripts}/${input.transcriptRequestsData.length} done`,
+        },
         helper: `${input.transcriptRequestsData.length} total requests`,
         targetView: 'transcript',
         targetTab: 'request',
@@ -1056,9 +1106,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
         label: 'Clearance Holds',
         value: String(input.clearanceRowsData.length),
         delta: `${clearance.percent}% cleared`,
-        trend: 'up',
+        trend: clearance.percent >= 80 ? 'up' : 'flat',
         tone: 'purple',
-        sparkline: deterministicSeries(3, Math.max(clearance.percent, 20)),
+        progress: {
+          current: clearance.cleared,
+          max: Math.max(clearance.total, 1),
+          label: `${clearance.cleared}/${clearance.total}`,
+        },
         helper: 'Graduation audit records',
         targetView: 'graduation',
         targetTab: 'eligibility',
@@ -1079,9 +1133,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
       label: `${dept} Sections`,
       value: String(deptSections.length),
       delta: unassigned > 0 ? `${unassigned} unassigned` : '100% Staffed',
-      trend: unassigned > 0 ? 'down' : 'up',
+      trend: unassigned > 0 ? 'attention' : 'up',
       tone: unassigned > 0 ? 'warning' : 'primary',
-      sparkline: deterministicSeries(1, deptSections.length || 6),
+      progress: {
+        current: Math.max(0, deptSections.length - unassigned),
+        max: Math.max(deptSections.length, 1),
+        label: `${deptSections.length - unassigned}/${deptSections.length} staffed`,
+      },
       helper: 'Active term course offerings',
       targetView: 'results',
       targetTab: 'assignments',
@@ -1091,9 +1149,13 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
       label: 'Grade Endorsements',
       value: String(pendingEndorsements),
       delta: pendingEndorsements > 0 ? 'Sign-off Queued' : 'All Endorsed',
-      trend: pendingEndorsements > 0 ? 'down' : 'up',
+      trend: pendingEndorsements > 0 ? 'attention' : 'up',
       tone: pendingEndorsements > 0 ? 'warning' : 'success',
-      sparkline: deterministicSeries(2, pendingEndorsements + 3),
+      progress: {
+        current: Math.max(0, deptResults.length - pendingEndorsements),
+        max: Math.max(deptResults.length, 1),
+        label: `${deptResults.length - pendingEndorsements}/${deptResults.length} endorsed`,
+      },
       helper: `${deptResults.length} department grade records`,
       targetView: 'results',
       targetTab: 'approval',
@@ -1102,10 +1164,10 @@ export function buildRoleKpiMetrics(input: TelemetryInput): KpiMetric[] {
       id: 'dh-capacity',
       label: 'Program Offerings',
       value: String(input.placementOptionsData.length),
-      delta: `${deptSections.length * 60 || 60} seat cap`,
+      delta: `${input.placementOptionsData.reduce((sum, o) => sum + o.capacity, 0)} seat cap`,
       trend: 'flat',
       tone: 'purple',
-      sparkline: deterministicSeries(3, input.placementOptionsData.length || 4),
+      sparkline: realSeries(input.placementOptionsData.map((o) => o.applied)),
       helper: 'Department placement quotas',
       targetView: 'placement',
       targetTab: 'ranking',

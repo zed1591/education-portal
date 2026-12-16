@@ -126,6 +126,17 @@ test('admission application moves from student draft to enrolled applicant', asy
     expect(uploaded.documentsUploaded?.[document]).toBe(true)
   }
 
+  await expectJson(
+    admissionApi.put('registrar/admission/settings', {
+      data: {
+        registrationStatus: 'Open',
+        deadlineDate: '2027-12-31',
+        maxApplicants: 5000,
+        lateFeeApplied: false,
+      },
+    }),
+  )
+
   const submitted = await expectJson<ApiAdmissionApplication>(studentApi.post('student/admission/me/submit'))
   expect(submitted.status).toBe('Submitted for review')
   expect(submitted.applicantId).toBeTruthy()

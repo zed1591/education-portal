@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api-gateway/go.mod
+          cache-dependency-path: services/api-gateway/go.sum
+      - name: Verify modules
+        run: go mod verify
+      - name: Run unit tests
+        run: go test -race -count=1 ./...
+      - name: Build API gateway binary
+        run: go build -o /dev/null ./cmd/api
+
+  frontend:
+    name: Frontend (React + TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Run unit tests
+        run: npm test -- --run
+      - name: Production build
+        run: npm run build
+
+  docker:
+    name: Docker Image Builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose manifests
+        run: |
+          docker compose -f docker-compose.yml config -q
+          POSTGRES_DB=mudayhub POSTGRES_USER=mudayhub POSTGRES_PASSWORD=test-pass-only \
+            JWT_SECRET=ci-test-jwt-secret-must-be-32-chars \
+            DATABASE_URL=postgres://mudayhub:test@postgres:5432/mudayhub?sslmode=require \
+            ALLOWED_ORIGINS=https://portal.example.edu \
+            TRUSTED_PROXIES=10.0.0.0/8 \
+            docker compose -f docker-compose.prod.yml config -q
+      - name: Build API Gateway image
+        run: docker build -f services/api-gateway/Dockerfile -t mudayhub/api-gateway:ci .
+      - name: Build Web image
+        run: docker build -f Dockerfile -t mudayhub/web:ci .
+
+  e2e:
+    name: Live Postgres Migrations & Playwright E2E
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: trustnil_portal
+          POSTGRES_USER: trustnil
+          POSTGRES_PASSWORD: trustnil_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U trustnil -d trustnil_portal"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api-gateway/go.mod
+          cache-dependency-path: services/api-gateway/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install Node & Playwright Chromium
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Start API Gateway against PostgreSQL & run Playwright E2E
+        env:
+          APP_ENV: development
+          HTTP_ADDR: :8080
+          JWT_SECRET: ci-test-jwt-secret-must-be-32-chars
+          DATABASE_URL: postgres://trustnil:trustnil_dev@localhost:5432/trustnil_portal?sslmode=disable
+          DEV_ADMIN_USERNAME: admin
+          DEV_ADMIN_EMAIL: admin@mudayhub.et
+          DEV_ADMIN_FULL_NAME: Portal Administrator
+          DEV_ADMIN_PASSWORD: AdminPassword2026!
+          BOOTSTRAP_ADMIN_USERNAME: admin
+          BOOTSTRAP_ADMIN_EMAIL: admin@mudayhub.et
+          BOOTSTRAP_ADMIN_FULL_NAME: Portal Administrator
+          BOOTSTRAP_ADMIN_PASSWORD: AdminPassword2026!
+          AUTH_COOKIE_SECURE: "false"
+          LOGIN_RATE_LIMIT_PER_MINUTE: "2000"
+          GLOBAL_RATE_LIMIT_PER_MINUTE: "10000"
+          ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+          TRUSTNIL_ROOT: ${{ github.workspace }}
+        run: |
+          (cd services/api-gateway && go run ./cmd/api &)
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/health >/dev/null; then break; fi
+            sleep 1
+          done
+          npx playwright test

@@ -214,6 +214,22 @@ func (s *PostgresStore) Notifications(userID string) []domain.Notification {
 	return notifications
 }
 
+func (s *PostgresStore) CreateNotification(userID, title, body string) (domain.Notification, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var notification domain.Notification
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO notifications (user_id, title, body)
+		VALUES ($1::uuid, $2, $3)
+		RETURNING id::text, title, body, COALESCE(to_char(read_at, 'YYYY-MM-DD HH24:MI'), ''), to_char(created_at, 'YYYY-MM-DD HH24:MI')
+	`, userID, title, body).Scan(&notification.ID, &notification.Title, &notification.Body, &notification.ReadAt, &notification.CreatedAt)
+	if err != nil {
+		return domain.Notification{}, err
+	}
+	return notification, nil
+}
+
 func (s *PostgresStore) MarkNotificationRead(userID, notificationID string) (domain.Notification, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -243,6 +259,21 @@ func (s *PostgresStore) MarkAllNotificationsRead(userID string) error {
 	return err
 }
 
+func formatAuditActor(actor domain.User) string {
+	roleName := strings.TrimSpace(string(actor.Role))
+	username := strings.TrimSpace(actor.Username)
+	if username != "" && roleName != "" && roleName != "Unauthenticated" {
+		return username + " (" + roleName + ")"
+	}
+	if roleName != "" {
+		return roleName
+	}
+	if username != "" {
+		return username
+	}
+	return "System"
+}
+
 func (s *PostgresStore) AppendAudit(actor domain.User, action, entityType, entityID, status string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -255,10 +286,23 @@ func (s *PostgresStore) AppendAudit(actor domain.User, action, entityType, entit
 	if actorRole == "" {
 		actorRole = "System"
 	}
-	_, _ = s.db.Exec(ctx, `
+	cleanAction := strings.TrimSpace(action)
+	cleanStatus := strings.TrimSpace(status)
+	var createdAtUTC string
+	err := s.db.QueryRow(ctx, `
 		INSERT INTO audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, status)
 		VALUES ($1, $2, $3, $4, $5, $6)
-	`, actorID, actorRole, strings.TrimSpace(action), strings.TrimSpace(entityType), strings.TrimSpace(entityID), strings.TrimSpace(status))
+		RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`, actorID, actorRole, cleanAction, strings.TrimSpace(entityType), strings.TrimSpace(entityID), cleanStatus).Scan(&createdAtUTC)
+	if err != nil {
+		return
+	}
+	s.notifyAuditObserver(domain.AuditLog{
+		Time:   createdAtUTC,
+		Actor:  formatAuditActor(actor),
+		Action: cleanAction,
+		Status: cleanStatus,
+	})
 }
 
 func (s *PostgresStore) accountRequestByID(ctx context.Context, requestID string) (domain.AccountRequest, string, error) {

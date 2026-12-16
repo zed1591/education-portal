@@ -1,0 +1,19 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mudayhub-api-gateway-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: mudayhub-api-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mudayhub-web-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: mudayhub-web

@@ -201,7 +201,7 @@ Invalid Row Without Email Or Program,,+251933556677,,,`
 
     // Assign instructor
     await registrationApi.put(`department/course-sections/${section.id}/instructor`, {
-      data: { instructorUserId: 'instructor' },
+      data: { instructorUserId: credentialFor('Instructor').username },
     })
 
     // Enroll student

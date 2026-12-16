@@ -21,9 +21,17 @@ import type {
   TuitionStatement,
   PaymentTransaction,
   AdmissionBatchImportResult,
+  FaydaOTPStatus,
+  FaydaSendOTPResponse,
+  FinanceSettings,
   GradeBatchImportResult,
+  OfficeClearanceItem,
+  PublicRegisterApplicantRequest,
+  PublicSignupSettingsUpdate,
+  SecurityEvent,
 } from '../types'
 import type { ToastMessage, ToastType } from '../components/ui/Toast'
+import type { LoginMFAInput } from './authContext'
 import type {
   ApiAdmissionApplicationRequest,
   ApiAdmissionSettings,
@@ -33,8 +41,10 @@ import type {
   ApiCreatePermissionRequest,
   ApiCreateUserRequest,
   ApiInstructorAccountRequest,
+  ApiMFAEnrollResponse,
+  ApiMFAStatus,
   ApiOwnProfileUpdateRequest,
-  ApiPublicPortalContent,
+  ApiPlacementApplication,
   ApiRolePermissions,
   ApiUpdateUserRequest,
   ApiUser,
@@ -44,12 +54,15 @@ export interface PortalState {
   role: Role
   currentUser: ApiUser | null
   isSignedIn: boolean
+  sessionRestoring: boolean
   apiConnected: boolean
   requiresPasswordChange: boolean
   notice: string
   toasts: ToastMessage[]
   capacityPublished: boolean
   applicationSubmitted: boolean
+  placementSubmitted: boolean
+  placementApplicationData: ApiPlacementApplication | null
   selectedDepartment: string
   financeCleared: boolean
   transcriptApproved: boolean
@@ -84,6 +97,7 @@ export interface PortalState {
   registrationsData: SemesterRegistration[]
   financeQueueData: (string | number)[][]
   clearanceRowsData: (string | number)[][]
+  officeClearancesData: OfficeClearanceItem[]
   auditLogsData: (string | number)[][]
   systemUsersData: (string | number)[][]
   adminUsersData: ApiUser[]
@@ -95,6 +109,11 @@ export interface PortalState {
     placementRound: string
     transcriptMode: string
     auditLogging: string
+    publicSignupEnabled?: boolean
+    publicSignupRequireFayda?: boolean
+    publicSignupAllowedTypes?: string
+    registrationStatus?: string
+    deadlineDate?: string
   } | null
   admissionApplicationsData: AdmissionApplication[]
   admissionDocumentsData: AdmissionDocumentRecord[]
@@ -102,16 +121,23 @@ export interface PortalState {
   academicHistoryData: (string | number)[][]
   studentIDCardsData: StudentIDCard[]
   studentIDRequestsData: StudentIDCard[]
+  securityEventsData: SecurityEvent[]
+  financeSettingsData: FinanceSettings | null
+  faydaStatusData: FaydaOTPStatus | null
 }
 
 export interface PortalContextValue extends PortalState {
   setRole: (role: Role) => void
-  signIn: (username: string, password: string) => Promise<boolean>
+  mfaChallengeRequired: boolean
+  clearMfaChallenge: () => void
+  signIn: (username: string, password: string, mfa?: LoginMFAInput) => Promise<'signed_in' | 'mfa_required' | 'failed'>
+  registerPublicApplicant: (request: PublicRegisterApplicantRequest) => Promise<boolean>
   signOut: () => void
   show: (message: string, type?: ToastType) => void
   removeToast: (id: string) => void
   setCapacityPublished: (v: boolean) => void
   setApplicationSubmitted: (v: boolean) => void
+  setPlacementSubmitted: (v: boolean) => void
   setSelectedDepartment: (v: string) => void
   setFinanceCleared: (v: boolean) => void
   setTranscriptApproved: (v: boolean) => void
@@ -124,13 +150,12 @@ export interface PortalContextValue extends PortalState {
   registerAcademicUnit: (unit: AcademicUnit) => Promise<boolean>
   registerDepartment: (unitName: string, departmentName: string) => Promise<boolean>
   registerProgram: (payload: { department: string; name: string; degreeLevel: string; durationYears: number; requiredCredits: number }) => Promise<boolean>
-  updatePublicPortalContent: (payload: ApiPublicPortalContent) => Promise<ApiPublicPortalContent | null>
-  uploadPublicPortalMedia: (file: File) => Promise<string | null>
   createAcademicYear: (request: ApiCreateAcademicYearRequest) => Promise<boolean>
   activateAcademicYear: (yearId: string) => Promise<boolean>
   setSidebarOpen: (v: boolean) => void
   setLoading: (v: boolean) => void
   refreshPortalData: () => Promise<void>
+  refreshAuditLogs: () => Promise<void>
   updateOwnProfile: (request: ApiOwnProfileUpdateRequest) => Promise<boolean>
   changeOwnPassword: (currentPassword: string, newPassword: string) => Promise<boolean>
   createUserAccount: (request: ApiCreateUserRequest) => Promise<ApiUser | null>
@@ -147,9 +172,11 @@ export interface PortalContextValue extends PortalState {
   assignPermission: (role: Role, code: string) => Promise<boolean>
   markNotificationRead: (notificationId: string) => Promise<boolean>
   markAllNotificationsRead: () => Promise<boolean>
-  submitPlacementApplication: (firstChoice?: string) => Promise<void>
+  submitPlacementApplication: (firstChoice?: string, secondChoice?: string) => Promise<void>
   publishPlacementResults: () => Promise<boolean>
   approveFinanceClearance: (studentId?: string) => Promise<void>
+  approveOfficeClearance: (studentId: string, office: string) => Promise<boolean>
+  holdOfficeClearance: (studentId: string, office: string, reason: string) => Promise<boolean>
   approveTranscriptRequest: (requestId?: string) => Promise<void>
   issueTranscriptDocument: (requestId?: string) => Promise<boolean>
   downloadIssuedDocument: (documentId?: string) => Promise<boolean>
@@ -171,6 +198,7 @@ export interface PortalContextValue extends PortalState {
   approveAdmissionDocuments: (applicantId: string) => Promise<boolean>
   enrollApplicant: (applicantId: string) => Promise<boolean>
   updateAdmissionSettings: (settings: ApiAdmissionSettings) => Promise<boolean>
+  updateAdminPublicSignupSettings: (settings: PublicSignupSettingsUpdate) => Promise<boolean>
   requestTranscript: () => Promise<boolean>
   loadAcademicHistory: (studentId?: string) => Promise<void>
   selectAdmissionApplicant: (applicantId: string) => void
@@ -190,5 +218,16 @@ export interface PortalContextValue extends PortalState {
   importSectionGrades: (sectionId: string, payload: { csvContent?: string; grades?: unknown[] }) => Promise<GradeBatchImportResult | null>
   getTuitionStatement: (studentId?: string) => Promise<TuitionStatement | null>
   recordTuitionPayment: (payload: { studentId?: string; amount: number; method: string; referenceCode?: string; description?: string }) => Promise<PaymentTransaction | null>
+  verifyPaymentTransaction: (paymentId: string) => Promise<PaymentTransaction | null>
+  updateFinanceSettings: (settings: FinanceSettings) => Promise<FinanceSettings | null>
+  updateStudentBillingPlan: (studentId: string, payload: { fundingType: string; costSharingPct: number; scholarshipPct: number; notes?: string }) => Promise<TuitionStatement | null>
+  sendFaydaOTP: (nationalId: string, channel?: 'sms' | 'email', destination?: string) => Promise<FaydaSendOTPResponse | null>
+  verifyFaydaOTP: (nationalId: string, otp: string) => Promise<FaydaOTPStatus | null>
   exportLmsRoster: (format: 'moodle' | 'canvas', sectionId?: string) => Promise<boolean>
+  exportStudentsCsv: () => Promise<boolean>
+  exportAuditLogsCsv: () => Promise<boolean>
+  getMfaStatus: () => Promise<ApiMFAStatus | null>
+  enrollMfa: () => Promise<ApiMFAEnrollResponse | null>
+  verifyMfa: (code: string) => Promise<ApiMFAStatus | null>
+  disableMfa: (currentPassword: string, code: string) => Promise<ApiMFAStatus | null>
 }

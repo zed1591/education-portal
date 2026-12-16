@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -13,15 +14,17 @@ import (
 )
 
 const (
-	ContextUserKey = "user"
-	ContextRoleKey = "role"
+	ContextUserKey    = "user"
+	ContextRoleKey    = "role"
 	ContextSessionKey = "session_id"
 )
 
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{8,64}$`)
+
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		requestID := c.GetHeader("X-Request-ID")
-		if requestID == "" {
+		requestID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
+		if !requestIDPattern.MatchString(requestID) {
 			requestID = newRequestID()
 		}
 		c.Writer.Header().Set("X-Request-ID", requestID)
@@ -42,33 +45,33 @@ func Authenticate(tokens *auth.TokenService, users store.Store) gin.HandlerFunc 
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if header == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing authorization header"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "missing authorization header")
 			return
 		}
 
 		rawToken, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || rawToken == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authorization header must use Bearer token"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "authorization header must use Bearer token")
 			return
 		}
 
 		claims, err := tokens.Parse(rawToken)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
 			return
 		}
 		if !users.AuthSessionActive(claims.UserID, claims.SessionID) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "session is no longer active; sign in again"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "session is no longer active; sign in again")
 			return
 		}
 
 		user, ok := users.UserByID(claims.UserID)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "user not found")
 			return
 		}
 		if !sessionMayBeUsed(user.Status) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "account is not active"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "account is not active")
 			return
 		}
 
@@ -92,18 +95,18 @@ func AllowRoles(roles ...domain.Role) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		value, ok := c.Get(ContextRoleKey)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing role context"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "missing role context")
 			return
 		}
 
 		role, ok := value.(domain.Role)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid role context"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid role context")
 			return
 		}
 
 		if _, ok := allowed[role]; !ok {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "role is not allowed for this action"})
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "role is not allowed for this action")
 			return
 		}
 
@@ -115,18 +118,18 @@ func RequirePermission(appStore store.Store, code string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		value, ok := c.Get(ContextRoleKey)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing role context"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "missing role context")
 			return
 		}
 
 		role, ok := value.(domain.Role)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid role context"})
+			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid role context")
 			return
 		}
 
 		if !appStore.HasPermission(role, code) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission is not assigned for this action"})
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "permission is not assigned for this action")
 			return
 		}
 

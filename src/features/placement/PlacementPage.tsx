@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { Award, CheckCircle2, FileCheck2, LayoutPanelLeft, RotateCcw, Search, SlidersHorizontal, UsersRound } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { usePermissions, PERMISSION } from '../../hooks/usePermissions'
 import { downloadCsv, filterRows } from '../../lib/utils'
 import { DataTable } from '../../components/ui/DataTable'
 import { PanelTitle } from '../../components/ui/PanelTitle'
@@ -9,21 +10,25 @@ import { useFocusMain } from '../../hooks/useFocusManagement'
 import { useSearchParams } from 'react-router-dom'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { KpiMetric } from '../dashboard/telemetryUtils'
+import { PendingMatriculationGate } from '../../components/ui/PendingMatriculationGate'
 
 export function PlacementPage() {
   const {
     role, selectedDepartment, setSelectedDepartment,
-    applicationSubmitted, capacityPublished, submitPlacementApplication, show,
+    placementSubmitted, placementApplicationData, applicantEnrolled,
+    capacityPublished, submitPlacementApplication, show,
     applicantsData, placementOptionsData, publishPlacementResults, studentProfile,
   } = usePortal()
   const [query, setQuery] = useState('')
-  const [searchParams] = useSearchParams()
+  const [secondChoiceOverride, setSecondChoiceOverride] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
   const activeSubView = searchParams.get('tab') || 'ranking'
   const [placementPublished, setPlacementPublished] = useState(false)
   const ref = useFocusMain()
 
+  const { hasPermission } = usePermissions()
   const isStaff = ['Registrar Manager', 'Department Head'].includes(role)
-  const canPublish = role === 'Registrar Manager'
+  const canPublish = hasPermission(PERMISSION.REGISTRAR_PUBLISH_PLACEMENT)
 
   const processedApplicants = useMemo(() => {
     return [...applicantsData].sort((a, b) => a.rank - b.rank || b.score - a.score)
@@ -35,16 +40,26 @@ export function PlacementPage() {
   const minimumScoreRange = minimumScores.length
     ? `${Math.min(...minimumScores)}-${Math.max(...minimumScores)}`
     : 'Not set'
-  const hasPublishedResults = placementPublished || capacityPublished || processedApplicants.length > 0
+  const hasPublishedResults =
+    placementPublished ||
+    capacityPublished ||
+    processedApplicants.some((item) => item.status === 'Placed' || item.status === 'Waitlisted')
   const studentRanking = role === 'Student'
     ? processedApplicants.find((item) => item.id === studentProfile.studentId)
     : null
+
+  const studentCgpa = studentRanking?.cgpa ?? placementApplicationData?.cgpa ?? null
+  const studentScore = studentRanking?.score ?? placementApplicationData?.placementScore ?? null
+  const studentPreferences = useMemo(
+    () => placementApplicationData?.preferences ?? [],
+    [placementApplicationData?.preferences],
+  )
 
   const isPlaced = role === 'Student' && (
     studentRanking?.status === 'Placed' ||
     (Boolean(studentProfile.department) && studentProfile.department !== 'Placement pending' && studentProfile.department !== 'Freshman')
   )
-  const placedDepartment = studentRanking?.firstChoice || studentProfile.department || ''
+  const placedDepartment = isPlaced ? (studentRanking?.firstChoice || studentProfile.department || '') : ''
 
   const applicantRows = filterRows(
     processedApplicants.map((item) => [item.rank, item.id, item.name, item.cgpa.toFixed(2), item.score.toFixed(1), item.firstChoice, item.status]),
@@ -53,11 +68,20 @@ export function PlacementPage() {
 
   const activeDepartmentChoice = selectedDepartment && placementOptionsData.some((o) => o.program === selectedDepartment)
     ? selectedDepartment
-    : placementOptionsData[0]?.program || selectedDepartment
+    : studentPreferences[0] || placementOptionsData[0]?.program || selectedDepartment
+
+  const secondChoiceOptions = placementOptionsData.filter((o) => o.program !== activeDepartmentChoice)
+  const savedSecondChoice = studentPreferences[1] ?? ''
+  const preferredSecond = secondChoiceOverride && secondChoiceOverride !== activeDepartmentChoice
+    ? secondChoiceOverride
+    : savedSecondChoice
+  const activeSecondChoice = preferredSecond && secondChoiceOptions.some((o) => o.program === preferredSecond)
+    ? preferredSecond
+    : secondChoiceOptions[0]?.program || ''
 
   function handleSubmit() {
     if (isPlaced) return
-    void submitPlacementApplication(activeDepartmentChoice)
+    void submitPlacementApplication(activeDepartmentChoice, activeSecondChoice)
   }
 
   function handlePublish() {
@@ -77,21 +101,19 @@ export function PlacementPage() {
           id: 'placement-rank',
           label: 'Screening Rank',
           value: studentRanking ? `#${studentRanking.rank}` : '—',
-          delta: studentRanking ? `CGPA ${studentRanking.cgpa.toFixed(2)}` : 'Pending ranking',
+          delta: studentCgpa !== null ? `CGPA ${studentCgpa.toFixed(2)} · Score ${(studentScore ?? 0).toFixed(1)}` : 'Pending submission',
           trend: studentRanking ? 'up' : 'flat',
           tone: 'primary',
-          helper: isPlaced ? placedDepartment : 'Department screening standing',
-          sparkline: [1, 2, 3, studentRanking ? 5 : 2],
+          helper: studentRanking?.status === 'Pending Publication' ? 'Projected rank before publishing' : (isPlaced ? placedDepartment : 'Department screening standing'),
         },
         {
           id: 'placement-status',
           label: 'Placement Status',
-          value: isPlaced ? 'Placed' : (studentRanking?.status || (applicationSubmitted ? 'Applied' : 'Pending')),
-          delta: placedDepartment || activeDepartmentChoice || 'Select program',
-          trend: isPlaced ? 'up' : 'flat',
+          value: isPlaced ? 'Placed' : (studentRanking?.status || (placementSubmitted ? 'Submitted' : 'Not Submitted')),
+          delta: placedDepartment || (studentPreferences[0] ? `1st: ${studentPreferences[0]}` : activeDepartmentChoice || 'Select program'),
+          trend: isPlaced ? 'up' : (placementSubmitted ? 'flat' : 'attention'),
           tone: isPlaced ? 'success' : 'purple',
-          helper: 'Academic commission placement state',
-          sparkline: [2, 2, 3, isPlaced ? 5 : 3],
+          helper: 'Admission -> Preferences -> Rank -> Placement',
         },
         {
           id: 'placement-programs',
@@ -101,7 +123,7 @@ export function PlacementPage() {
           trend: 'flat',
           tone: 'success',
           helper: `Cut-off range ${minimumScoreRange}`,
-          sparkline: [2, 3, 4, 4],
+          sparkline: placementOptionsData.length > 1 ? placementOptionsData.map((o) => o.capacity) : undefined,
         },
       ]
     }
@@ -115,7 +137,7 @@ export function PlacementPage() {
         trend: processedApplicants.length > 0 ? 'up' : 'flat',
         tone: 'primary',
         helper: 'Screened placement pool',
-        sparkline: [1, 2, Math.max(2, processedApplicants.length), Math.max(2, processedApplicants.length + 1)],
+        targetTab: 'ranking',
       },
       {
         id: 'placement-seats',
@@ -125,43 +147,70 @@ export function PlacementPage() {
         trend: 'flat',
         tone: 'purple',
         helper: `Score threshold ${minimumScoreRange}`,
-        sparkline: [2, 3, 4, 4],
+        sparkline: placementOptionsData.length > 1 ? placementOptionsData.map((o) => o.capacity) : undefined,
+        targetTab: isStaff ? 'criteria' : undefined,
       },
       {
         id: 'placement-published',
         label: 'Confirmed Placements',
         value: String(placedCount),
         delta: hasPublishedResults ? 'Results published' : 'Draft',
-        trend: hasPublishedResults ? 'up' : 'flat',
+        trend: hasPublishedResults ? 'up' : 'attention',
         tone: 'success',
         helper: 'Assigned departmental placements',
-        sparkline: [1, 2, Math.max(2, placedCount), Math.max(3, placedCount)],
+        progress: processedApplicants.length > 0
+          ? {
+              current: placedCount,
+              max: processedApplicants.length,
+              label: `${placedCount}/${processedApplicants.length} placed`,
+            }
+          : undefined,
+        targetTab: canPublish ? 'publishing' : undefined,
       },
     ]
   }, [
     role,
     studentRanking,
+    studentCgpa,
+    studentScore,
+    studentPreferences,
     isPlaced,
     placedDepartment,
-    applicationSubmitted,
+    placementSubmitted,
     activeDepartmentChoice,
     totalCapacity,
-    placementOptionsData.length,
+    placementOptionsData,
     minimumScoreRange,
     processedApplicants,
     totalApplications,
     hasPublishedResults,
+    isStaff,
+    canPublish,
   ])
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
       <section className="telemetry-kpi-grid" aria-label="Placement telemetry metrics">
         {placementKpiMetrics.map((metric) => (
-          <SparklineKpiCard key={metric.id} metric={metric} />
+          <SparklineKpiCard
+            key={metric.id}
+            metric={metric}
+            onDrillDown={
+              metric.targetTab && metric.targetTab !== activeSubView
+                ? () => setSearchParams({ tab: metric.targetTab! })
+                : undefined
+            }
+          />
         ))}
       </section>
       {activeSubView === 'ranking' && (
         role === 'Student' ? (
+          !studentProfile.studentId ? (
+            <PendingMatriculationGate
+              moduleName="Department Placement"
+              applicationStatus={studentProfile.academicStatus}
+            />
+          ) : (
           <>
             <section className="panel placement-student-summary-card">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -173,29 +222,32 @@ export function PlacementPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="font-semibold text-lg">
-                        {isPlaced ? `Confirmed Placement: ${placedDepartment}` : (studentRanking?.firstChoice || selectedDepartment || 'Department Choice')}
+                        {isPlaced ? `Confirmed Placement: ${placedDepartment}` : (studentPreferences[0] || studentRanking?.firstChoice || 'Department Choice')}
                       </h3>
-                      <span className={`status-pill ${isPlaced ? 'good' : applicationSubmitted ? 'info' : ''}`}>
-                        {isPlaced ? 'Already Placed' : (studentRanking?.status || (applicationSubmitted ? 'Applied' : 'Pending Choice'))}
+                      <span className={`status-pill ${isPlaced ? 'good' : placementSubmitted ? 'info' : ''}`}>
+                        {isPlaced ? 'Already Placed' : (studentRanking?.status || (placementSubmitted ? 'Submitted' : 'Pending Choice'))}
                       </span>
                     </div>
                     <p className="text-sm text-muted mt-1">
                       {isPlaced
                         ? `Your placement in ${placedDepartment} has been confirmed. You are officially enrolled in this department.`
-                        : applicationSubmitted
-                          ? `Application submitted with ${selectedDepartment || studentRanking?.firstChoice} as first choice. Awaiting placement release.`
-                          : 'Choose your desired department program below to enter the academic screening pool.'}
+                        : placementSubmitted
+                          ? `Preferences submitted (1st: ${studentPreferences[0] || activeDepartmentChoice}${studentPreferences[1] ? `, 2nd: ${studentPreferences[1]}` : ''}). Your projected screening rank is shown below while results await publication.`
+                          : 'Admission is complete. Select your 1st and 2nd department choices below to enter the ranking and placement round.'}
                     </p>
-                    {studentRanking && (
+                    {studentCgpa !== null && (
                       <div className="flex items-center gap-4 text-xs text-muted mt-1.5">
-                        <span>CGPA: <strong>{studentRanking.cgpa.toFixed(2)}</strong></span>
-                        <span>Normalized Score: <strong>{studentRanking.score.toFixed(1)} / 100</strong></span>
+                        <span>CGPA: <strong>{studentCgpa.toFixed(2)}</strong></span>
+                        <span>Placement Score: <strong>{(studentScore ?? 0).toFixed(1)} / 100</strong></span>
+                        {studentPreferences.length > 0 && (
+                          <span>Choices: <strong>{studentPreferences.slice(0, 2).join(' -> ')}</strong></span>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="placement-action-box min-w-[280px]">
+                <div className="placement-action-box min-w-[320px]">
                   {isPlaced ? (
                     <div className="flex flex-col items-end gap-1.5">
                       <Button variant="primary" disabled title="Placement already finalized by Academic Commission">
@@ -212,7 +264,11 @@ export function PlacementPage() {
                         <select
                           className="w-full text-sm p-2 border rounded-md bg-surface"
                           value={activeDepartmentChoice}
-                          onChange={(e) => setSelectedDepartment(e.target.value)}
+                          onChange={(e) => {
+                            const nextFirst = e.target.value
+                            setSelectedDepartment(nextFirst)
+                            if (secondChoiceOverride === nextFirst) setSecondChoiceOverride('')
+                          }}
                         >
                           {placementOptionsData.map((item) => (
                             <option key={item.program} value={item.program}>
@@ -221,11 +277,60 @@ export function PlacementPage() {
                           ))}
                         </select>
                       </label>
+                      {secondChoiceOptions.length > 0 && (
+                        <label className="flex-1 text-xs">
+                          <span className="block mb-1 font-medium">Second choice program</span>
+                          <select
+                            className="w-full text-sm p-2 border rounded-md bg-surface"
+                            value={activeSecondChoice}
+                            onChange={(e) => setSecondChoiceOverride(e.target.value)}
+                          >
+                            {secondChoiceOptions.map((item) => (
+                              <option key={item.program} value={item.program}>
+                                {item.department} — {item.program}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       <Button variant="primary" onClick={handleSubmit}>
-                        {applicationSubmitted ? 'Update application' : 'Submit application'}
+                        {placementSubmitted ? 'Update application' : 'Submit application'}
                       </Button>
                     </div>
                   )}
+                </div>
+              </div>
+
+              <div className="academic-identity-strip mt-4" aria-label="Placement progression stages">
+                <div>
+                  <span>1. Admission</span>
+                  <strong>{applicantEnrolled || Boolean(studentProfile.studentId) ? 'Enrolled Student' : 'Pending Admission'}</strong>
+                </div>
+                <div>
+                  <span>2. Department Choices</span>
+                  <strong>
+                    {placementSubmitted
+                      ? `${studentPreferences[0] || activeDepartmentChoice}${studentPreferences[1] ? ` / ${studentPreferences[1]}` : ''}`
+                      : 'Not yet submitted'}
+                  </strong>
+                </div>
+                <div>
+                  <span>3. Rank &amp; Score</span>
+                  <strong>
+                    {studentRanking
+                      ? `#${studentRanking.rank} (${(studentScore ?? 0).toFixed(1)} pts · CGPA ${(studentCgpa ?? 0).toFixed(2)})`
+                      : (studentCgpa !== null ? `CGPA ${studentCgpa.toFixed(2)} · Pending rank` : 'Calculated on submit')}
+                  </strong>
+                </div>
+                <div>
+                  <span>4. Placement Outcome</span>
+                  <strong>
+                    {isPlaced
+                      ? placedDepartment
+                      : hasPublishedResults
+                        ? (studentRanking?.status || 'Waitlisted')
+                        : (placementSubmitted ? 'Awaiting publication' : 'Pending application')}
+                  </strong>
                 </div>
               </div>
             </section>
@@ -260,6 +365,7 @@ export function PlacementPage() {
               />
             </section>
           </>
+          )
         ) : (
           <section className="split-grid">
             <div className="panel">
@@ -280,8 +386,12 @@ export function PlacementPage() {
               <PanelTitle icon={Award} title="Ranking Snapshot" />
               <div className="rank-box">
                 <strong>{processedApplicants.length}</strong>
-                <span>Applicants in screening</span>
-                <p>Screening order is generated from submitted applications when results are published.</p>
+                <span>{hasPublishedResults ? 'Applicants ranked' : 'Submitted applications in screening'}</span>
+                <p>
+                  {hasPublishedResults
+                    ? 'Official placement status is published from submitted applications.'
+                    : 'Projected screening rank is computed from submitted CGPA and preferences before final publication.'}
+                </p>
               </div>
             </div>
           </section>

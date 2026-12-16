@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Minus } from 'lucide-react'
+import { AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Minus } from 'lucide-react'
 import type {
   HeatmapRow,
   HistogramBucket,
@@ -18,15 +18,18 @@ const TONE_COLORS: Record<KpiMetric['tone'], string> = {
 export function SparklineKpiCard({
   metric,
   onDrillDown,
+  drillDownLabel = 'Inspect',
 }: {
   metric: KpiMetric
   onDrillDown?: () => void
+  drillDownLabel?: string
 }) {
   const gradId = useId()
   const color = TONE_COLORS[metric.tone]
-  const pts = metric.sparkline.length > 1 ? metric.sparkline : [1, 1]
-  const min = Math.min(...pts)
-  const max = Math.max(...pts)
+  const hasRealSparkline = Boolean(metric.sparkline && metric.sparkline.length > 1)
+  const pts = hasRealSparkline ? metric.sparkline! : []
+  const min = pts.length ? Math.min(...pts) : 0
+  const max = pts.length ? Math.max(...pts) : 0
   const range = Math.max(max - min, 1)
   const width = 120
   const height = 34
@@ -38,7 +41,12 @@ export function SparklineKpiCard({
   })
 
   const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-  const areaPath = `${linePath} L${width},${height} L0,${height} Z`
+  const areaPath = coords.length ? `${linePath} L${width},${height} L0,${height} Z` : ''
+
+  const progressPct = metric.progress && metric.progress.max > 0
+    ? Math.min(100, Math.max(0, Math.round((metric.progress.current / metric.progress.max) * 100)))
+    : null
+  const isLongTextValue = metric.value.length > 7 && !/^\d[\d,./%\s-]*$/.test(metric.value)
 
   return (
     <article className={`telemetry-kpi-card tone-${metric.tone}`}>
@@ -47,35 +55,52 @@ export function SparklineKpiCard({
         <span className={`telemetry-delta trend-${metric.trend}`}>
           {metric.trend === 'up' && <ArrowUpRight size={12} />}
           {metric.trend === 'down' && <ArrowDownRight size={12} />}
+          {metric.trend === 'attention' && <AlertCircle size={12} />}
           {metric.trend === 'flat' && <Minus size={12} />}
           {metric.delta}
         </span>
       </div>
 
       <div className="telemetry-kpi-body">
-        <strong className="telemetry-kpi-value">{metric.value}</strong>
-        <svg
-          className="telemetry-sparkline"
-          viewBox={`0 0 ${width} ${height}`}
-          aria-hidden="true"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={color} stopOpacity="0.02" />
-            </linearGradient>
-          </defs>
-          <path d={areaPath} fill={`url(#${gradId})`} />
-          <path d={linePath} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <strong className={`telemetry-kpi-value ${isLongTextValue ? 'is-text-value' : ''}`}>{metric.value}</strong>
+        {progressPct !== null ? (
+          <div className="telemetry-progress-wrap" aria-label={`${progressPct}% complete`}>
+            <div className="telemetry-progress-meta">
+              <span>{metric.progress?.label ?? `${progressPct}%`}</span>
+            </div>
+            <div className="telemetry-progress-track">
+              <div
+                className="telemetry-progress-fill"
+                style={{ width: `${progressPct}%`, backgroundColor: color }}
+              />
+            </div>
+          </div>
+        ) : hasRealSparkline ? (
+          <svg
+            className="telemetry-sparkline"
+            viewBox={`0 0 ${width} ${height}`}
+            aria-hidden="true"
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+                <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            <path d={areaPath} fill={`url(#${gradId})`} />
+            <path d={linePath} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <span className="telemetry-snapshot-dot" style={{ backgroundColor: color }} aria-hidden="true" />
+        )}
       </div>
 
       <div className="telemetry-kpi-foot">
         <small>{metric.helper}</small>
         {onDrillDown && (
           <button type="button" className="telemetry-drill-btn" onClick={onDrillDown}>
-            Inspect <ArrowRight size={12} />
+            {drillDownLabel} <ArrowRight size={12} />
           </button>
         )}
       </div>

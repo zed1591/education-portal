@@ -1,0 +1,49 @@
+{
+  "title": "MudayHub API Gateway Overview",
+  "uid": "mudayhub-api-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP Request Rate (req/s)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(http_requests_total[1m])) by (status)", "legendFormat": "status {{status}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP Request Duration p95 (seconds)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Authentication Attempts",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(authentication_attempts_total[5m])) by (result)", "legendFormat": "{{result}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Active Connections & DB Pool Size",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "active_connections", "legendFormat": "Active HTTP" },
+        { "expr": "database_connection_pool_size", "legendFormat": "DB Pool Conns" }
+      ]
+    }
+  ]
+}

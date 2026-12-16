@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Building2, Download, ExternalLink, FileCheck2, PlusCircle, RotateCcw, Search } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { usePermissions, PERMISSION } from '../../hooks/usePermissions'
 import { downloadCsv, filterRows } from '../../lib/utils'
 import { Button } from '../../components/ui/Button'
 import { useFocusMain } from '../../hooks/useFocusManagement'
@@ -9,7 +10,6 @@ import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { PublicContentManager } from './PublicContentManager'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
 import type { AcademicUnit } from '../../types'
 
@@ -51,8 +51,9 @@ export function AcademicStructurePage() {
     query,
   )
 
+  const { hasPermission } = usePermissions()
   const canPublish = ['Registrar Manager', 'Registration Officer', 'Department Head'].includes(role)
-  const canRegisterStructure = role === 'Registrar Manager'
+  const canRegisterStructure = hasPermission(PERMISSION.REGISTRAR_MANAGE_STRUCTURE)
 
   async function handlePublish() {
     await publishPlacementResults()
@@ -344,7 +345,6 @@ export function AcademicStructurePage() {
                 trend: courseCatalogData.length > 0 ? 'up' : 'flat',
                 tone: 'primary',
                 helper: 'Live catalog records',
-                sparkline: [3, 6, 9, Math.max(courseCatalogData.length, 1)],
               }}
             />
             <SparklineKpiCard
@@ -356,7 +356,6 @@ export function AcademicStructurePage() {
                 trend: 'flat',
                 tone: 'success',
                 helper: 'Programs represented in catalog',
-                sparkline: [1, 2, 3, Math.max(curriculumPrograms, 1)],
               }}
             />
             <SparklineKpiCard
@@ -365,10 +364,9 @@ export function AcademicStructurePage() {
                 label: 'Credits',
                 value: String(curriculumCredits),
                 delta: 'Total Load',
-                trend: 'up',
+                trend: curriculumCredits > 0 ? 'up' : 'flat',
                 tone: 'purple',
                 helper: 'Total registered course credits',
-                sparkline: [12, 24, 36, Math.max(curriculumCredits, 1)],
               }}
             />
             <SparklineKpiCard
@@ -380,8 +378,8 @@ export function AcademicStructurePage() {
                 trend: 'flat',
                 tone: 'warning',
                 helper: 'Academic departments with catalog records',
-                sparkline: [1, 2, 3, Math.max(curriculumDepartments, 1)],
               }}
+              onDrillDown={() => navigate('/structure?tab=units')}
             />
           </section>
 
@@ -435,9 +433,6 @@ export function AcademicStructurePage() {
         </>
       )}
 
-      {activeSubView === 'public-content' && role === 'Registrar Manager' && (
-        <PublicContentManager />
-      )}
     </div>
   )
 }

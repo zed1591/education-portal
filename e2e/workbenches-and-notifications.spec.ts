@@ -95,20 +95,22 @@ test.describe('Department Head & Frontline Officer Workbenches & Actionable Task
 
     await signIn(page, recordsOfficer!)
 
-    // Open notification center bell
+    // Open notification center bell and verify unread badge count
     const bellButton = page.locator('.notification-button')
     await expect(bellButton).toBeVisible()
+    await expect(bellButton.locator('.notification-badge-pulse')).toHaveText(/^\d+$/)
     await bellButton.click()
 
     // Notification panel appears
     const notificationPanel = page.getByRole('region', { name: 'Notifications' })
     await expect(notificationPanel).toBeVisible()
 
-    // Check if mark all read button or empty state exists
+    // Check if mark all read button updates badge count to 0
     const markAllButton = notificationPanel.getByRole('button', { name: 'Mark all read' })
     if (await markAllButton.isVisible().catch(() => false)) {
       await markAllButton.click()
       await expect(markAllButton).not.toBeVisible()
+      await expect(bellButton.locator('.notification-badge-pulse')).toHaveText('0')
     }
   })
 })

@@ -17,7 +17,7 @@ export const roles: Role[] = ['Student', 'Instructor', 'Registrar Manager', 'Adm
 
 const registrarRecords: Role[] = ['Registrar Manager', 'Registration Officer', 'Records Officer']
 const registrarAdmissions: Role[] = ['Registrar Manager', 'Admission Officer']
-const registrarDocuments: Role[] = ['Registrar Manager', 'Records Officer']
+const registrarDocuments: Role[] = ['Records Officer']
 
 export interface SubItem {
   id: string
@@ -40,7 +40,7 @@ export const navItems: NavItem[] = [
     subItems: [
       { id: 'summary', label: 'Work Summary' },
       { id: 'analytics', label: 'Analytics', roles: ['Registrar Manager', 'Admission Officer', 'Registration Officer', 'Records Officer', 'Department Head', 'Finance Officer', 'Admin'] },
-      { id: 'discover', label: 'Activity Log' },
+      { id: 'discover', label: 'Activity Log', roles: ['Admin'] },
     ]
   },
   { 
@@ -61,7 +61,6 @@ export const navItems: NavItem[] = [
     subItems: [
       { id: 'units', label: 'Academic Units' },
       { id: 'curriculum', label: 'Curriculum', roles: ['Registrar Manager', 'Registration Officer', 'Department Head'] },
-      { id: 'public-content', label: 'Public Portal & Media', roles: ['Registrar Manager'] },
     ]
   },
   { 
@@ -82,10 +81,10 @@ export const navItems: NavItem[] = [
       { id: 'list', label: 'Student Directory', roles: [...registrarRecords, 'Department Head'] },
       { id: 'staff', label: 'Staff Records', roles: ['Registrar Manager', 'Department Head'] },
       { id: 'profile', label: 'My Profile', roles: ['Student'] },
-      { id: 'id-card', label: 'ID Requests & Issuance', roles: ['Student', 'Registrar Manager', 'Records Officer'] },
+      { id: 'id-card', label: 'ID Requests & Issuance', roles: ['Student', 'Records Officer'] },
       { id: 'profile', label: 'Profile Management', roles: registrarDocuments },
-      { id: 'summary', label: 'Academic Summary', roles: ['Student', 'Registrar Manager', 'Records Officer', 'Registration Officer', 'Department Head'] },
-      { id: 'history', label: 'Academic History', roles: ['Student', 'Registrar Manager', 'Records Officer', 'Registration Officer', 'Department Head'] },
+      { id: 'summary', label: 'Academic Summary', roles: ['Student', 'Records Officer', 'Department Head'] },
+      { id: 'history', label: 'Academic History', roles: ['Student', 'Records Officer', 'Department Head'] },
     ]
   },
   {
@@ -93,11 +92,11 @@ export const navItems: NavItem[] = [
     label: 'Course Results',
     icon: BookOpenCheck,
     subItems: [
-      { id: 'assignments', label: 'Sections & Enrollment', roles: ['Department Head', 'Registrar Manager', 'Registration Officer'] },
-      { id: 'registration', label: 'Course Registration', roles: ['Student', 'Registration Officer', 'Registrar Manager', 'Department Head'] },
+      { id: 'assignments', label: 'Sections & Enrollment', roles: ['Department Head', 'Registration Officer'] },
+      { id: 'registration', label: 'Course Registration', roles: ['Student', 'Registration Officer', 'Department Head'] },
       { id: 'entry', label: 'Grade Entry', roles: ['Instructor'] },
-      { id: 'timetable', label: 'Schedule & Timetable', roles: ['Student', 'Instructor', 'Department Head', 'Registrar Manager', 'Registration Officer'] },
-      { id: 'approval', label: 'Approval Queue', roles: ['Department Head', 'Registrar Manager', 'Records Officer'] },
+      { id: 'timetable', label: 'Schedule & Timetable', roles: ['Student', 'Instructor', 'Department Head', 'Registration Officer'] },
+      { id: 'approval', label: 'Approval Queue', roles: ['Department Head'] },
       { id: 'posting', label: 'Registrar Posting', roles: ['Registrar Manager', 'Records Officer'] },
       { id: 'mine', label: 'My Results', roles: ['Student'] },
     ],

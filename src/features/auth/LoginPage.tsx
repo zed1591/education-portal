@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
+  ClipboardCheck,
   Eye,
   EyeOff,
   GraduationCap,
@@ -9,6 +10,8 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { usePortal } from '../../context/usePortal'
+import { createApiClient } from '../../lib/api/client'
+import type { PublicAdmissionConfig } from '../../types'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { LanguageSelector } from '../../components/ui/LanguageSelector'
@@ -18,14 +21,29 @@ import './login-page.css'
 
 export function LoginPage() {
   const navigate = useNavigate()
-  const { loading, signIn } = usePortal()
+  const { loading, signIn, mfaChallengeRequired, clearMfaChallenge } = usePortal()
   const { t } = useTranslation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [usernameError, setUsernameError] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const [publicConfig, setPublicConfig] = useState<PublicAdmissionConfig | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void createApiClient(() => null)
+      .publicAdmissionConfig()
+      .then((loaded) => {
+        if (active) setPublicConfig(loaded)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
 
   function validateUsername(value: string) {
     if (!value.trim()) {
@@ -64,9 +82,25 @@ export function LoginPage() {
       return
     }
 
-    const signedIn = await signIn(username, password)
-    if (signedIn) {
+    const trimmedMfa = mfaCode.trim()
+    const mfaPayload = trimmedMfa
+      ? /^[0-9]{6}$/.test(trimmedMfa)
+        ? { totpCode: trimmedMfa }
+        : { recoveryCode: trimmedMfa }
+      : undefined
+
+    const status = await signIn(username, password, mfaPayload)
+    if (status === 'signed_in') {
       navigate('/', { replace: true })
+      return
+    }
+    if (status === 'mfa_required') {
+      setError('')
+      return
+    }
+    if (trimmedMfa) {
+      setError('Invalid authenticator or recovery code. Please try again.')
+      setMfaCode('')
       return
     }
     setError(t('auth.invalidCredentials', 'Invalid username or password. Please try again.'))
@@ -120,6 +154,10 @@ export function LoginPage() {
               onChange={(event) => {
                 setUsername(event.target.value)
                 setUsernameError('')
+                if (mfaChallengeRequired) {
+                  clearMfaChallenge()
+                  setMfaCode('')
+                }
               }}
               onBlur={(event) => validateUsername(event.target.value)}
               error={usernameError}
@@ -134,6 +172,10 @@ export function LoginPage() {
                 onChange={(event) => {
                   setPassword(event.target.value)
                   setPasswordError('')
+                  if (mfaChallengeRequired) {
+                    clearMfaChallenge()
+                    setMfaCode('')
+                  }
                 }}
                 onBlur={(event) => validatePassword(event.target.value)}
                 error={passwordError}
@@ -151,6 +193,20 @@ export function LoginPage() {
                 {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </button>
             </div>
+
+            {mfaChallengeRequired && (
+              <Input
+                autoComplete="one-time-code"
+                label="Authenticator or recovery code"
+                hint="Enter the 6-digit code from your authenticator app or a single-use recovery code"
+                onChange={(event) => {
+                  setMfaCode(event.target.value)
+                  setError('')
+                }}
+                required
+                value={mfaCode}
+              />
+            )}
 
             {error && (
               <div className="login-error" role="alert" aria-live="assertive">
@@ -187,7 +243,20 @@ export function LoginPage() {
               <span>Verify Official Document</span>
             </button>
           </div>
-          <p><strong>{t('auth.firstTime', 'First time?')}</strong> {t('auth.contactRegistrar', 'Contact the registrar office for account setup.')}</p>
+          <div className="login-verify-link-row mb-3 pb-3 border-b border-slate-100 flex items-center justify-between text-xs gap-2">
+            <span className="text-muted">New prospective student?</span>
+            <button
+              type="button"
+              onClick={() => navigate('/apply')}
+              className="text-primary font-semibold hover:underline flex items-center gap-1"
+            >
+              <ClipboardCheck size={14} />
+              <span>
+                {publicConfig && !publicConfig.registrationOpen ? 'View Intake Status' : 'Apply Online'}
+              </span>
+            </button>
+          </div>
+          <p><strong>{t('auth.firstTime', 'First time?')}</strong> {publicConfig && !publicConfig.registrationOpen ? t('auth.contactRegistrar', 'Contact the registrar office for account setup.') : 'Apply online as a new applicant or sign in with registrar-issued credentials.'}</p>
           <p className="login-footer-meta">{t('auth.authorizedAccess', 'Authorized access only')} &middot; <a href="#help">{t('common.help', 'Need help?')}</a></p>
         </div>
       </section>

@@ -22,8 +22,8 @@ func CORS(allowedOrigins string) gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Origin", origin)
 		}
 		c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-CSRF-Token")
-		c.Header("Access-Control-Expose-Headers", "X-CSRF-Token")
+		c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-CSRF-Token,X-API-Version,X-Request-ID")
+		c.Header("Access-Control-Expose-Headers", "X-CSRF-Token,X-API-Version,X-Request-ID")
 		c.Header("Access-Control-Allow-Credentials", "true")
 
 		if c.Request.Method == http.MethodOptions {

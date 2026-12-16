@@ -6,6 +6,7 @@ import { DataTable } from '../../components/ui/DataTable'
 import { Input } from '../../components/ui/Input'
 import { PanelTitle } from '../../components/ui/PanelTitle'
 import { Select } from '../../components/ui/Select'
+import { SearchableRecordPicker } from '../../components/ui/SearchableRecordPicker'
 import { usePortal } from '../../context/usePortal'
 import { useFocusMain } from '../../hooks/useFocusManagement'
 import { filterRows } from '../../lib/utils'
@@ -13,6 +14,8 @@ import type { CourseResult, CourseSection } from '../../types'
 import { TimetableSchedule } from '../../components/timetable/TimetableSchedule'
 import { CourseRegistrationWorkbench } from '../../components/registration/CourseRegistrationWorkbench'
 import { SparklineKpiCard } from '../dashboard/TelemetryCharts'
+import type { KpiMetric } from '../dashboard/telemetryUtils'
+import { PendingMatriculationGate } from '../../components/ui/PendingMatriculationGate'
 
 const gradeOptions = ['', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'D', 'F']
 
@@ -24,6 +27,7 @@ export function CourseResultsPage() {
     courseCatalogData,
     courseSectionsData,
     courseResultsData,
+    registrationsData,
     staffRowsData,
     studentRowsData,
     studentProfile,
@@ -45,7 +49,7 @@ export function CourseResultsPage() {
     exportLmsRoster,
   } = usePortal()
   const ref = useFocusMain()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const activeSubView = searchParams.get('tab') || defaultTab(role)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All statuses')
@@ -134,7 +138,6 @@ export function CourseResultsPage() {
   }, [batchFilter, courseFilter, courseResultsData, departmentFilter, query, sexFilter, statusFilter, studentFilter])
 
   const submittedCount = courseResultsData.filter((item) => item.status === 'Submitted').length
-  const approvedCount = courseResultsData.filter((item) => item.status === 'Approved').length
   const postedCount = courseResultsData.filter((item) => item.status === 'Posted').length
   const draftCount = courseResultsData.filter((item) => item.status === 'Draft' || item.status === 'Returned').length
   const returnedCount = courseResultsData.filter((item) => item.status === 'Returned').length
@@ -231,9 +234,16 @@ export function CourseResultsPage() {
   const studentResults = visibleResults.filter((item) => item.status === 'Posted')
 
   const enrolledSectionIds = useMemo(() => {
+    const activeRegistrations = registrationsData
+      .filter((reg) => reg.studentId === studentProfile.studentId)
+      .flatMap((reg) => reg.courses.filter((c) => c.status === 'Registered'))
+
     return courseSectionsData
       .filter((sec) =>
-        courseResultsData.some(
+        activeRegistrations.some(
+          (c) => c.courseCode === sec.courseCode && (!c.sectionCode || c.sectionCode === sec.sectionCode),
+        )
+        || courseResultsData.some(
           (r) =>
             r.studentId === studentProfile.studentId &&
             r.courseCode === sec.courseCode &&
@@ -241,7 +251,7 @@ export function CourseResultsPage() {
         ),
       )
       .map((sec) => sec.id)
-  }, [courseSectionsData, courseResultsData, studentProfile.studentId])
+  }, [courseSectionsData, courseResultsData, registrationsData, studentProfile.studentId])
 
   const timetableSections = useMemo(() => {
     if (role === 'Student') {
@@ -261,19 +271,6 @@ export function CourseResultsPage() {
 
   return (
     <div className="view-stack" ref={ref} tabIndex={-1}>
-      <section className="dashboard-hero">
-        <div>
-          <span className="eyebrow">Course Results</span>
-          <h2>{headlineFor(role)}</h2>
-          <p className="text-muted">Instructor entry, department approval, and registrar posting are separated so grades become official only after academic review.</p>
-        </div>
-        <div className="dashboard-hero-meta">
-          <span>Workflow</span>
-          <strong>{role === 'Instructor' ? `${draftCount} to enter` : `${submittedCount} pending`}</strong>
-          <small>{submittedCount} submitted, {approvedCount} approved, {postedCount} posted</small>
-        </div>
-      </section>
-
       {role === 'Instructor' && (
         <InstructorWorkspace
           results={courseResultsData}
@@ -283,58 +280,128 @@ export function CourseResultsPage() {
         />
       )}
 
-      <section className="telemetry-kpi-grid" aria-label="Course results overview metrics">
-        <SparklineKpiCard
-          metric={{
-            id: 'results-total',
-            label: 'Total Results',
-            value: String(courseResultsData.length),
-            delta: 'Ledger',
-            trend: courseResultsData.length > 0 ? 'up' : 'flat',
-            tone: 'primary',
-            helper: 'Visible to your role',
-            sparkline: [2, 5, 8, Math.max(courseResultsData.length, 1)],
-          }}
-        />
-        <SparklineKpiCard
-          metric={{
-            id: 'results-review',
-            label: 'Department Review',
-            value: String(submittedCount),
-            delta: submittedCount > 0 ? 'Pending' : 'Clear',
-            trend: submittedCount > 0 ? 'down' : 'flat',
-            tone: 'warning',
-            helper: 'Submitted by instructors',
-            sparkline: [1, 2, Math.max(submittedCount, 1), submittedCount],
-          }}
-        />
-        <SparklineKpiCard
-          metric={{
-            id: 'results-posted',
-            label: 'Official Records',
-            value: String(postedCount),
-            delta: 'Posted',
-            trend: postedCount > 0 ? 'up' : 'flat',
-            tone: 'success',
-            helper: 'Posted to transcript records',
-            sparkline: [1, 3, 5, Math.max(postedCount, 1)],
-          }}
-        />
-        {role === 'Instructor' && (
+      {activeSubView === 'timetable' ? (
+        <section className="telemetry-kpi-grid" aria-label="Timetable overview metrics">
           <SparklineKpiCard
             metric={{
-              id: 'results-returned',
-              label: 'Returned',
-              value: String(returnedCount),
-              delta: 'Action',
-              trend: returnedCount > 0 ? 'down' : 'flat',
-              tone: 'danger',
-              helper: 'Needs correction before resubmission',
-              sparkline: [returnedCount, 1, returnedCount, returnedCount],
+              id: 'timetable-sections',
+              label: 'Scheduled Sections',
+              value: String(timetableSections.length),
+              delta: 'Active Term',
+              trend: timetableSections.length > 0 ? 'up' : 'flat',
+              tone: 'primary',
+              helper: 'Sections on weekly timetable grid',
+              sparkline: timetableSections.length > 1 ? timetableSections.map((s) => s.enrolled) : undefined,
             }}
           />
-        )}
-      </section>
+          <SparklineKpiCard
+            metric={{
+              id: 'timetable-credits',
+              label: 'Scheduled Credits',
+              value: String(timetableSections.reduce((sum, s) => sum + (s.credit || 0), 0)),
+              delta: `${new Set(timetableSections.map((s) => s.courseCode)).size} courses`,
+              trend: 'flat',
+              tone: 'purple',
+              helper: 'Total credit hours across visible sections',
+            }}
+          />
+          <SparklineKpiCard
+            metric={{
+              id: 'timetable-rooms',
+              label: 'Assigned Rooms',
+              value: String(new Set(timetableSections.map((s) => s.room).filter(Boolean)).size),
+              delta: `${timetableSections.filter((s) => Boolean(s.days?.length || s.startTime)).length} slotted`,
+              trend: 'up',
+              tone: 'success',
+              helper: 'Rooms with verified schedule slots',
+              progress: timetableSections.length > 0
+                ? {
+                    current: timetableSections.filter((s) => Boolean(s.days?.length || s.startTime)).length,
+                    max: timetableSections.length,
+                    label: `${timetableSections.filter((s) => Boolean(s.days?.length || s.startTime)).length}/${timetableSections.length} slotted`,
+                  }
+                : undefined,
+            }}
+          />
+        </section>
+      ) : (
+        <section className="telemetry-kpi-grid" aria-label="Course results overview metrics">
+          <SparklineKpiCard
+            metric={{
+              id: 'results-total',
+              label: 'Total Results',
+              value: String(courseResultsData.length),
+              delta: 'Ledger',
+              trend: courseResultsData.length > 0 ? 'up' : 'flat',
+              tone: 'primary',
+              helper: 'Visible to your role',
+              progress: courseResultsData.length > 0
+                ? {
+                    current: postedCount,
+                    max: courseResultsData.length,
+                    label: `${postedCount}/${courseResultsData.length} posted`,
+                  }
+                : undefined,
+            }}
+          />
+          <SparklineKpiCard
+            metric={{
+              id: 'results-review',
+              label: 'Department Review',
+              value: String(submittedCount),
+              delta: submittedCount > 0 ? 'Pending' : 'Clear',
+              trend: submittedCount > 0 ? 'attention' : 'flat',
+              tone: 'warning',
+              helper: 'Submitted by instructors',
+              progress: courseResultsData.length > 0
+                ? {
+                    current: submittedCount,
+                    max: courseResultsData.length,
+                    label: `${submittedCount}/${courseResultsData.length}`,
+                  }
+                : undefined,
+            }}
+            onDrillDown={role === 'Department Head' && activeSubView !== 'approval' ? () => setSearchParams({ tab: 'approval' }) : undefined}
+          />
+          <SparklineKpiCard
+            metric={{
+              id: 'results-posted',
+              label: 'Official Records',
+              value: String(postedCount),
+              delta: 'Posted',
+              trend: postedCount > 0 ? 'up' : 'flat',
+              tone: 'success',
+              helper: 'Posted to transcript records',
+              progress: courseResultsData.length > 0
+                ? {
+                    current: postedCount,
+                    max: courseResultsData.length,
+                    label: `${Math.round((postedCount / courseResultsData.length) * 100)}%`,
+                  }
+                : undefined,
+            }}
+            onDrillDown={
+              ['Registrar Manager', 'Records Officer'].includes(role) && activeSubView !== 'posting'
+                ? () => setSearchParams({ tab: 'posting' })
+                : undefined
+            }
+          />
+          {role === 'Instructor' && (
+            <SparklineKpiCard
+              metric={{
+                id: 'results-returned',
+                label: 'Returned',
+                value: String(returnedCount),
+                delta: returnedCount > 0 ? 'Action Required' : 'Clear',
+                trend: returnedCount > 0 ? 'attention' : 'flat',
+                tone: 'danger',
+                helper: 'Needs correction before resubmission',
+              } satisfies KpiMetric}
+              onDrillDown={activeSubView !== 'entry' ? () => setSearchParams({ tab: 'entry' }) : undefined}
+            />
+          )}
+        </section>
+      )}
 
       {activeSubView !== 'timetable' && activeSubView !== 'registration' && (
         <div className="toolbar">
@@ -623,16 +690,16 @@ export function CourseResultsPage() {
               }}
               onChange={(event) => setEnrollmentDraft((prev) => ({ ...prev, section: event.target.value }))}
             />
-            <Select
+            <SearchableRecordPicker
               label="Student"
               value={enrollmentDraft.student}
-              options={['', ...assignmentStudents]}
-              getOptionLabel={(option) => {
-                if (!option) return 'Select student'
+              emptyOptionLabel="Select student"
+              searchPlaceholder="Type student ID or name..."
+              options={assignmentStudents.map((option) => {
                 const [studentId, fullName, department, yearLevel] = option.split('|')
-                return `${fullName} (${studentId}) - ${department}, ${yearLevel}`
-              }}
-              onChange={(event) => setEnrollmentDraft((prev) => ({ ...prev, student: event.target.value }))}
+                return { value: option, label: `${fullName} (${studentId}) - ${department}, ${yearLevel}` }
+              })}
+              onChange={(val) => setEnrollmentDraft((prev) => ({ ...prev, student: val }))}
             />
             <Button
               icon={<UsersRound size={16} />}
@@ -772,6 +839,12 @@ export function CourseResultsPage() {
       )}
 
       {activeSubView === 'mine' && (
+        role === 'Student' && !studentProfile.studentId ? (
+          <PendingMatriculationGate
+            moduleName="Posted Course Results"
+            applicationStatus={studentProfile.academicStatus}
+          />
+        ) : (
         <section className="panel">
           <PanelTitle icon={BookOpenCheck} title="My Posted Results" />
           <DataTable
@@ -787,13 +860,21 @@ export function CourseResultsPage() {
             emptyMessage="No posted course results are available yet."
           />
         </section>
+        )
       )}
 
       {activeSubView === 'registration' && (
+        role === 'Student' && !studentProfile.studentId ? (
+          <PendingMatriculationGate
+            moduleName="Course Registration"
+            applicationStatus={studentProfile.academicStatus}
+          />
+        ) : (
         <CourseRegistrationWorkbench
           studentProfile={studentProfile}
           courseSections={courseSectionsData}
           courseResults={courseResultsData}
+          registrations={registrationsData}
           courseCatalog={courseCatalogData}
           academicYear={systemSettingsData?.academicYear}
           onEnrollSection={async (sectionId) => {
@@ -804,9 +885,16 @@ export function CourseResultsPage() {
           }}
           loading={loading}
         />
+        )
       )}
 
       {activeSubView === 'timetable' && (
+        role === 'Student' && !studentProfile.studentId ? (
+          <PendingMatriculationGate
+            moduleName="Weekly Timetable"
+            applicationStatus={studentProfile.academicStatus}
+          />
+        ) : (
         <section className="panel">
           <TimetableSchedule
             sections={timetableSections}
@@ -818,6 +906,7 @@ export function CourseResultsPage() {
             } : undefined}
           />
         </section>
+        )
       )}
     </div>
   )
@@ -1172,12 +1261,4 @@ function defaultTab(role: string) {
   if (['Registrar Manager', 'Registration Officer'].includes(role)) return 'assignments'
   if (role === 'Records Officer') return 'posting'
   return 'approval'
-}
-
-function headlineFor(role: string) {
-  if (role === 'Instructor') return 'Enter and submit assigned course grades'
-  if (role === 'Department Head') return 'Review submitted department grades'
-  if (['Registrar Manager', 'Records Officer'].includes(role)) return 'Post approved grades to official records'
-  if (role === 'Student') return 'View posted course results'
-  return 'Monitor course result workflow'
 }

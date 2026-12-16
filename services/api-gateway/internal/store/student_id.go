@@ -33,8 +33,11 @@ func (s *MemoryStore) StudentIDCardsForUser(userID string) ([]domain.StudentIDCa
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	user, ok := s.usersByID[userID]
-	if !ok || user.StudentID == "" {
-		return nil, errors.New("student account not found")
+	if !ok {
+		return nil, errors.New("user account not found")
+	}
+	if user.StudentID == "" {
+		return []domain.StudentIDCard{}, nil
 	}
 	if _, ok := s.students[user.StudentID]; !ok {
 		return nil, errors.New("student profile not found")

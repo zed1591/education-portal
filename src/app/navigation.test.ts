@@ -40,10 +40,12 @@ describe('role navigation matrix', () => {
     }
   })
 
-  it('does not expose admin navigation to non-admin roles', () => {
+  it('does not expose admin navigation or activity log to non-admin roles', () => {
     for (const role of roles.filter((item) => item !== 'Admin')) {
       expect(canAccess(role, 'admin')).toBe(false)
+      expect(getSubItemsForRole(role, 'overview').some((sub) => sub.id === 'discover')).toBe(false)
     }
+    expect(getSubItemsForRole('Admin', 'overview').some((sub) => sub.id === 'discover')).toBe(true)
   })
 
   it('keeps Admission Officer scoped to admissions work', () => {

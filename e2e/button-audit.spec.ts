@@ -154,6 +154,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
 
     // 4. Access Control tab buttons
     await page.goto('/admin?tab=roles')
+    await expect(page.locator('.portal-shell')).toBeVisible()
     const assignRoleBtn = page.getByRole('button', { name: /assign role to user/i })
     if (await assignRoleBtn.isVisible()) {
       await assignRoleBtn.click()
@@ -170,6 +171,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
 
     // 5. Academic Year & Settings tab buttons
     await page.goto('/admin?tab=settings')
+    await expect(page.locator('.portal-shell')).toBeVisible()
     const createYearBtn = page.getByRole('button', { name: /create academic year/i })
     if (await createYearBtn.isVisible()) {
       await createYearBtn.click()
@@ -288,6 +290,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
 
     // 1. Course results entry & batch import
     await page.goto('/results?tab=entry')
+    await expect(page.locator('.portal-shell')).toBeVisible()
 
     const batchImportToggle = page.getByRole('button', { name: /batch import|import csv/i })
     if (await batchImportToggle.isVisible()) {
@@ -309,6 +312,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
 
     // 2. Section assignments tab buttons (/results?tab=assignments)
     await page.goto('/results?tab=assignments')
+    await expect(page.locator('.portal-shell')).toBeVisible()
     const saveSectionBtn = page.getByRole('button', { name: /create section/i })
     await expect(saveSectionBtn).toBeVisible()
 
@@ -343,6 +347,7 @@ test.describe('Frontend Button Audit - Comprehensive UI Button Verification', ()
 
     // 2. Records tab buttons (/records?tab=id-card)
     await page.goto('/records?tab=id-card')
+    await expect(page.locator('.portal-shell')).toBeVisible()
     const refreshQueueBtn = page.getByRole('button', { name: /refresh queue/i })
     if (await refreshQueueBtn.isVisible()) {
       await refreshQueueBtn.click()

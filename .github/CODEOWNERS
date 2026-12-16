@@ -1,0 +1,6 @@
+# Default owners for MudayHub Portal
+* @mudayhub/platform-engineering
+/services/api-gateway/ @mudayhub/backend-security
+/database/migrations/ @mudayhub/backend-security
+/src/hooks/usePermissions* @mudayhub/backend-security
+/src/lib/permissions.ts @mudayhub/backend-security

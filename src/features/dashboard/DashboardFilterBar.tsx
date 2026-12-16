@@ -1,9 +1,5 @@
 import {
-  Download,
   Filter,
-  Pause,
-  Play,
-  RefreshCw,
   RotateCcw,
   Search,
   X,
@@ -16,28 +12,18 @@ export function DashboardFilterBar({
   modules,
   totalCount,
   filteredCount,
-  autoRefresh,
-  isRefreshing,
   lastUpdated,
   onChange,
   onReset,
-  onRefresh,
-  onToggleAutoRefresh,
-  onExportCsv,
 }: {
   filters: TelemetryFilterState
   departments: string[]
   modules: string[]
   totalCount: number
   filteredCount: number
-  autoRefresh: boolean
-  isRefreshing: boolean
   lastUpdated: string
   onChange: (next: Partial<TelemetryFilterState>) => void
   onReset: () => void
-  onRefresh: () => void
-  onToggleAutoRefresh: () => void
-  onExportCsv: () => void
 }) {
   const hasActiveFilter =
     Boolean(filters.query.trim()) ||
@@ -72,40 +58,9 @@ export function DashboardFilterBar({
 
         <div className="telemetry-live-controls">
           <span className="telemetry-sync-stamp" title="Last data synchronization">
-            <span className={`live-dot ${autoRefresh ? 'is-live' : ''}`} />
+            <span className="live-dot is-live" />
             {filteredCount}/{totalCount} records · {lastUpdated}
           </span>
-
-          <button
-            type="button"
-            className={`telemetry-ctrl-btn ${autoRefresh ? 'is-active' : ''}`}
-            onClick={onToggleAutoRefresh}
-            title={autoRefresh ? 'Pause 30s auto-refresh' : 'Enable 30s auto-refresh'}
-          >
-            {autoRefresh ? <Pause size={14} /> : <Play size={14} />}
-            <span>{autoRefresh ? 'Live' : 'Paused'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="telemetry-ctrl-btn"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            title="Refresh dashboard data"
-          >
-            <RefreshCw size={14} className={isRefreshing ? 'spin-icon' : ''} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            type="button"
-            className="telemetry-ctrl-btn"
-            onClick={onExportCsv}
-            title="Export filtered records to CSV"
-          >
-            <Download size={14} />
-            <span>Export</span>
-          </button>
         </div>
       </div>
 
